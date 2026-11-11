@@ -1,0 +1,587 @@
+#!/usr/bin/env python
+"""Generate shortlist nowcast predictions at each station's local cutoff.
+
+The daily shadow cycle runs at 12:00 UTC, before the 15:00 local METAR cutoff
+for US stations. This scheduler fills that gap: a frequent timer invokes it,
+and for every shortlist station whose local clock is inside the configured
+window it persists one nowcast prediction run and its shadow decisions.
+
+The persistence window is deliberately wider than the scorer's grace. A tick
+after ``cutoff + grace_minutes`` is rejected without persisting an ineligible
+primary run; if no eligible run already exists, the cycle records degraded
+health and exits non-zero. It never places orders. The registered nowcast
+artifact must satisfy ``data_cutoff < target_date`` and carry the configured
+local cutoff hour.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from polyweather.domain.stations import StationSpec, initial_stations
+from polyweather.models.evaluation import local_decision_cutoff
+from polyweather.storage.postgres import PostgresStore
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DSN = os.getenv(
+    "DATABASE_URL",
+    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+)
+LOCK_NAME = "polyweather-nowcast-intraday"
+HEALTH_SOURCE = "nowcast_scheduler"
+MODEL_FAMILY = "metar_nowcast_empirical_residual"
+DEFAULT_GRACE_MINUTES = 15
+RUN_ID_RE = re.compile(r"persisted run_id=(\d+)")
+
+log = logging.getLogger("nowcast_intraday")
+
+
+@dataclass(frozen=True)
+class NowcastArtifact:
+    model_version: str
+    path: Path
+    base_model: str
+    lead_days: int
+    cutoff_hour: int
+
+
+def due_stations(
+    now: datetime,
+    stations: tuple[StationSpec, ...],
+    *,
+    cutoff_hour: int,
+    window_hours: int,
+) -> list[tuple[StationSpec, date, datetime]]:
+    """Return stations whose local clock is in [cutoff, cutoff + window)."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    if not 0 <= cutoff_hour <= 23:
+        raise ValueError("cutoff_hour must be in 0..23")
+    if not 1 <= window_hours <= 12:
+        raise ValueError("window_hours must be in 1..12")
+    start_minute = cutoff_hour * 60
+    end_minute = start_minute + window_hours * 60
+    due: list[tuple[StationSpec, date, datetime]] = []
+    for station in stations:
+        local_now = now.astimezone(ZoneInfo(station.timezone))
+        minute = local_now.hour * 60 + local_now.minute
+        if start_minute <= minute < end_minute:
+            due.append((station, local_now.date(), local_now))
+    return due
+
+
+def prediction_deadline(
+    station: StationSpec,
+    target_date: date,
+    *,
+    cutoff_hour: int,
+    grace_minutes: int,
+) -> datetime:
+    """Return the latest as-of the scorer accepts for this station."""
+    return local_decision_cutoff(
+        target_date,
+        station.timezone,
+        cutoff_hour=cutoff_hour,
+        grace_minutes=grace_minutes,
+    )
+
+
+def prediction_is_late(
+    as_of: datetime,
+    station: StationSpec,
+    target_date: date,
+    *,
+    cutoff_hour: int,
+    grace_minutes: int,
+) -> bool:
+    """Return True when a run started after the scorer's grace window."""
+    return as_of > prediction_deadline(
+        station,
+        target_date,
+        cutoff_hour=cutoff_hour,
+        grace_minutes=grace_minutes,
+    )
+
+
+def _latest_artifact(
+    store: PostgresStore,
+    *,
+    target_date: date,
+    cutoff_hour: int,
+) -> NowcastArtifact | None:
+    row = store.conn.execute(
+        """
+        SELECT model_version, artifact_path, config
+        FROM model_versions
+        WHERE model_family = %s
+          AND (config->>'cutoff_hour')::int = %s
+          AND data_cutoff < %s
+        ORDER BY data_cutoff DESC, model_version DESC
+        LIMIT 1
+        """,
+        (MODEL_FAMILY, cutoff_hour, target_date),
+    ).fetchone()
+    if not row:
+        return None
+    model_version, artifact_path, config = row
+    path = Path(str(artifact_path))
+    if not path.is_file():
+        log.error("registered nowcast artifact is missing: %s", path)
+        return None
+    try:
+        base_model = str(config.get("base_model") or config.get("model") or "")
+        lead_days = int(config["lead_days"])
+        artifact_cutoff = int(config["cutoff_hour"])
+    except (KeyError, TypeError, ValueError):
+        log.error("artifact %s has invalid nowcast config", model_version)
+        return None
+    if not base_model or lead_days < 1 or artifact_cutoff != cutoff_hour:
+        log.error("artifact %s does not match cutoff/lead requirements", model_version)
+        return None
+    return NowcastArtifact(
+        model_version=str(model_version),
+        path=path,
+        base_model=base_model,
+        lead_days=lead_days,
+        cutoff_hour=artifact_cutoff,
+    )
+
+
+def _already_predicted(
+    store: PostgresStore,
+    *,
+    station_id: str,
+    target_date: date,
+    model_version: str,
+) -> bool:
+    row = store.conn.execute(
+        """
+        SELECT 1
+        FROM prediction_runs r
+        JOIN bracket_predictions p ON p.run_id = r.run_id
+        WHERE p.station_id = %s
+          AND r.target_date = %s
+          AND r.model_version = %s
+        LIMIT 1
+        """,
+        (station_id, target_date, model_version),
+    ).fetchone()
+    return row is not None
+
+
+def _has_eligible_run(
+    store: PostgresStore,
+    *,
+    station_id: str,
+    target_date: date,
+    model_version: str,
+    deadline: datetime,
+) -> bool:
+    row = store.conn.execute(
+        """
+        SELECT 1
+        FROM prediction_runs r
+        JOIN bracket_predictions p ON p.run_id = r.run_id
+        WHERE p.station_id = %s
+          AND r.target_date = %s
+          AND r.model_version = %s
+          AND r.as_of <= %s
+        LIMIT 1
+        """,
+        (station_id, target_date, model_version, deadline),
+    ).fetchone()
+    return row is not None
+
+
+def _predict_command(
+    *,
+    dsn: str,
+    artifact: NowcastArtifact,
+    station: StationSpec,
+    target_date: date,
+    as_of: datetime,
+) -> list[str]:
+    return [
+        sys.executable,
+        str(ROOT / "scripts" / "predict_brackets.py"),
+        "--dsn",
+        dsn,
+        "--model",
+        artifact.base_model,
+        "--target",
+        target_date.isoformat(),
+        "--lead",
+        str(artifact.lead_days),
+        "--station",
+        station.icao,
+        "--as-of",
+        as_of.isoformat(),
+        "--nowcast-artifact",
+        str(artifact.path),
+        "--persist",
+    ]
+
+
+def _fill_command(run_id: int) -> list[str]:
+    return [
+        sys.executable,
+        str(ROOT / "scripts" / "shadow_fills.py"),
+        "--run-id",
+        str(run_id),
+        "--persist",
+    ]
+
+
+def _run(command: list[str], *, dsn: str, timeout: float) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "DATABASE_URL": dsn}
+    return subprocess.run(
+        command,
+        cwd=ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=timeout or None,
+        check=False,
+    )
+
+
+def _persisted_run_id(stdout: str) -> int | None:
+    match = RUN_ID_RE.search(stdout)
+    return int(match.group(1)) if match else None
+
+
+def _acquire_lock(dsn: str) -> psycopg.Connection | None:
+    try:
+        conn = psycopg.connect(dsn, autocommit=True)
+    except psycopg.Error:
+        log.exception("cannot connect to Postgres to acquire scheduler lock")
+        return None
+    row = conn.execute(
+        "SELECT pg_try_advisory_lock(hashtext(%s))",
+        (LOCK_NAME,),
+    ).fetchone()
+    if not row or not row[0]:
+        conn.close()
+        log.info("another nowcast scheduler holds the advisory lock; skipping")
+        return None
+    return conn
+
+
+def _release_lock(conn: psycopg.Connection) -> None:
+    try:
+        conn.execute("SELECT pg_advisory_unlock(hashtext(%s))", (LOCK_NAME,))
+    finally:
+        conn.close()
+
+
+def _heartbeat_status(previous_status: str | None) -> str:
+    """Return the status a no-due heartbeat may publish.
+
+    A degraded/error scheduler must stay visible until a cycle with a
+    verifiable eligible run succeeds; an idle tick must not mask it.
+    """
+    if previous_status is None or previous_status == "ok":
+        return "ok"
+    return previous_status
+
+
+def _record_heartbeat(dsn: str, *, as_of: datetime, source: str = HEALTH_SOURCE) -> str:
+    """Publish an idle heartbeat without clearing a prior failure."""
+    try:
+        with PostgresStore(dsn) as store:
+            row = store.conn.execute(
+                "SELECT status, last_ts FROM data_health WHERE source = %s",
+                (source,),
+            ).fetchone()
+            previous_status = None if row is None else str(row[0])
+            previous_last_ts = None if row is None else row[1]
+            status = _heartbeat_status(previous_status)
+            last_ts = as_of if status == "ok" else previous_last_ts
+            if status != "ok":
+                log.warning(
+                    "idle heartbeat preserves scheduler status=%s since %s",
+                    status,
+                    last_ts,
+                )
+            store.record_health(source, last_ts=last_ts, status=status)
+            store.commit()
+            return status
+    except Exception:
+        log.exception("cannot record scheduler heartbeat")
+        return "error"
+
+
+def _record_health(dsn: str, *, status: str, last_ts: datetime | None) -> None:
+    try:
+        with PostgresStore(dsn) as store:
+            if status != "ok":
+                row = store.conn.execute(
+                    "SELECT last_ts FROM data_health WHERE source = %s",
+                    (HEALTH_SOURCE,),
+                ).fetchone()
+                if row:
+                    last_ts = row[0]
+            store.record_health(HEALTH_SOURCE, last_ts=last_ts, status=status)
+            store.commit()
+    except Exception:
+        log.exception("cannot record scheduler health")
+
+
+def _execute(
+    *,
+    dsn: str,
+    as_of: datetime,
+    cutoff_hour: int,
+    window_hours: int,
+    grace_minutes: int,
+    timeout: float,
+    fills: bool,
+    dry_run: bool,
+) -> bool:
+    lock = None if dry_run else _acquire_lock(dsn)
+    if lock is None and not dry_run:
+        return False
+    try:
+        stations = initial_stations()
+        due = due_stations(
+            as_of,
+            stations,
+            cutoff_hour=cutoff_hour,
+            window_hours=window_hours,
+        )
+        if not due:
+            log.info(
+                "no station is in the %02d:00 local +%dh window at %s",
+                cutoff_hour,
+                window_hours,
+                as_of.isoformat(),
+            )
+            # Heartbeat: the timer is alive even when no station is due. The
+            # 26 h health threshold still catches a stopped timer, but an idle
+            # tick must not clear a prior degraded/error status.
+            if not dry_run:
+                _record_heartbeat(dsn, as_of=as_of)
+            return True
+
+        with PostgresStore(dsn) as store:
+            targets = {target for _station, target, _local in due}
+            if len(targets) != 1:
+                log.error("stations span multiple local dates: %s", sorted(targets))
+                return False
+            target_date = targets.pop()
+            artifact = _latest_artifact(
+                store,
+                target_date=target_date,
+                cutoff_hour=cutoff_hour,
+            )
+            if artifact is None:
+                log.error(
+                    "no registered nowcast artifact with cutoff_hour=%s and PIT before %s",
+                    cutoff_hour,
+                    target_date,
+                )
+                return False
+            log.info(
+                "nowcast target=%s artifact=%s stations=%s",
+                target_date,
+                artifact.model_version,
+                ",".join(station.icao for station, _target, _local in due),
+            )
+
+            failed = False
+            ran = 0
+            late = 0
+            for station, station_target, local_now in due:
+                deadline = prediction_deadline(
+                    station,
+                    station_target,
+                    cutoff_hour=cutoff_hour,
+                    grace_minutes=grace_minutes,
+                )
+                if prediction_is_late(
+                    as_of,
+                    station,
+                    station_target,
+                    cutoff_hour=cutoff_hour,
+                    grace_minutes=grace_minutes,
+                ):
+                    if _has_eligible_run(
+                        store,
+                        station_id=station.station_id,
+                        target_date=station_target,
+                        model_version=artifact.model_version,
+                        deadline=deadline,
+                    ):
+                        log.info(
+                            "%s already has an eligible nowcast run; skipping late tick",
+                            station.icao,
+                        )
+                        continue
+                    log.error(
+                        "%s nowcast would be late: as_of=%s deadline=%s; "
+                        "not persisting an ineligible primary run",
+                        station.icao,
+                        as_of.isoformat(),
+                        deadline.isoformat(),
+                    )
+                    late += 1
+                    continue
+                if _already_predicted(
+                    store,
+                    station_id=station.station_id,
+                    target_date=station_target,
+                    model_version=artifact.model_version,
+                ):
+                    log.info("%s already has a nowcast run; skipping", station.icao)
+                    continue
+                command = _predict_command(
+                    dsn=dsn,
+                    artifact=artifact,
+                    station=station,
+                    target_date=station_target,
+                    as_of=as_of,
+                )
+                if dry_run:
+                    print(
+                        f"DRY-RUN {station.icao} local={local_now.isoformat()} "
+                        f"target={station_target} command={' '.join(command)}"
+                    )
+                    continue
+                log.info("%s local %s: running nowcast", station.icao, local_now.isoformat())
+                try:
+                    result = _run(command, dsn=dsn, timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    log.error("%s nowcast timed out after %.0fs", station.icao, timeout)
+                    failed = True
+                    continue
+                if result.stdout.strip():
+                    log.info("%s predict stdout:\n%s", station.icao, result.stdout.rstrip())
+                if result.stderr.strip():
+                    log.warning("%s predict stderr:\n%s", station.icao, result.stderr.rstrip())
+                if result.returncode != 0:
+                    log.error("%s nowcast failed with exit %s", station.icao, result.returncode)
+                    failed = True
+                    continue
+                run_id = _persisted_run_id(result.stdout)
+                if run_id is None:
+                    log.error("%s nowcast produced no persisted run_id", station.icao)
+                    failed = True
+                    continue
+                ran += 1
+                if not fills:
+                    continue
+                try:
+                    fill = _run(_fill_command(run_id), dsn=dsn, timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    log.error("%s shadow fills timed out for run_id=%s", station.icao, run_id)
+                    failed = True
+                    continue
+                if fill.stdout.strip():
+                    log.info("%s fills stdout:\n%s", station.icao, fill.stdout.rstrip())
+                if fill.stderr.strip():
+                    log.warning("%s fills stderr:\n%s", station.icao, fill.stderr.rstrip())
+                if fill.returncode != 0:
+                    log.error(
+                        "%s shadow fills failed with exit %s for run_id=%s",
+                        station.icao,
+                        fill.returncode,
+                        run_id,
+                    )
+                    failed = True
+            if dry_run:
+                return True
+            status = "error" if failed else "degraded" if late else "ok"
+            _record_health(
+                dsn,
+                status=status,
+                last_ts=as_of if status == "ok" else None,
+            )
+            log.info(
+                "nowcast cycle finished: ran=%d failed=%s late=%d status=%s",
+                ran,
+                failed,
+                late,
+                status,
+            )
+            return not failed and not late
+    finally:
+        if lock is not None:
+            _release_lock(lock)
+
+
+def _parse_as_of(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("--as-of must be ISO-8601") from exc
+    if parsed.tzinfo is None:
+        raise argparse.ArgumentTypeError("--as-of must include a timezone")
+    return parsed
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dsn", default=DEFAULT_DSN)
+    parser.add_argument("--cutoff-hour", type=int, default=15)
+    parser.add_argument(
+        "--window-hours",
+        type=int,
+        default=6,
+        help="run between local cutoff and cutoff + this many hours (default: 6)",
+    )
+    parser.add_argument("--as-of", type=_parse_as_of, default=None)
+    parser.add_argument(
+        "--grace-minutes",
+        type=int,
+        default=DEFAULT_GRACE_MINUTES,
+        help="scorer grace after the local cutoff (default: 15)",
+    )
+    parser.add_argument("--timeout", type=float, default=600.0)
+    parser.add_argument("--no-fills", dest="fills", action="store_false")
+    parser.add_argument("--once", action="store_true", help="accepted for cron/systemd")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+    )
+    args = parser.parse_args()
+    logging.basicConfig(
+        level=getattr(logging, args.log_level),
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    if not 0 <= args.cutoff_hour <= 23:
+        parser.error("--cutoff-hour must be in 0..23")
+    if not 1 <= args.window_hours <= 12:
+        parser.error("--window-hours must be in 1..12")
+    if args.grace_minutes < 0:
+        parser.error("--grace-minutes must be non-negative")
+    if args.timeout < 0:
+        parser.error("--timeout must be non-negative")
+    as_of = args.as_of or datetime.now(UTC)
+    ok = _execute(
+        dsn=args.dsn,
+        as_of=as_of,
+        cutoff_hour=args.cutoff_hour,
+        window_hours=args.window_hours,
+        grace_minutes=args.grace_minutes,
+        timeout=args.timeout,
+        fills=args.fills,
+        dry_run=args.dry_run,
+    )
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

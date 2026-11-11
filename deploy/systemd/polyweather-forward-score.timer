@@ -1,0 +1,13 @@
+[Unit]
+Description=Score PolyWeather forward predictions after labels
+Requires=polyweather-forward-score.service
+
+[Timer]
+OnCalendar=*-*-* 09:40:00 UTC
+OnCalendar=*-*-* 13:40:00 UTC
+AccuracySec=10min
+Persistent=true
+Unit=polyweather-forward-score.service
+
+[Install]
+WantedBy=timers.target

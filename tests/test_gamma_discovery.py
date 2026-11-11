@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import httpx
+import pytest
+
+from polyweather.data.gamma import GammaClient
+
+
+def _event(
+    event_id: str,
+    slug: str,
+    *,
+    active: bool = True,
+    closed: bool = False,
+) -> dict[str, Any]:
+    return {
+        "id": event_id,
+        "slug": slug,
+        "title": slug,
+        "active": active,
+        "closed": closed,
+        "negRisk": True,
+        "markets": [],
+    }
+
+
+def _client(handler: Any) -> GammaClient:
+    http = httpx.AsyncClient(
+        base_url="https://gamma-api.polymarket.com",
+        transport=httpx.MockTransport(handler),
+    )
+    return GammaClient(http=http)
+
+
+async def test_fetch_all_events_paginates_and_dedupes() -> None:
+    pages = {
+        0: [
+            _event("1", "highest-temperature-in-nyc-on-november-10-2026"),
+            _event("2", "lowest-temperature-in-nyc-on-november-10-2026"),
+        ],
+        2: [
+            _event("2", "lowest-temperature-in-nyc-on-november-10-2026"),
+            _event("3", "highest-temperature-in-london-on-november-10-2026"),
+        ],
+        4: [_event("4", "lowest-temperature-in-london-on-november-10-2026")],
+    }
+    offsets: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params["offset"])
+        offsets.append(offset)
+        return httpx.Response(200, json=pages.get(offset, []))
+
+    client = _client(handler)
+    events = await client.fetch_all_events(page_size=2, max_pages=10)
+    assert [event.event_id for event in events] == ["1", "2", "3", "4"]
+    assert offsets == [0, 2, 4]
+
+
+async def test_fetch_weather_events_filters_non_weather() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params["offset"])
+        if offset == 0:
+            return httpx.Response(
+                200,
+                json=[
+                    _event("1", "highest-temperature-in-nyc-on-november-10-2026"),
+                    _event("2", "where-will-2026-rank-among-the-hottest-years"),
+                ],
+            )
+        if offset == 2:
+            return httpx.Response(
+                200,
+                json=[_event("3", "lowest-temperature-in-nyc-on-november-10-2026")],
+            )
+        return httpx.Response(200, json=[])
+
+    client = _client(handler)
+    events = await client.fetch_weather_events(limit=2)
+    assert [event.event_id for event in events] == ["1", "3"]
+
+
+async def test_limit_is_capped_at_gamma_maximum() -> None:
+    seen_limit: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_limit.append(request.url.params["limit"])
+        return httpx.Response(200, json=[])
+
+    client = _client(handler)
+    await client.fetch_events(limit=500)
+    assert seen_limit == ["100"]
+
+
+async def test_fetch_event_by_slug_exact_match() -> None:
+    slug = "highest-temperature-in-nyc-on-november-10-2026"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["slug"] == slug
+        return httpx.Response(200, json=[_event("1", slug)])
+
+    client = _client(handler)
+    event = await client.fetch_event_by_slug(slug)
+    assert event is not None
+    assert event.slug == slug
+
+
+async def test_probe_weather_events_builds_canonical_slugs() -> None:
+    seen_slugs: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        slug = request.url.params["slug"]
+        seen_slugs.append(slug)
+        return httpx.Response(200, json=[_event(slug, slug)])
+
+    client = _client(handler)
+    events = await client.probe_weather_events(["nyc"], [date(2026, 11, 10)])
+    assert len(events) == 2
+    assert set(seen_slugs) == {
+        "highest-temperature-in-nyc-on-november-10-2026",
+        "lowest-temperature-in-nyc-on-november-10-2026",
+    }
+
+
+async def test_fetch_event_by_slug_returns_none_when_missing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[])
+
+    client = _client(handler)
+    assert await client.fetch_event_by_slug("missing") is None
+
+
+async def test_non_list_payload_raises() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"error": "bad"})
+
+    client = _client(handler)
+    with pytest.raises(Exception, match="unexpected /events payload"):
+        await client.fetch_events()

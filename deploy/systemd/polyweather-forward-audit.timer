@@ -1,0 +1,13 @@
+[Unit]
+Description=Run PolyWeather forward coverage audit every 15 minutes
+Requires=polyweather-forward-audit.service
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Persistent=true
+Unit=polyweather-forward-audit.service
+
+[Install]
+WantedBy=timers.target

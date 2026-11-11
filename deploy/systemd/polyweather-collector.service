@@ -1,0 +1,19 @@
+[Unit]
+Description=PolyWeather public-data collector loop
+After=network-online.target polyweather-db.service
+Wants=network-online.target polyweather-db.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_DIR@
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-@PROJECT_DIR@/.env
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/collector_loop.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

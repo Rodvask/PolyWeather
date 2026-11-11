@@ -1,0 +1,89 @@
+SHELL := /bin/bash
+PY := .venv/bin/python
+COMPOSE := docker compose -f docker/compose.yaml
+LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
+
+.DEFAULT_GOAL := help
+
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit health services test lint format check logs down docker-logs
+
+help:
+	@printf '%s\n' \
+	  'PolyWeather targets:' \
+	  '  make setup      Install dependencies, start Postgres, apply migrations' \
+	  '  make start      Linux: setup + install/enable systemd automation' \
+	  '  make db         Start the local Postgres container' \
+	  '  make up         Start Postgres and print the next step' \
+	  '  make migrate    Apply pending database migrations' \
+	  '  make run        Run all public-data collectors in the foreground' \
+	  '  make collect    Run one collector cycle and exit' \
+	  '  make nowcast    Run one intraday nowcast tick' \
+	  '  make shadow     Run one daily shadow cycle' \
+	  '  make audit      Audit forward primary coverage' \
+	  '  make health     Check freshness (after the first collection cycle)' \
+	  '  make services   Install and enable the Linux systemd user units' \
+	  '  make test       Run the test suite' \
+	  '  make lint       Run ruff check' \
+	  '  make format     Format the code with ruff' \
+	  '  make check      Run lint and tests' \
+	  '  make logs       Follow the main systemd services' \
+	  '  make down       Stop the local Postgres container'
+
+setup:
+	./scripts/setup.sh
+
+install: setup
+
+start: setup services
+	@printf '%s\n' 'PolyWeather is running under systemd. Check `make health` after the first collector/scheduler cycle.'
+
+db:
+	$(COMPOSE) up -d db
+
+up: db
+	@printf '%s\n' 'Postgres is up. Run `make services` for automation or `make run` for collectors.'
+
+migrate:
+	@$(LOAD_ENV) $(PY) scripts/migrate.py
+
+run:
+	@$(LOAD_ENV) $(PY) scripts/collector_loop.py
+
+collect:
+	@$(LOAD_ENV) $(PY) scripts/collector_loop.py --once
+
+nowcast:
+	@$(LOAD_ENV) $(PY) scripts/nowcast_intraday.py --once
+
+shadow:
+	@$(LOAD_ENV) $(PY) scripts/shadow_scheduler.py --once
+
+audit:
+	@$(LOAD_ENV) $(PY) scripts/audit_forward_predictions.py --record-health
+
+health:
+	@$(LOAD_ENV) $(PY) scripts/healthcheck.py
+
+services:
+	./deploy/install-systemd.sh --enable
+
+test:
+	@$(LOAD_ENV) $(PY) -m pytest -q
+
+lint:
+	@$(LOAD_ENV) $(PY) -m ruff check .
+
+format:
+	@$(LOAD_ENV) $(PY) -m ruff format .
+
+check: lint test
+
+logs:
+	journalctl --user -u polyweather-collector.service -u polyweather-wss.service \
+	  -u polyweather-shadow-scheduler.service -f
+
+down:
+	$(COMPOSE) down
+
+docker-logs:
+	$(COMPOSE) logs -f db

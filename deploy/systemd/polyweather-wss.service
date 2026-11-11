@@ -1,0 +1,21 @@
+[Unit]
+Description=PolyWeather CLOB WebSocket quote/trade collector
+After=network-online.target polyweather-db.service
+Wants=network-online.target polyweather-db.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_DIR@
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-@PROJECT_DIR@/.env
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/collect_wss.py
+Restart=always
+RestartSec=5
+# Re-discover the nearest event ladders periodically as daily markets roll.
+RuntimeMaxSec=6h
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,22 @@
+[Unit]
+Description=PolyWeather Postgres container
+Documentation=file://@PROJECT_DIR@/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=@PROJECT_DIR@
+EnvironmentFile=-@PROJECT_DIR@/.env
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do /usr/bin/env docker info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+ExecStart=/usr/bin/env docker compose -f @PROJECT_DIR@/docker/compose.yaml up -d --wait db
+ExecStop=/usr/bin/env docker compose -f @PROJECT_DIR@/docker/compose.yaml stop db
+TimeoutStartSec=180
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

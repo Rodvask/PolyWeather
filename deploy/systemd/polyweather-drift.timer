@@ -1,0 +1,12 @@
+[Unit]
+Description=Run PolyWeather drift snapshot daily
+Requires=polyweather-drift.service
+
+[Timer]
+OnCalendar=*-*-* 14:00 UTC
+AccuracySec=1h
+Persistent=true
+Unit=polyweather-drift.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,304 @@
+{
+  "cutoff_grace_minutes": 15,
+  "decision_cutoff_hour": 15,
+  "forward_start": "2026-11-10",
+  "locked_at": "2026-11-11T00:12:28.994695+00:00",
+  "manifest_sha256": "54355a47c6dcc4b0f0a1ba2a2c515228a853320d1da6ba87aecce6025f2033e3",
+  "models": [
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/ensemble-equal-weight-2026-11-09.json",
+      "artifact_sha256": "aa212f78ce794a27bc1507e13279e406bb94fc51dd01920f0b1bee7e270e8bdb",
+      "config": {
+        "artifact_schema": 1,
+        "components": [
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-ecmwf-2026-11-09.json",
+            "artifact_sha256": "e458ca14d5adb61525d643a17e312bd7e8e44968e722abb3dea8bd7ce4ec9600",
+            "model": "ecmwf_ifs025",
+            "model_version": "residual-ecmwf-2026-11-09"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-baseline-2026-11-09.json",
+            "artifact_sha256": "e1c8006d8bac5339a1540a86883df16bbea41f7e81f997a7ca66780410636d8e",
+            "model": "gfs_seamless",
+            "model_version": "residual-baseline-2026-11-09"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-icon-2026-11-09.json",
+            "artifact_sha256": "15d90424f6d9db35e86a091cfd36b5d3b82cd3d4b5e6a739d4241bdf7c6a5dfd",
+            "model": "icon_seamless",
+            "model_version": "residual-icon-2026-11-09"
+          }
+        ],
+        "data_cutoff": "2026-11-09",
+        "ensemble": "equal_weight",
+        "lead_days": 1,
+        "min_samples": 60,
+        "model_family": "equal_weight_residual_ensemble",
+        "model_version": "ensemble-equal-weight-2026-11-09",
+        "n_samples": 30604
+      },
+      "config_hash": "bdbc3244448669493b66ce450d6650638a90ba9def584b5f9185a1bcb1b51441",
+      "data_cutoff": "2026-11-09",
+      "model_family": "equal_weight_residual_ensemble",
+      "model_version": "ensemble-equal-weight-2026-11-09",
+      "registered_at": "2026-11-10T05:20:07.699425+00:00",
+      "role": "secondary"
+    },
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/ensemble-equal-weight-2026-11-09-lead2.json",
+      "artifact_sha256": "a40104bafee931ce531a8d7489bcbe72c753a362d06ca8da4a0cfdcff904cfdf",
+      "config": {
+        "artifact_schema": 1,
+        "components": [
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-ecmwf-2026-11-09-lead2.json",
+            "artifact_sha256": "65298b310e7515671e3f9c2bd1cd21bdf27b8c1807efd3b9ee4e55f2205be8f1",
+            "model": "ecmwf_ifs025",
+            "model_version": "residual-ecmwf-2026-11-09-lead2"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-baseline-2026-11-09-lead2.json",
+            "artifact_sha256": "9bdbf8eb96e264076789021a5d45a5501260dfcfb7753150a757dacf01fae2ed",
+            "model": "gfs_seamless",
+            "model_version": "residual-baseline-2026-11-09-lead2"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-icon-2026-11-09-lead2.json",
+            "artifact_sha256": "308b57ce50f2771b1ba996f51a68b26ad03fbabe09939c0d4db977a9fde7cc15",
+            "model": "icon_seamless",
+            "model_version": "residual-icon-2026-11-09-lead2"
+          }
+        ],
+        "data_cutoff": "2026-11-09",
+        "ensemble": "equal_weight",
+        "lead_days": 2,
+        "min_samples": 60,
+        "model_family": "equal_weight_residual_ensemble",
+        "model_version": "ensemble-equal-weight-2026-11-09-lead2",
+        "n_samples": 30600
+      },
+      "config_hash": "706eb0646f5056d6c8dd06d6907e02ce6b7b2c7ff1e5e2bc92cc1379d524b2da",
+      "data_cutoff": "2026-11-09",
+      "model_family": "equal_weight_residual_ensemble",
+      "model_version": "ensemble-equal-weight-2026-11-09-lead2",
+      "registered_at": "2026-11-10T05:22:18.532354+00:00",
+      "role": "secondary"
+    },
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/ensemble-equal-weight-refresh-2026-11-09-lead1.json",
+      "artifact_sha256": "e1843af4f042b978c2c124862c13bae331d1b0bb6bc64043d787ba076cd398f7",
+      "config": {
+        "artifact_schema": 1,
+        "components": [
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-ecmwf_ifs025-2026-11-09-lead1.json",
+            "artifact_sha256": "c4ac3734680421788811031c52cdbce182860efa9802144625968a615c19e3ea",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 1,
+            "model": "ecmwf_ifs025",
+            "model_version": "residual-ecmwf_ifs025-2026-11-09-lead1"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-gfs_seamless-2026-11-09-lead1.json",
+            "artifact_sha256": "94044786aeaaa268832d8e8ec54dfa810f1ce94f3203c88ee6923c281b18e3b1",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 1,
+            "model": "gfs_seamless",
+            "model_version": "residual-gfs_seamless-2026-11-09-lead1"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-icon_seamless-2026-11-09-lead1.json",
+            "artifact_sha256": "639b57a6cf0df1fb79a5462e6b2b9edc812bed61ffaf49aab44122defe79b6fe",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 1,
+            "model": "icon_seamless",
+            "model_version": "residual-icon_seamless-2026-11-09-lead1"
+          }
+        ],
+        "data_cutoff": "2026-11-09",
+        "ensemble": "equal_weight",
+        "lead_days": 1,
+        "min_samples": 60,
+        "model_family": "equal_weight_residual_ensemble",
+        "model_version": "ensemble-equal-weight-refresh-2026-11-09-lead1",
+        "n_samples": 30604
+      },
+      "config_hash": "a830e13df4b291e799dce42c194552be4b7febfbe698afffd6307ca9fb4fb858",
+      "data_cutoff": "2026-11-09",
+      "model_family": "equal_weight_residual_ensemble",
+      "model_version": "ensemble-equal-weight-refresh-2026-11-09-lead1",
+      "registered_at": "2026-11-10T05:33:38.777348+00:00",
+      "role": "secondary"
+    },
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/ensemble-equal-weight-refresh-2026-11-09-lead2.json",
+      "artifact_sha256": "84ded84e9b3ab4cd1d3859223dfcf2eed61dccbccca15b0123a49f82412b7ca9",
+      "config": {
+        "artifact_schema": 1,
+        "components": [
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-ecmwf_ifs025-2026-11-09-lead2.json",
+            "artifact_sha256": "08cb73b217b29f3f161626773bae3c308b37a91d7aeb63184829d8dac2b8139c",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 2,
+            "model": "ecmwf_ifs025",
+            "model_version": "residual-ecmwf_ifs025-2026-11-09-lead2"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-gfs_seamless-2026-11-09-lead2.json",
+            "artifact_sha256": "1f0a43e3da95f2c2aa5c6cfd3487874f9fdff285c9e55cd55a2475d8f1e350ac",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 2,
+            "model": "gfs_seamless",
+            "model_version": "residual-gfs_seamless-2026-11-09-lead2"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-icon_seamless-2026-11-09-lead2.json",
+            "artifact_sha256": "5748cc3c9368748b218be4b1334993e6a7761704752adfa9eb08620307850766",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 2,
+            "model": "icon_seamless",
+            "model_version": "residual-icon_seamless-2026-11-09-lead2"
+          }
+        ],
+        "data_cutoff": "2026-11-09",
+        "ensemble": "equal_weight",
+        "lead_days": 2,
+        "min_samples": 60,
+        "model_family": "equal_weight_residual_ensemble",
+        "model_version": "ensemble-equal-weight-refresh-2026-11-09-lead2",
+        "n_samples": 30600
+      },
+      "config_hash": "803f33a6a21ef3bfe40cebac781bf11679caa6a0b0a5d8f0447abc097ff459c4",
+      "data_cutoff": "2026-11-09",
+      "model_family": "equal_weight_residual_ensemble",
+      "model_version": "ensemble-equal-weight-refresh-2026-11-09-lead2",
+      "registered_at": "2026-11-10T05:33:41.713794+00:00",
+      "role": "secondary"
+    },
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/ensemble-equal-weight-refresh-2026-11-09-lead3.json",
+      "artifact_sha256": "48de6af6e43a43504cb4f9b5a468a859f4039ed017c3f60e08eb3b62c9c135ce",
+      "config": {
+        "artifact_schema": 1,
+        "components": [
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-ecmwf_ifs025-2026-11-09-lead3.json",
+            "artifact_sha256": "66b6756dce263211664a7ddb589cc25ae733b0153155ca5ab7384a9b7df654c6",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 3,
+            "model": "ecmwf_ifs025",
+            "model_version": "residual-ecmwf_ifs025-2026-11-09-lead3"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-gfs_seamless-2026-11-09-lead3.json",
+            "artifact_sha256": "71955f5f6e34ff005ae53456720b03b4e01dbd20fc6f3ac688db288ff0e1bb0a",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 3,
+            "model": "gfs_seamless",
+            "model_version": "residual-gfs_seamless-2026-11-09-lead3"
+          },
+          {
+            "artifact_path": "/home/PolyWeather/artifacts/models/residual-icon_seamless-2026-11-09-lead3.json",
+            "artifact_sha256": "54299fc73eaf2f393cf88a7e0cc000273647f05f669b95d7199d1fa1347601d2",
+            "data_cutoff": "2026-11-09",
+            "lead_days": 3,
+            "model": "icon_seamless",
+            "model_version": "residual-icon_seamless-2026-11-09-lead3"
+          }
+        ],
+        "data_cutoff": "2026-11-09",
+        "ensemble": "equal_weight",
+        "lead_days": 3,
+        "min_samples": 60,
+        "model_family": "equal_weight_residual_ensemble",
+        "model_version": "ensemble-equal-weight-refresh-2026-11-09-lead3",
+        "n_samples": 30544
+      },
+      "config_hash": "11e4fe7cb3b3a723ff70888b88c4107f0e1d6bc8a39789d15f2eb7bc63aef67f",
+      "data_cutoff": "2026-11-09",
+      "model_family": "equal_weight_residual_ensemble",
+      "model_version": "ensemble-equal-weight-refresh-2026-11-09-lead3",
+      "registered_at": "2026-11-10T14:47:48.222515+00:00",
+      "role": "secondary"
+    },
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/nowcast-gfs-15h-2026-11-09.json",
+      "artifact_sha256": "658ab1f4be7d373e408da7cb37ca038745a9805f53199a85f0c296b7648207c3",
+      "config": {
+        "artifact_schema": 1,
+        "base_model": "gfs_seamless",
+        "cutoff_hour": 15,
+        "data_cutoff": "2026-11-09",
+        "forecast_table": "previous_daily_forecasts",
+        "label_table": "settlement_labels",
+        "late_high_hour": 15,
+        "lead_days": 1,
+        "min_samples": 60,
+        "missing_samples": 0,
+        "mode": "nowcast",
+        "model": "gfs_seamless",
+        "model_family": "metar_nowcast_empirical_residual",
+        "model_version": "nowcast-gfs-15h-2026-11-09",
+        "n_samples": 10260,
+        "nowcast_model": "nowcast@15",
+        "observation_source": "iem_asos"
+      },
+      "config_hash": "1cc2f51b758dabcb901f40ac679a8aecf51cb24c6fc20b5648200c0ccb5472f6",
+      "data_cutoff": "2026-11-09",
+      "model_family": "metar_nowcast_empirical_residual",
+      "model_version": "nowcast-gfs-15h-2026-11-09",
+      "registered_at": "2026-11-10T06:16:14.762664+00:00",
+      "role": "primary"
+    },
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/residual-baseline-2026-11-09.json",
+      "artifact_sha256": "e1c8006d8bac5339a1540a86883df16bbea41f7e81f997a7ca66780410636d8e",
+      "config": {
+        "artifact_schema": 1,
+        "data_cutoff": "2026-11-09",
+        "forecast_table": "previous_daily_forecasts",
+        "label_table": "settlement_labels",
+        "lead_days": 1,
+        "min_samples": 60,
+        "model": "gfs_seamless",
+        "model_family": "empirical_residual_baseline",
+        "model_version": "residual-baseline-2026-11-09",
+        "n_samples": 10260
+      },
+      "config_hash": "d1cd39ffda8f15418000502860b4d2537af9b4ba5202e36681fa5e2b8ed57066",
+      "data_cutoff": "2026-11-09",
+      "model_family": "empirical_residual_baseline",
+      "model_version": "residual-baseline-2026-11-09",
+      "registered_at": "2026-11-10T04:54:35.559425+00:00",
+      "role": "secondary"
+    },
+    {
+      "artifact_path": "/home/PolyWeather/artifacts/models/residual-baseline-2026-11-09-lead2.json",
+      "artifact_sha256": "9bdbf8eb96e264076789021a5d45a5501260dfcfb7753150a757dacf01fae2ed",
+      "config": {
+        "artifact_schema": 1,
+        "data_cutoff": "2026-11-09",
+        "forecast_table": "previous_daily_forecasts",
+        "label_table": "settlement_labels",
+        "lead_days": 2,
+        "min_samples": 60,
+        "model": "gfs_seamless",
+        "model_family": "empirical_residual_baseline",
+        "model_version": "residual-baseline-2026-11-09-lead2",
+        "n_samples": 10250
+      },
+      "config_hash": "f290face7902b7385ed88a70620d8d7122d6dedd893f2c1c40b72c142542c12f",
+      "data_cutoff": "2026-11-09",
+      "model_family": "empirical_residual_baseline",
+      "model_version": "residual-baseline-2026-11-09-lead2",
+      "registered_at": "2026-11-10T05:04:21.636367+00:00",
+      "role": "secondary"
+    }
+  ],
+  "primary_family": "metar_nowcast_empirical_residual",
+  "primary_model_version": "nowcast-gfs-15h-2026-11-09",
+  "schema_version": 1,
+  "selection_rule": "latest_as_of_per_model_target_lead_station_before_cutoff"
+}

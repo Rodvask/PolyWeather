@@ -1,0 +1,234 @@
+#!/usr/bin/env python
+"""Run the locked forward evaluator, persist its report, and record health."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from polyweather.domain.stations import initial_stations
+from polyweather.storage.postgres import PostgresStore
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DSN = os.getenv(
+    "DATABASE_URL",
+    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+)
+DEFAULT_LOCK = ROOT / "docs" / "forward-lock.json"
+DEFAULT_REPORT = ROOT / "artifacts" / "forward" / "latest.json"
+
+
+def _evaluate(dsn: str, lock: Path) -> dict[str, object]:
+    command = [
+        sys.executable,
+        str(ROOT / "scripts" / "evaluate_predictions.py"),
+        "--forward-only",
+        "--forward-lock",
+        str(lock),
+        "--aggregate",
+        "--json",
+    ]
+    result = subprocess.run(
+        command,
+        cwd=ROOT,
+        env={**os.environ, "DATABASE_URL": dsn},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.stderr.strip():
+        print(result.stderr.rstrip(), file=sys.stderr)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"evaluate_predictions exited {result.returncode}: {result.stdout.strip()}",
+        )
+    payload = json.loads(result.stdout)
+    if not isinstance(payload, dict):
+        raise ValueError("evaluator did not emit a JSON object")
+    return payload
+
+
+def _missing_label_pairs(dsn: str, target: date) -> list[tuple[str, str]]:
+    expected = {
+        (station.station_id, statistic)
+        for station in initial_stations()
+        for statistic in ("highest", "lowest")
+    }
+    with PostgresStore(dsn) as store:
+        rows = store.conn.execute(
+            """
+            SELECT DISTINCT ON (station_id, date_local, statistic)
+                station_id, statistic
+            FROM settlement_labels
+            WHERE date_local = %s
+              AND source IN ('nws_cli', 'metar_routine')
+            ORDER BY station_id, date_local, statistic,
+                     CASE source WHEN 'nws_cli' THEN 0 ELSE 1 END,
+                     computed_at DESC, revision DESC, label_id DESC
+            """,
+            (target,),
+        ).fetchall()
+    found = {(str(row[0]), str(row[1])) for row in rows}
+    return sorted(expected - found)
+
+
+def _missing_prediction_pairs(
+    dsn: str,
+    target: date,
+    run_ids: set[int],
+) -> list[tuple[str, str]]:
+    expected = {
+        (station.station_id, statistic)
+        for station in initial_stations()
+        for statistic in ("highest", "lowest")
+    }
+    if not run_ids:
+        return sorted(expected)
+    with PostgresStore(dsn) as store:
+        rows = store.conn.execute(
+            """
+            SELECT DISTINCT p.station_id, p.statistic
+            FROM prediction_runs r
+            JOIN bracket_predictions p ON p.run_id = r.run_id
+            WHERE r.target_date = %s
+              AND r.run_id = ANY(%s)
+            """,
+            (target, sorted(run_ids)),
+        ).fetchall()
+    found = {(str(row[0]), str(row[1])) for row in rows}
+    return sorted(expected - found)
+
+
+def _status(
+    payload: dict[str, object],
+    *,
+    required_target: date,
+    labels_complete: bool = True,
+    predictions_complete: bool = True,
+) -> str:
+    if not labels_complete or not predictions_complete:
+        return "degraded"
+    if payload.get("status") != "ok":
+        return "degraded"
+    runs = payload.get("runs")
+    aggregate = payload.get("aggregate")
+    if not isinstance(runs, list) or not isinstance(aggregate, list):
+        return "degraded"
+    primary_runs = [
+        run
+        for run in runs
+        if isinstance(run, dict) and run.get("role") == "primary"
+    ]
+    if not primary_runs:
+        return "degraded"
+    targets = [
+        date.fromisoformat(str(run["target_date"]))
+        for run in primary_runs
+        if run.get("target_date")
+    ]
+    if not targets or max(targets) < required_target:
+        return "degraded"
+    primary_aggregate = [
+        entry
+        for entry in aggregate
+        if isinstance(entry, dict)
+        and entry.get("role") == "primary"
+        and isinstance(entry.get("metrics"), dict)
+        and float(entry["metrics"].get("n", 0)) > 0
+    ]
+    return "ok" if primary_aggregate else "degraded"
+
+
+def _record_health(dsn: str, *, source: str, status: str, now: datetime) -> None:
+    with PostgresStore(dsn) as store:
+        last_ts = now
+        if status != "ok":
+            row = store.conn.execute(
+                "SELECT last_ts FROM data_health WHERE source = %s",
+                (source,),
+            ).fetchone()
+            last_ts = row[0] if row else None
+        store.record_health(source, last_ts=last_ts, status=status, lag_s=None)
+        store.commit()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dsn", default=DEFAULT_DSN)
+    parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK)
+    parser.add_argument("--json-out", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--required-target",
+        type=date.fromisoformat,
+        default=None,
+        help="latest primary target that must be scored (default: yesterday UTC)",
+    )
+    args = parser.parse_args()
+    required_target = args.required_target or date.today() - timedelta(days=1)
+
+    try:
+        payload = _evaluate(args.dsn, args.lock)
+    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
+        print(f"forward score failed: {exc}", file=sys.stderr)
+        if not args.dry_run:
+            _record_health(
+                args.dsn,
+                source="forward_score",
+                status="degraded",
+                now=datetime.now(UTC),
+            )
+        return 1
+
+    primary_run_ids = {
+        int(run["run_id"])
+        for run in payload.get("runs", [])
+        if isinstance(run, dict)
+        and run.get("role") == "primary"
+        and run.get("run_id") is not None
+    }
+    missing_labels = _missing_label_pairs(args.dsn, required_target)
+    missing_predictions = _missing_prediction_pairs(
+        args.dsn,
+        required_target,
+        primary_run_ids,
+    )
+    status = _status(
+        payload,
+        required_target=required_target,
+        labels_complete=not missing_labels,
+        predictions_complete=not missing_predictions,
+    )
+    payload["evaluator_status"] = payload.get("status")
+    payload["status"] = status
+    payload["scored_at"] = datetime.now(UTC).isoformat()
+    print(
+        f"forward_score status={status} required_target={required_target} "
+        f"missing_label_pairs={len(missing_labels)} "
+        f"missing_prediction_pairs={len(missing_predictions)} "
+        f"runs={len(payload.get('runs', []))} "
+        f"aggregate={len(payload.get('aggregate', []))}",
+    )
+    if args.dry_run:
+        return 0 if status == "ok" else 1
+
+    args.json_out.parent.mkdir(parents=True, exist_ok=True)
+    args.json_out.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
+    )
+    _record_health(
+        args.dsn,
+        source="forward_score",
+        status=status,
+        now=datetime.now(UTC),
+    )
+    return 0 if status == "ok" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

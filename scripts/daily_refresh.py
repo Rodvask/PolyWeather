@@ -1,0 +1,368 @@
+#!/usr/bin/env python
+"""Build daily residual/ensemble artifacts and persist active-bracket predictions.
+
+The pipeline is intentionally a thin orchestrator over the already-tested
+builders and inference CLI:
+
+1. take the latest settled label date as the common data cutoff;
+2. build (or reuse) GFS/ECMWF/ICON baseline artifacts for each lead;
+3. build (or reuse) the equal-weight ensemble bundle for each lead;
+4. persist one prediction run per target/model version/lead using the
+   registered ensemble champion when present, otherwise the fresh bundle.
+
+``--build-only`` stops after step 3 so a caller can refresh market books
+immediately before the final fast prediction pass.
+
+Re-running after a partial failure is safe: registered artifacts are verified
+and reused, and an existing prediction run is not duplicated. ``--force``
+persists a fresh run at the current decision time; the daily shadow cycle uses
+``--build-only`` first, then collects books for each target, then runs
+``--force`` so predictions use books observed before the decision.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import subprocess
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from polyweather.models.artifacts import load_model_artifact
+from polyweather.models.ensemble_artifacts import (
+    ENSEMBLE_MODEL_FAMILY,
+    ComponentArtifact,
+    load_ensemble_artifact,
+)
+from polyweather.storage.postgres import PostgresStore
+
+ROOT = Path(__file__).resolve().parents[1]
+ARTIFACT_DIR = ROOT / "artifacts" / "models"
+MODELS = ("gfs_seamless", "ecmwf_ifs025", "icon_seamless")
+DEFAULT_DSN = os.getenv(
+    "DATABASE_URL",
+    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+)
+DEFAULT_MIN_SAMPLES = 60
+
+
+def _min_samples_suffix(min_samples: int) -> str:
+    if min_samples == DEFAULT_MIN_SAMPLES:
+        return ""
+    return f"-min{min_samples}"
+
+
+def _baseline_version(
+    model: str,
+    cutoff: date,
+    lead: int,
+    *,
+    min_samples: int = DEFAULT_MIN_SAMPLES,
+) -> str:
+    suffix = _min_samples_suffix(min_samples)
+    return f"residual-{model}-{cutoff.isoformat()}-lead{lead}{suffix}"
+
+
+def _ensemble_version(
+    cutoff: date,
+    lead: int,
+    *,
+    min_samples: int = DEFAULT_MIN_SAMPLES,
+) -> str:
+    suffix = _min_samples_suffix(min_samples)
+    return f"ensemble-equal-weight-refresh-{cutoff.isoformat()}-lead{lead}{suffix}"
+
+
+def _command(*parts: object) -> list[str]:
+    return [str(part) for part in parts]
+
+
+def _champion_version(
+    store: PostgresStore,
+    *,
+    family: str,
+    lead_days: int,
+) -> str | None:
+    rows = store.conn.execute(
+        """
+        SELECT model_version
+        FROM model_versions
+        WHERE status = 'champion'
+          AND model_family = %s
+          AND NULLIF(config->>'lead_days', '')::int = %s
+        ORDER BY model_version
+        """,
+        (family, lead_days),
+    ).fetchall()
+    if len(rows) > 1:
+        versions = ", ".join(str(row[0]) for row in rows)
+        raise RuntimeError(f"multiple champions for {family} lead={lead_days}: {versions}")
+    return None if not rows else str(rows[0][0])
+
+
+def _run(command: list[str], *, dry_run: bool, env: dict[str, str]) -> None:
+    print("$ " + " ".join(shlex.quote(part) for part in command))
+    if dry_run:
+        return
+    result = subprocess.run(
+        command,
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+    if result.stdout.strip():
+        print(result.stdout.rstrip())
+    if result.stderr.strip():
+        print(result.stderr.rstrip(), file=sys.stderr)
+    if result.returncode != 0:
+        raise RuntimeError(f"command failed with exit code {result.returncode}")
+
+
+def _verified_component(
+    *,
+    store: PostgresStore,
+    model: str,
+    version: str,
+    path: Path,
+    cutoff: date,
+    lead: int,
+    min_samples: int,
+) -> ComponentArtifact:
+    artifact = load_model_artifact(path)
+    registered = store.model_version_sha256(version)
+    if registered is None:
+        raise RuntimeError(f"model_version={version} is not registered")
+    if artifact.model_version != version:
+        raise RuntimeError(f"artifact version mismatch for {version}")
+    if artifact.sha256 != registered:
+        raise RuntimeError(f"artifact sha256 mismatch for {version}")
+    if artifact.data_cutoff != cutoff:
+        raise RuntimeError(
+            f"artifact {version} cutoff={artifact.data_cutoff} != requested {cutoff}",
+        )
+    if int(artifact.config.get("lead_days", 0)) != lead:
+        raise RuntimeError(f"artifact {version} lead mismatch")
+    if artifact.config.get("model") != model:
+        raise RuntimeError(f"artifact {version} model mismatch")
+    if int(artifact.config.get("min_samples", 0)) != min_samples:
+        raise RuntimeError(f"artifact {version} min_samples mismatch")
+    return ComponentArtifact(model=model, path=path, artifact=artifact)
+
+
+def _verified_bundle(
+    *,
+    store: PostgresStore,
+    version: str,
+    path: Path,
+    cutoff: date,
+    lead: int,
+    min_samples: int,
+) -> None:
+    bundle = load_ensemble_artifact(path)
+    registered = store.model_version_sha256(version)
+    if registered is None:
+        raise RuntimeError(f"model_version={version} is not registered")
+    if bundle.model_version != version:
+        raise RuntimeError(f"bundle version mismatch for {version}")
+    if bundle.sha256 != registered:
+        raise RuntimeError(f"bundle sha256 mismatch for {version}")
+    if bundle.data_cutoff != cutoff:
+        raise RuntimeError(
+            f"bundle {version} cutoff={bundle.data_cutoff} != requested {cutoff}",
+        )
+    if bundle.lead_days != lead:
+        raise RuntimeError(f"bundle {version} lead mismatch")
+    if bundle.config.get("model_family") != ENSEMBLE_MODEL_FAMILY:
+        raise RuntimeError(f"bundle {version} family mismatch")
+    if len(bundle.components) != len(MODELS):
+        raise RuntimeError(f"bundle {version} does not have {len(MODELS)} components")
+    if int(bundle.config.get("min_samples", 0)) != min_samples:
+        raise RuntimeError(f"bundle {version} min_samples mismatch")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dsn", default=DEFAULT_DSN)
+    parser.add_argument("--date", type=date.fromisoformat, default=date.today())
+    parser.add_argument("--horizon", type=int, default=2)
+    parser.add_argument(
+        "--min-samples",
+        type=int,
+        default=DEFAULT_MIN_SAMPLES,
+        help="minimum training samples; non-default values add -minN to artifact versions",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="persist a new prediction run even if one exists for the target/version",
+    )
+    parser.add_argument(
+        "--build-only",
+        action="store_true",
+        help="build and verify artifacts but do not persist predictions",
+    )
+    parser.add_argument(
+        "--ignore-champion",
+        action="store_true",
+        help="use the freshly built ensemble bundle instead of the registered champion",
+    )
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    if args.horizon < 1 or args.horizon > 7:
+        parser.error("--horizon must be in 1..7")
+    if args.min_samples < 1:
+        parser.error("--min-samples must be positive")
+
+    child_env = {**os.environ, "DATABASE_URL": args.dsn}
+
+    with PostgresStore(args.dsn) as store:
+        latest = store.latest_label_date()
+        if latest is None:
+            print("no settled labels; cannot build artifacts")
+            return 1
+        cutoff = min(latest, args.date - timedelta(days=1))
+        if cutoff >= args.date:
+            print(f"no usable cutoff before {args.date}")
+            return 1
+        print(f"date={args.date} horizon={args.horizon} cutoff={cutoff}")
+
+        for lead in range(1, args.horizon + 1):
+            target = args.date + timedelta(days=lead - 1)
+            component_paths: list[Path] = []
+            for model in MODELS:
+                version = _baseline_version(
+                    model,
+                    cutoff,
+                    lead,
+                    min_samples=args.min_samples,
+                )
+                path = ARTIFACT_DIR / f"{version}.json"
+                component_paths.append(path)
+                if store.model_version_sha256(version) is None:
+                    _run(
+                        _command(
+                            sys.executable,
+                            ROOT / "scripts" / "build_baseline_artifact.py",
+                            "--model",
+                            model,
+                            "--lead",
+                            lead,
+                            "--end",
+                            cutoff.isoformat(),
+                            "--min-samples",
+                            args.min_samples,
+                            "--model-version",
+                            version,
+                            "--artifact",
+                            path,
+                        ),
+                        dry_run=args.dry_run,
+                        env=child_env,
+                    )
+                if not args.dry_run:
+                    _verified_component(
+                        store=store,
+                        model=model,
+                        version=version,
+                        path=path,
+                        cutoff=cutoff,
+                        lead=lead,
+                        min_samples=args.min_samples,
+                    )
+
+            bundle_version = _ensemble_version(
+                cutoff,
+                lead,
+                min_samples=args.min_samples,
+            )
+            bundle_path = ARTIFACT_DIR / f"{bundle_version}.json"
+            if store.model_version_sha256(bundle_version) is None:
+                _run(
+                    _command(
+                        sys.executable,
+                        ROOT / "scripts" / "build_ensemble_artifact.py",
+                        "--components",
+                        *component_paths,
+                        "--model-version",
+                        bundle_version,
+                        "--artifact",
+                        bundle_path,
+                    ),
+                    dry_run=args.dry_run,
+                    env=child_env,
+                )
+            if not args.dry_run:
+                _verified_bundle(
+                    store=store,
+                    version=bundle_version,
+                    path=bundle_path,
+                    cutoff=cutoff,
+                    lead=lead,
+                    min_samples=args.min_samples,
+                )
+
+            if args.build_only:
+                print(f"build-only {bundle_version} target={target} lead={lead}")
+                continue
+
+            try:
+                champion_version = (
+                    None
+                    if args.ignore_champion
+                    else _champion_version(
+                        store,
+                        family=ENSEMBLE_MODEL_FAMILY,
+                        lead_days=lead,
+                    )
+                )
+            except RuntimeError as exc:
+                print(f"champion error: {exc}")
+                return 1
+            run_version = champion_version or bundle_version
+            if not args.force and store.prediction_run_exists(
+                target_date=target,
+                model="ensemble",
+                model_version=run_version,
+                lead_days=lead,
+            ):
+                print(f"skip existing prediction {run_version} target={target} lead={lead}")
+                continue
+            inference_args: list[object] = [
+                sys.executable,
+                ROOT / "scripts" / "predict_brackets.py",
+                "--target",
+                target,
+                "--lead",
+                lead,
+                "--shortlist",
+                "--persist",
+            ]
+            if champion_version:
+                print(
+                    f"using champion {champion_version} target={target} lead={lead} "
+                    f"(fresh bundle {bundle_version})",
+                )
+                inference_args.extend(
+                    [
+                        "--champion",
+                        "--champion-family",
+                        ENSEMBLE_MODEL_FAMILY,
+                    ],
+                )
+            else:
+                inference_args.extend(["--ensemble-artifact", bundle_path])
+            _run(
+                _command(*inference_args),
+                dry_run=args.dry_run,
+                env=child_env,
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

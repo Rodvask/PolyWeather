@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh PolyWeather CLOB price history twice daily
+Requires=polyweather-prices.service
+
+[Timer]
+OnCalendar=*-*-* 09:20:00 UTC
+OnCalendar=*-*-* 21:20:00 UTC
+AccuracySec=10min
+Persistent=true
+Unit=polyweather-prices.service
+
+[Install]
+WantedBy=timers.target

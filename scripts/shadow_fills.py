@@ -1,0 +1,346 @@
+#!/usr/bin/env python
+"""Paper-fill a persisted prediction run against stored L2 books.
+
+This does not place orders. It walks the stored ask ladder for each bracket,
+applies the documented taker fee, and reports whether the lower-bound edge
+survives the executable fill. Only the best executable bracket per event is
+kept as ``BUY``; correlated alternatives are marked ``DUPLICATE_EVENT``. Run
+``collect.py`` and ``predict_brackets.py --persist`` first; this script only
+evaluates the persisted run.
+
+Example:
+    .venv/bin/python scripts/shadow_fills.py --run-id 27 \
+        --max-book-age-seconds 300 --json-out artifacts/shadow/run27.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+
+from polyweather.domain.shadow import ShadowDecision
+from polyweather.execution import OrderPolicy, execute_paper, plan_buy_order
+from polyweather.storage import payload_hash
+from polyweather.storage.postgres import PostgresStore
+
+DEFAULT_DSN = os.getenv(
+    "DATABASE_URL",
+    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+)
+
+
+def _select_event_winners(decisions: list[dict[str, object]]) -> int:
+    """Keep only the best BUY per event; mark the rest duplicates.
+
+    Brackets in one temperature event are mutually exclusive and correlated.
+    Counting several of them as independent trades would overstate capacity and
+    violate the one-YES-per-event rule used by the closed-market benchmark.
+    """
+    groups: dict[str, list[dict[str, object]]] = {}
+    for record in decisions:
+        groups.setdefault(str(record["event_key"]), []).append(record)
+    winners = 0
+    for group in groups.values():
+        candidates = [record for record in group if record["decision"] == "BUY"]
+        if not candidates:
+            continue
+        best = max(candidates, key=lambda record: float(record["net_edge"]))
+        for record in candidates:
+            if record is not best:
+                record["decision"] = "DUPLICATE_EVENT"
+        winners += 1
+    return winners
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dsn", default=DEFAULT_DSN)
+    parser.add_argument("--run-id", type=int, default=None)
+    parser.add_argument("--max-book-age-seconds", type=float, default=300.0)
+    parser.add_argument("--max-shares", type=float, default=100.0)
+    parser.add_argument("--min-order-size", type=float, default=5.0)
+    parser.add_argument("--min-edge", type=float, default=0.05)
+    parser.add_argument("--fee-rate", type=float, default=0.05)
+    parser.add_argument(
+        "--statistics",
+        default="highest",
+        help="comma-separated highest/lowest to evaluate (default: highest)",
+    )
+    parser.add_argument(
+        "--persist",
+        action="store_true",
+        help="append decisions to shadow_decisions (idempotent per run/config)",
+    )
+    parser.add_argument(
+        "--json-out",
+        type=Path,
+        default=None,
+        help="optional JSON report path",
+    )
+    args = parser.parse_args()
+    if args.max_book_age_seconds <= 0:
+        parser.error("--max-book-age-seconds must be positive")
+    if args.max_shares <= 0:
+        parser.error("--max-shares must be positive")
+    if args.min_order_size < 0:
+        parser.error("--min-order-size must be non-negative")
+    if args.min_edge < 0:
+        parser.error("--min-edge must be non-negative")
+    if args.fee_rate < 0:
+        parser.error("--fee-rate must be non-negative")
+    statistics = {value.strip() for value in args.statistics.split(",") if value.strip()}
+    invalid_statistics = statistics - {"highest", "lowest"}
+    if invalid_statistics:
+        parser.error(f"invalid statistics: {sorted(invalid_statistics)}")
+    if not statistics:
+        parser.error("--statistics cannot be empty")
+
+    config: dict[str, object] = {
+        "logic_version": 2,
+        "max_book_age_seconds": args.max_book_age_seconds,
+        "max_shares": args.max_shares,
+        "min_order_size": args.min_order_size,
+        "min_edge": args.min_edge,
+        "fee_rate": args.fee_rate,
+        "limit_price_rule": "floor_tick_min(max_price, probability_lcb)",
+        "tick_source": "market_snapshots_point_in_time",
+        "min_order_size_source": "venue_book",
+        "share_decimals": 2,
+        "selection": "best_net_edge_per_event",
+        "statistics": sorted(statistics),
+    }
+    policy = OrderPolicy(
+        max_shares=args.max_shares,
+        min_order_size=args.min_order_size,
+        min_edge=args.min_edge,
+        fee_rate=args.fee_rate,
+    )
+    config_hash = payload_hash(config)
+
+    with PostgresStore(args.dsn) as store:
+        if args.run_id is None:
+            row = store.conn.execute(
+                "SELECT max(run_id) FROM prediction_runs",
+            ).fetchone()
+            run_id = row[0] if row else None
+        else:
+            run_id = args.run_id
+        if run_id is None:
+            print("no prediction runs")
+            return 0
+        run = store.conn.execute(
+            """
+            SELECT as_of, target_date, model, model_version
+            FROM prediction_runs
+            WHERE run_id = %s
+            """,
+            (run_id,),
+        ).fetchone()
+        if run is None:
+            print(f"run_id={run_id} not found")
+            return 1
+        as_of, target_date, model, model_version = run
+        rows = store.conn.execute(
+            """
+            SELECT prediction_id, station_id, statistic, market_id, yes_token,
+                   bracket_label, probability, probability_lcb, event_id
+            FROM bracket_predictions
+            WHERE run_id = %s AND statistic = ANY(%s)
+            ORDER BY station_id, statistic, bracket_label
+            """,
+            (run_id, sorted(statistics)),
+        ).fetchall()
+
+        print(
+            f"run_id={run_id} as_of={as_of.isoformat()} target={target_date} "
+            f"model={model} version={model_version} rows={len(rows)} "
+            f"statistics={','.join(sorted(statistics))} "
+            f"max_book_age={args.max_book_age_seconds:.0f}s",
+        )
+        decisions: list[dict[str, object]] = []
+        no_book = 0
+        stale_book = 0
+        missing_metadata = 0
+        no_fill = 0
+        for (
+            prediction_id,
+            station_id,
+            statistic,
+            market_id,
+            token_id,
+            bracket,
+            probability,
+            lcb,
+            event_id,
+        ) in rows:
+            if not token_id:
+                no_book += 1
+                continue
+            book_row = store.latest_book(token_id, as_of=as_of)
+            if book_row is None:
+                no_book += 1
+                continue
+            observed_at, book = book_row
+            age_seconds = (as_of - observed_at).total_seconds()
+            if age_seconds > args.max_book_age_seconds:
+                stale_book += 1
+                continue
+            asks = [(float(level.price), float(level.size)) for level in book.asks]
+            if book.tick_size is None or book.min_order_size is None:
+                missing_metadata += 1
+                continue
+            tick_size = float(book.tick_size)
+            venue_min_order_size = float(book.min_order_size)
+            if tick_size <= 0.0 or venue_min_order_size <= 0.0:
+                missing_metadata += 1
+                continue
+            plan = plan_buy_order(
+                prediction_id=int(prediction_id),
+                event_id=None if event_id is None else str(event_id),
+                target_date=target_date,
+                station_id=station_id,
+                statistic=statistic,
+                market_id=market_id,
+                token_id=token_id,
+                bracket_label=bracket,
+                probability_lcb=float(lcb),
+                venue_min_order_size=venue_min_order_size,
+                asks=asks,
+                policy=policy,
+                tick_size=tick_size,
+                config_hash=config_hash,
+                created_at=as_of,
+            )
+            if plan is None:
+                no_fill += 1
+                continue
+            execution = execute_paper(
+                plan,
+                asks,
+                fee_rate=args.fee_rate,
+                min_order_size=args.min_order_size,
+            )
+            if execution is None:
+                no_fill += 1
+                continue
+            fill = execution.fill
+            net_edge = execution.net_edge
+            decision = "BUY" if net_edge >= args.min_edge else "NO_EDGE"
+            event_key = event_id or f"{station_id}|{statistic}|{target_date.isoformat()}"
+            record = {
+                "prediction_id": int(prediction_id),
+                "event_id": event_id,
+                "event_key": event_key,
+                "station_id": station_id,
+                "statistic": statistic,
+                "market_id": market_id,
+                "token_id": token_id,
+                "bracket": bracket,
+                "probability": float(probability),
+                "probability_lcb": float(lcb),
+                "book_observed_at": observed_at.isoformat(),
+                "book_age_seconds": age_seconds,
+                "best_ask": float(book.best_ask.price) if book.best_ask else None,
+                "ask_depth": sum(size for _, size in asks),
+                "fill_shares": fill.shares,
+                "fill_average_price": fill.average_price,
+                "fill_notional": fill.notional,
+                "fill_fee": fill.fee,
+                "fee_per_share": fill.fee_per_share,
+                "net_edge": net_edge,
+                "decision": decision,
+            }
+            decisions.append(record)
+
+        buys = _select_event_winners(decisions)
+        duplicate_brackets = sum(
+            1 for record in decisions if record["decision"] == "DUPLICATE_EVENT"
+        )
+        total_notional = sum(
+            float(record["fill_notional"]) for record in decisions if record["decision"] == "BUY"
+        )
+        total_fee = sum(
+            float(record["fill_fee"]) for record in decisions if record["decision"] == "BUY"
+        )
+        for record in decisions:
+            print(
+                f"  {record['station_id']} {record['bracket']:>16} "
+                f"p={record['probability']:.3f} "
+                f"lcb={record['probability_lcb']:.3f} "
+                f"ask={record['best_ask']} depth={record['ask_depth']:.1f} "
+                f"fill={record['fill_average_price']:.3f} "
+                f"shares={record['fill_shares']:.2f} "
+                f"fee/sh={record['fee_per_share']:.4f} "
+                f"net={record['net_edge']:+.3f} {record['decision']}",
+            )
+
+        persisted = 0
+        if args.persist:
+            shadow_rows = [
+                ShadowDecision(
+                    run_id=run_id,
+                    prediction_id=int(record["prediction_id"]),
+                    config_hash=config_hash,
+                    config=config,
+                    event_id=(None if record["event_id"] is None else str(record["event_id"])),
+                    station_id=str(record["station_id"]),
+                    statistic=str(record["statistic"]),
+                    market_id=str(record["market_id"]),
+                    yes_token=str(record["token_id"]),
+                    bracket_label=str(record["bracket"]),
+                    probability=float(record["probability"]),
+                    probability_lcb=float(record["probability_lcb"]),
+                    book_observed_at=datetime.fromisoformat(str(record["book_observed_at"])),
+                    best_ask=(None if record["best_ask"] is None else float(record["best_ask"])),
+                    fill_shares=float(record["fill_shares"]),
+                    fill_average_price=float(record["fill_average_price"]),
+                    fill_notional=float(record["fill_notional"]),
+                    fill_fee=float(record["fill_fee"]),
+                    fee_per_share=float(record["fee_per_share"]),
+                    net_edge=float(record["net_edge"]),
+                    decision=str(record["decision"]),
+                )
+                for record in decisions
+            ]
+            persisted = store.record_shadow_decisions(shadow_rows)
+            store.commit()
+            print(
+                f"persisted={persisted} config_hash={config_hash} rows={len(shadow_rows)}",
+            )
+
+    print(
+        f"summary rows={len(rows)} books={len(decisions)} no_book={no_book} "
+        f"stale_book={stale_book} missing_metadata={missing_metadata} "
+        f"no_fill={no_fill} buys={buys} "
+        f"duplicate_brackets={duplicate_brackets} persisted={persisted} "
+        f"notional={total_notional:.4f} fee={total_fee:.4f}",
+    )
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "as_of": as_of.isoformat(),
+                    "target_date": target_date.isoformat(),
+                    "model": model,
+                    "model_version": model_version,
+                    "config": config,
+                    "config_hash": config_hash,
+                    "persisted": persisted,
+                    "decisions": decisions,
+                },
+                indent=2,
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        print(f"wrote {args.json_out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

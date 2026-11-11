@@ -1,0 +1,13 @@
+[Unit]
+Description=Backfill PolyWeather labels after US local day close
+Requires=polyweather-labels.service
+
+[Timer]
+OnCalendar=*-*-* 09:10:00 UTC
+OnCalendar=*-*-* 13:10:00 UTC
+AccuracySec=10min
+Persistent=true
+Unit=polyweather-labels.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,865 @@
+# Architecture — PolyWeather
+
+> Contracts and design. The snippets are pseudocode/contracts, not final implementation; they are adapted to the exact API of `nautilus_trader==2.0.0rc8`.
+
+## 1. Principles
+
+1. **Point-in-time by design.** Every feature and prediction carries `as_of` and `source_timestamp`; the builder rejects future data.
+2. **A single `SettlementSpec`.** Backtest and production use the same parser and the same bracket definition.
+3. **Model/execution separation.** The model runs in a service; Nautilus executes. The interface is a prediction contract.
+4. **Thin strategy.** The strategy does not train, does not parse rules, and does not download data; it consumes predictions and books.
+5. **Reproducibility.** Model version, rule hash, data snapshot, and parser version in every prediction/trade.
+6. **Safe degradation.** If a critical datum is missing, size is reduced or trading is paused; it is never "filled in" with a silent assumption.
+7. **Minimal complexity.** Docker Compose, Postgres, Redis, Parquet. No Kubernetes in v1.
+
+## 2. Context
+
+```mermaid
+flowchart TB
+  subgraph External
+    PM[Polymarket Gamma/CLOB/WSS]
+    AW[Aviation Weather METAR]
+    IEM[IEM ASOS]
+    OM[Open-Meteo / NBM / HRRR]
+    HKO[HKO / NWS CLI]
+  end
+
+  subgraph PolyWeather
+    COL[Collector]
+    DB[(Postgres/Timescale)]
+    LAKE[(Parquet)]
+    REDIS[(Redis)]
+    MODEL[Model service]
+    TRADER[Nautilus trader]
+    EVAL[Evaluator]
+    OBS[Prometheus/Grafana]
+  end
+
+  PM --> COL
+  AW --> COL
+  IEM --> COL
+  OM --> COL
+  HKO --> COL
+  COL --> DB
+  COL --> LAKE
+  COL --> REDIS
+  DB --> MODEL
+  LAKE --> MODEL
+  REDIS --> MODEL
+  MODEL --> REDIS
+  REDIS --> TRADER
+  PM <--> TRADER
+  TRADER --> DB
+  DB --> EVAL
+  REDIS --> EVAL
+  EVAL --> DB
+  DB --> OBS
+  TRADER --> OBS
+  MODEL --> OBS
+```
+
+## 3. Components
+
+| Service | Responsibility | State |
+|---|---|---|
+| `collector` | Discover events, backfill, WSS of books/trades, METAR, forecasts, CLI/HKO | Stateless + checkpoint in DB/Redis |
+| `model` | Features, inference, calibration, blend, publication of predictions | Stateless; artifacts in registry |
+| `trader` | Nautilus node, strategy, risk manager, execution | Stateful (positions in Nautilus/DB) |
+| `evaluator` | Labels, metrics, drift, champion/challenger | Batch |
+| `ops` | Prometheus, Grafana, alerts | Stateless |
+| `postgres` | Relational data + time series | Stateful |
+| `redis` | Streams, cache, locks, pub/sub | Stateful (AOF) |
+| `parquet` | Lake for research/backtest | Object storage/local |
+
+**Why not a single process:** the collector and the model can be restarted without touching the trader; the trader must not be blocked by a backfill. Communication is through DB/Redis, not through synchronous calls on the critical path.
+
+### 3.1 Discovery and guard
+
+The collector cannot trust a single page or the tag:
+
+1. It pages `/events?tag_slug=weather` until a page comes back incomplete (Gamma limits to 100 per page).
+2. For target cities/dates, it tries canonical slugs `{highest,lowest}-temperature-in-{city}-on-{month}-{day}-{year}` with `/events?slug=...`. The tag may omit valid events.
+3. It deduplicates by `event_id`/`slug`, validates the prefix, and parses each bracket.
+4. It requires `version == "v1"` for weather markets. If Gamma/CLOB returns `v2` or an unknown value, the market is marked `unsupported`, an alert is raised, and it is paused; no silent fallback is attempted.
+5. It builds an `EventCatalog` with `SettlementSpec` (including `statistic` highest/lowest, `fallback_sources`) and validates the ladder: one lower tail, one upper tail, contiguous intervals, correct width, and consistent units.
+6. It rejects the event if there are gaps/overlaps, an unknown station, or a mixed unit.
+
+This protects against three observed failures: an incomplete first page, an incomplete tag, and a lowest settlement computed as a maximum.
+
+## 4. Data flow
+
+### 4.1 Market lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> Discovered: Gamma
+  Discovered --> Normalized: SettlementSpec + brackets
+  Normalized --> Active: books + forecast
+  Active --> Active: METAR / forecast / quotes
+  Active --> Cutoff: end of local day - margin
+  Cutoff --> PendingSettlement: next routine METAR
+  PendingSettlement --> Resolved: official outcome
+  Resolved --> Reconciled: P&L + redemption
+  Reconciled --> [*]
+```
+
+### 4.2 Intraday sequence
+
+```mermaid
+sequenceDiagram
+  participant W as WSS CLOB
+  participant C as Collector
+  participant D as DB/Redis
+  participant M as Model
+  participant S as Strategy
+  participant X as CLOB
+  participant E as Evaluator
+
+  W->>C: book/price_change
+  C->>D: quote + snapshot
+  C->>D: new METAR
+  M->>D: point-in-time features
+  M->>M: nowcast + calibration + blend
+  M->>D: Prediction
+  S->>D: reads Prediction + book
+  S->>S: net edge, LCB, size
+  S->>X: LIMIT (maker/taker)
+  X-->>S: order/trade
+  S->>D: order/fill/position
+  E->>D: markout, P&L
+```
+
+## 5. Repository structure
+
+```
+PolyWeather/
+├── pyproject.toml
+├── uv.lock
+├── README.md
+├── docs/
+│   ├── PLAN.md
+│   ├── RESEARCH.md
+│   ├── ARCHITECTURE.md
+│   ├── ROADMAP.md
+│   └── STATIONS.md
+├── src/polyweather/
+│   ├── config/
+│   │   ├── settings.py
+│   │   └── venues.py
+│   ├── domain/
+│   │   ├── settlement.py      # SettlementSpec, parser, rounding, max/min
+│   │   ├── stations.py        # registry, slug_city, timezones
+│   │   ├── brackets.py        # intervals, normalization
+│   │   ├── slugs.py           # canonical event slug build/parse
+│   │   ├── catalog.py         # event -> station/spec/ladder validation
+│   │   ├── labels.py          # daily settlement labels from METAR
+│   │   ├── instruments.py     # mapping Polymarket -> Nautilus
+│   │   └── money.py
+│   ├── data/
+│   │   ├── gamma.py
+│   │   ├── clob.py
+│   │   ├── wss.py
+│   │   ├── metar.py
+│   │   ├── iem.py
+│   │   ├── previous.py
+│   │   ├── forecasts.py
+│   │   ├── cli.py
+│   │   └── hko.py
+│   ├── storage/
+│   │   ├── __init__.py
+│   │   └── postgres.py
+│   ├── features/
+│   │   ├── build.py
+│   │   ├── nowcast.py
+│   │   └── regime.py
+│   ├── models/
+│   │   ├── baseline.py
+│   │   ├── nowcast.py
+│   │   ├── ensemble.py
+│   │   ├── evaluation.py
+│   │   ├── emos.py
+│   │   ├── quantile.py
+│   │   ├── calibrate.py
+│   │   ├── blend.py
+│   │   └── registry.py
+│   ├── research/
+│   │   ├── backtest.py
+│   │   ├── fill_model.py
+│   │   ├── fee_model.py
+│   │   └── metrics.py
+│   ├── strategy/
+│   │   ├── weather_strategy.py
+│   │   ├── edge.py
+│   │   └── sizing.py
+│   ├── risk/
+│   │   ├── limits.py
+│   │   ├── kelly.py
+│   │   └── kill_switch.py
+│   ├── execution/
+│   │   ├── orders.py
+│   │   └── reconcile.py
+│   ├── services/
+│   │   ├── collector.py
+│   │   ├── model_service.py
+│   │   ├── trader.py
+│   │   └── evaluator.py
+│   └── ops/
+│       ├── metrics.py
+│       └── alerts.py
+├── tests/
+│   ├── unit/
+│   ├── golden/
+│   ├── integration/
+│   └── replay/
+├── scripts/
+│   ├── collect.py
+│   ├── collect_metar.py
+│   ├── collect_forecasts.py
+│   ├── collect_previous.py
+│   ├── backfill_iem.py
+│   ├── backfill_labels.py
+│   ├── backfill_previous.py
+│   ├── backfill_prices.py
+│   ├── train_baseline.py
+│   ├── walk_forward.py
+│   ├── predict_brackets.py
+│   ├── evaluate_predictions.py
+│   ├── backfill.py
+│   ├── promote_model.py
+│   ├── smoke_polymarket.py
+│   ├── smoke_nautilus.py
+│   ├── smoke_settlement.py
+│   ├── smoke_wss.py
+│   ├── sweep_settlements.py
+│   ├── market_metadata.py
+│   ├── spread_report.py
+│   └── volume_report.py
+├── migrations/
+│   ├── 0001_core.sql
+│   ├── 0002_event_metadata_hash.sql
+│   ├── 0003_price_history.sql
+│   ├── 0004_forecasts.sql
+│   ├── 0005_forecast_content_hash.sql
+│   ├── 0006_settlement_labels.sql
+│   ├── 0007_previous_daily_forecasts.sql
+│   ├── 0008_predictions.sql
+│   ├── 0009_prediction_quote_timestamp.sql
+│   ├── 0010_model_registry.sql
+│   ├── 0011_book_quote_timestamp_check.sql
+│   └── 0012_shadow_decisions.sql
+├── docker/
+│   └── compose.yaml
+└── notebooks/
+```
+
+## 6. Data model
+
+### 6.1 Main tables
+
+| Table | Key fields | Notes |
+|---|---|---|
+| `stations` | `station_id`, `icao`, `name`, `timezone`, `country`, `unit`, `venue` | Versioned registry |
+| `events` | `event_id`, `slug`, `title`, `neg_risk`, `rule_hash`, `start`, `end` | Gamma |
+| `markets` | `market_id`, `event_id`, `condition_id`, `question`, `bucket_low`, `bucket_high`, `bucket_label`, `token_yes`, `token_no`, `tick_size`, `min_size`, `status` | Unique per event/bucket |
+| `settlement_specs` | `venue`, `market_id`, `source`, `station_id`, `date_local`, `timezone`, `statistic`, `unit`, `bracket_width`, `fallback_sources`, `parser_version`, `rule_hash` | Immutable per version |
+| `metar_reports` | `station_icao`, `observed_at_utc`, `raw`, `report_type`, `temp_c`, `dewpoint_c`, `is_correction`, `source`, `revision`, `received_at` | Timescale |
+| `forecast_runs` | `run_id`, `station_id`, `model`, `run_time`, `fetched_at`, `source`, `content_hash` | Vintage of a download; `run_time` may be NULL |
+| `forecast_values` | `run_id`, `variable`, `member`, `valid_time`, `value`, `unit` | Hourly members; PK `(run_id, variable, member, valid_time)` |
+| `settlement_labels` | `station_id`, `date_local`, `statistic`, `source`, `input_source`, `value`, `unit`, `bracket`, `parser_version` | Immutable daily label per parser/source version |
+| `previous_daily_forecasts` | `station_id`, `model`, `lead_days`, `date_local`, `statistic`, `value`, `unit`, `hour_count`, `fetched_at` | Historical deterministic forecast reduced to local daily maximum/minimum |
+| `quote_ticks` | `token_id`, `instrument_id`, `market_id`, `bid_price`, `ask_price`, `bid_size`, `ask_size`, `observed_at`, `received_at` | Forward WSS; append-only dedupe |
+| `trade_ticks` | `token_id`, `instrument_id`, `market_id`, `price`, `size`, `aggressor_side`, `exchange_trade_id`, `observed_at`, `received_at` | Forward WSS; historical Data API pending |
+| `order_book_snapshots` | `market_id`, `ts`, `side`, `price`, `size`, `level` | Timescale; forward |
+| `predictions` | `prediction_id`, `market_id`, `as_of`, `model_version`, `p_raw`, `p_cal`, `p_final`, `p_lcb`, `dist_json`, `features_hash` | Immutable |
+| `model_versions` | `model_version`, `model_family`, `created_at`, `data_cutoff`, `config_hash`, `config`, `artifact_path`, `artifact_sha256`, `status` | Immutable registry of JSON artifacts; `status` research by default |
+| `model_evaluations` | `model_version`, `window_start`, `window_end`, `n_ladders`, `n_brackets`, `brier`, `logloss`, `top1`, `n_decisions`, `n_orders`, `n_filled`, `n_settled`, `notional`, `fees`, `net_pnl`, `wins`, `roi`, `fill_rate`, `avg_slippage`, `is_best`, `promote`, `current_champion`, `reason`, `evaluated_at` | Append-only snapshot of forward evaluation and counterfactual economics |
+| `orders` | `order_id`, `client_order_id`, `market_id`, `side`, `type`, `price`, `qty`, `status`, `created_at` | Audit |
+| `fills` | `fill_id`, `order_id`, `ts`, `price`, `qty`, `fee`, `rebate` | P&L |
+| `positions` | `market_id`, `qty`, `avg_price`, `realized_pnl`, `settled` | Reconciliation |
+| `evaluations` | `model_version`, `window`, `brier`, `log_loss`, `crps`, `ece`, `pnl`, `dd` | Evaluator |
+| `data_health` | `source`, `last_ts`, `lag_s`, `status` | Alerts |
+
+### 6.1.1 Implemented v0 schema
+
+Migration `migrations/0001_core.sql` is applied on Postgres 16 and creates:
+
+- `schema_migrations`: tracking of applied migrations.
+- `event_snapshots`: append-only Gamma catalog. Logical key `(event_id, metadata_hash)`; `observed_at` marks the first time that stable projection was seen.
+- `market_snapshots`: brackets and metadata tied to an `event_snapshot_id`; `UNIQUE (event_snapshot_id, market_id)`.
+- `book_snapshots`: raw CLOB book (bids/asks), best bid/ask, sizes, and `observed_at`; `UNIQUE (market_id, token_id, observed_at)`.
+- `quote_ticks` / `trade_ticks` (migration 0013): top-of-book and forward trades from the native WSS, normalized from Nautilus `QuoteTick`/`TradeTick`. `quote_ticks` deduplicates by `(token_id, observed_at, bid_price, ask_price, bid_size, ask_size)`; `trade_ticks` by `(token_id, observed_at, price, size, aggressor_side)`. `observed_at` is `ts_event` (venue timestamp) and `received_at` is `ts_init` (local reception/processing). The collector keeps all ticks. `received_at-observed_at` **is not pure latency**: a snapshot may have an old event timestamp because the token did not change or because the adapter re-emitted state; that is why the archive uses both timestamps and the execution filter is applied downstream. There may be multiple rows with the same `(token_id, observed_at)` and different size/state; do not deduplicate by timestamp alone. These are not full L2 books: those remain in `book_snapshots` via REST.
+- `price_history`: CLOB points (`token_id`, `market_id`, `observed_at`, `price`, `fidelity_min`, `source`); PK `(token_id, observed_at)`. The backfill uses `startTs`/`endTs` with `fidelity` and without `interval` to avoid `max` downsampling.
+- `metar_reports`: METAR/SPECI from aviationweather with `observed_at_utc`, `report_type`, `raw`, temperature, dew point, and `is_correction`; append-only revision by report hash.
+- `forecast_runs`: one ensemble download per station/model with `run_time` (NULL if the source does not expose it), `fetched_at` (reception time), returned coordinates, `source`, `raw` JSON, and `content_hash`. `UNIQUE (station_id, model, content_hash)` deduplicates the same content even if `generationtime_ms` changes or the download is repeated; the first `fetched_at` is kept.
+- `forecast_values`: hourly values per `variable`, `member` (`control`, `member01`…) and `valid_time`; up to 31 GFS members and 51 ECMWF members per run.
+- `settlement_labels`: daily outcome per station/statistic (`highest`/`lowest`) computed from archived METAR or NWS CLI; stores value, unit, bracket, report counts, and `parser_version`. It is deduplicated by `(station_id, date_local, statistic, source, input_source, parser_version)`. For CLI, `input_source` includes the `product_id` (`nws_api:<uuid>`), so an official correction creates a new row that wins by `label_id` instead of colliding with the initial report.
+- `previous_daily_forecasts`: deterministic Open-Meteo Previous Runs forecast (`gfs_seamless`, `ecmwf_ifs025`, `icon_seamless`) aggregated to the local day's maximum/minimum for each lead 1–7; `hour_count` allows detecting partial days; PK `(station_id, model, lead_days, date_local, statistic)`. It is the historical base of the residual baseline.
+- `prediction_runs` / `bracket_predictions` (migrations 0008/0009/0011): immutable run with `as_of`, `data_cutoff`, `target_date`, `model`, `model_version`, `lead_days`, `config_hash`, and `config` JSON; rows per bracket with probability, `probability_lcb`, price and source (`book`/`book_stale`/`gamma`), `market_price_observed_at` (book timestamp; NULL for Gamma because that source does not expose a timestamp), `edge`, `edge_lcb`, and `features_hash`. Migration 0011 requires a timestamp when the source is `book` or `book_stale`; it remains `NOT VALID` because of 8 legacy rows without a timestamp, so it protects new rows without rewriting history. The run is deduplicated by its audit keys and the rows by `(run_id, station_id, statistic, market_id, bracket_label)`. This is the research v0 schema; the production `predictions` table remains the goal.
+- `model_versions` (migration 0010): immutable registry per `model_version`; stores `model_family`, `data_cutoff`, `config_hash`, `config`, `artifact_path`, `artifact_sha256`, and `status`. Reusing a version with another hash fails. The artifact is canonical JSON with residual groups and does not depend on joblib.
+- `shadow_decisions` (migration 0012): paper fills tied to a run and to a `bracket_predictions` row, with `config_hash`/`config`, observed book, fill, fee, `net_edge`, and decision (`BUY`/`NO_EDGE`/`DUPLICATE_EVENT`). The key `(run_id, prediction_id, config_hash)` makes reruns idempotent. `outcome`/`settled_at`/`pnl` are filled in later: P&L only for `BUY`; the rest remain as counterfactual without a position. There are no real orders or fills.
+- `data_health`: freshness (`last_ts`, `lag_s`, `status`) written by the Gamma, CLOB, WSS, prices, METAR, forecasts, and NWS CLI collectors; for archives/backfills, `lag_s` may be NULL and does not represent live freshness.
+- `scripts/data_gap_report.py`: reports three distinct signals: gaps between unique `observed_at` values (market activity), gaps between global `received_at` values (collector continuity; a re-emitted snapshot with an old timestamp does not hide a reception stall), and event age `received_at - observed_at` (not pure latency: it includes snapshots with an old timestamp/unchanged tokens). It also counts rows with the same `(token_id, observed_at)` (`same_timestamp_rows`), discounts warmup, and separates invalid rows from rows without depth/one-sided. Book gaps are reported as `insert_gap` (`insert_gap_kind=rest_polling_5min`) and reflect the 5-min REST/insertion cycle, not WSS liveness; quote gaps are `receipt_gap` (`receipt_gap_kind=wss_stream`). The report cuts by `received_at <= end` (quotes) and `created_at <= end` (books), so a fixed window does not absorb later late writes.
+
+`metadata_hash` is computed over a stable projection of the event: identity, rules, tokens, tick/min size, state, fees, and dates, with markets sorted by `id`. Volatile Gamma fields (`liquidity`, `volume`, `bestBid/Ask`, `lastTradePrice`, `outcomePrices`, `spread`, `competitive`, `updatedAt`, etc.) do not create a new vintage; the full `raw` is preserved in `event_snapshots.raw` and prices are captured separately in `book_snapshots`. Migration `0002_event_metadata_hash.sql` renamed `raw_hash` to `metadata_hash`. Timescale is not enabled yet: the tables are regular Postgres; conversion to hypertables will happen when the image/extension is added to the compose. Redis, Parquet, and the `market_quotes` and `trades` derivatives are still pending. `quote_ticks`/`trade_ticks` already cover the WSS forward data and `book_snapshots` preserves the REST L2.
+
+### 6.2 Indexes/partitions
+
+- Timescale hypertables by `observed_at` in `metar_reports`, `forecast_values`, `quote_ticks`, `trade_ticks`, `book_snapshots` (pending; v0 uses regular Postgres).
+- Indexes by `(market_id, ts)` and `(station_id, ts)`.
+- Monthly partitions; raw L2 retention 12 months, aggregates permanent.
+- `predictions` partitioned by month; never updated, only inserted.
+
+### 6.3 Parquet
+
+- `lake/market_quotes/venue=polymarket/year=/month=/...`
+- `lake/order_book/...`
+- `lake/metar/...`
+- `lake/forecasts/model=/run_date=/...`
+- `lake/labels/...`
+- Partitioned by date for research; compact small files.
+
+## 7. Data contracts
+
+### 7.1 Domain
+
+```python
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from enum import Enum
+
+
+class Venue(str, Enum):
+    POLYMARKET_GLOBAL = "polymarket_global"
+    POLYMARKET_US = "polymarket_us"
+
+
+class SettlementSource(str, Enum):
+    METAR_ROUTINE = "metar_routine"
+    NWS_CLI = "nws_cli"
+    HKO = "hko"
+    WEATHER_UNDERGROUND = "weather_underground"
+
+
+class SettlementStatistic(str, Enum):
+    HIGHEST = "highest"
+    LOWEST = "lowest"
+
+
+class Unit(str, Enum):
+    C = "C"
+    F = "F"
+
+
+@dataclass(frozen=True)
+class SettlementSpec:
+    venue: Venue
+    market_id: str
+    station_id: str
+    date_local: date
+    timezone: str
+    source: SettlementSource
+    statistic: SettlementStatistic
+    unit: Unit
+    bracket_width: Decimal
+    fallback_sources: tuple[SettlementSource, ...]
+    parser_version: str
+    rule_hash: str
+
+
+@dataclass(frozen=True)
+class SettlementResult:
+    market_id: str
+    value: Decimal
+    unit: Unit
+    bracket: str
+    report_count: int
+    routine_report_count: int
+    parser_version: str
+    is_final: bool
+```
+
+- `fallback_sources` is metadata for the orchestrator; `settlement_value` does not implement the Weather Underground/lowest-bracket fallback. If there are no routine reports with temperature, it raises `ValueError`; the fallback is resolved in the data/operations layer and remains audited.
+- `is_final` is an audit claim by the caller: the default computation returns `False` until the settlement is confirmed; do not infer finality just because the parser produced a value.
+
+### 7.2 Observations and forecasts
+
+```python
+@dataclass(frozen=True)
+class MetarObservation:
+    raw: str
+    station_icao: str | None
+    report_type: str  # "routine" | "speci"; COR flag separate
+    observed_at_utc: datetime | None
+    temp_c: Decimal | None
+    dewpoint_c: Decimal | None
+    is_correction: bool
+    source: str
+    revision: int
+
+
+@dataclass(frozen=True)
+class ForecastRun:
+    station_id: str
+    model: str  # "gfs_seamless", "ecmwf_ifs025"
+    run_time: datetime | None  # NULL when the source does not expose it
+    fetched_at: datetime  # conservative first-observation vintage
+    source: str
+    values: tuple[ForecastValue, ...]  # variable, member, valid_time, value, unit
+
+
+@dataclass(frozen=True)
+class ForecastValue:
+    variable: str  # "temperature_2m"
+    member: str  # "control", "member01"…
+    valid_time: datetime
+    value: Decimal  # source-native unit (°C)
+    unit: str
+
+
+@dataclass(frozen=True)
+class SettlementLabel:
+    station_id: str
+    date_local: date
+    statistic: SettlementStatistic
+    source: SettlementSource
+    input_source: str  # "iem_asos"
+    value: Decimal
+    unit: Unit
+    bracket: str
+    report_count: int
+    routine_report_count: int
+    parser_version: str
+```
+
+### 7.3 Prediction
+
+```python
+@dataclass(frozen=True)
+class Prediction:
+    prediction_id: str
+    market_id: str
+    as_of: datetime
+    model_version: str
+    p_raw: float
+    p_cal: float
+    p_final: float
+    p_lcb: float
+    distribution: dict  # params + quantiles
+    features_hash: str
+    data_cutoff: datetime
+```
+
+Rules:
+
+- `p_final` and `p_lcb` in `[0,1]`; `p_lcb <= p_final`.
+- `p_final` of the normalized ladder; if the ladder is incomplete, `p_final` is computed with the model and marked `coverage`.
+- `as_of >= data_cutoff`; there are no later features.
+- `prediction_id` is a ULID/UUIDv7 for temporal ordering.
+
+### 7.4 Order/risk
+
+Implemented in `src/polyweather/execution/`:
+
+```python
+@dataclass(frozen=True)
+class OrderIntent:
+    client_order_id: str  # deterministic: prediction + token + config_hash
+    market_id: str
+    token_id: str
+    side: Literal["BUY", "SELL"]
+    order_type: Literal["LIMIT"]
+    time_in_force: Literal["IOC", "GTC"]
+    limit_price: float
+    quantity: float
+    created_at: datetime
+    post_only: bool = False
+
+
+@dataclass(frozen=True)
+class OrderPlan:
+    prediction_id: int
+    event_id: str | None
+    target_date: date
+    station_id: str
+    statistic: str
+    market_id: str
+    token_id: str
+    bracket_label: str
+    probability_lcb: float
+    config_hash: str
+    min_order_size: float
+    intent: OrderIntent
+    expected_edge: float
+    expected_fill: PaperFill
+```
+
+`plan_buy_order()` is the only path that converts a prediction into an order: it caps the price at `min(0.999, p_lcb)`, rounds it down to the venue tick, requires visible depth ≥ `max(min_order_size, venue_min_order_size)`, computes `expected_edge`, and emits a candidate LIMIT IOC `OrderIntent` with quantity rounded to 2 decimals. `execute_paper()` consumes the same `OrderIntent` against the L2 ladder. `OrderPolicy` carries sizing, fee, and thresholds. The scripts receive tick and minimum from the venue book; if `latest_book` cannot resolve metadata from `market_snapshots`, they **skip** the row (`missing_metadata`) instead of assuming `0.001`.
+
+`src/polyweather/execution/risk.py` implements the pure gate: `RiskLimits` (absolute amounts per order/event/station/total, maximum open events, edge, minimum size, daily loss, and drawdown), `RiskState` (exposure, open events, `realized_pnl_today`, `drawdown_fraction`, `halted`), and `RiskDecision`. `evaluate_order()` applies the kill switch first (`halted`, `daily_loss_limit`, `drawdown_limit`), then approves, reduces quantity, or rejects; `apply_risk_decision()` updates the state. Reduced quantities receive a new `client_order_id` because quantity is part of the idempotency key. `scripts/preflight_orders.py` is the dry-run consumer: it reads a persisted run, builds plans with the same `plan_buy_order`, applies the gate, and emits the approved intents; `--live-books` uses the public CLOB `/book`, `--shadow-state` loads the paper portfolio, but **does not sign or send orders**. Live execution is still pending.
+
+`src/polyweather/execution/portfolio.py` turns shadow rows into `PaperPortfolio`: unsettled BUYs form exposure per event/station and settled BUYs form realized P&L. Equity is bankroll + realized P&L; open positions are held at cost (no mark-to-market), so their cost cancels between cash and position. Drawdown is peak-to-current over that equity and `realized_pnl_today` uses the UTC date of `settled_at`. The cutoff is point-in-time: with stored books, `prediction_runs.as_of` is used; with `--live-books`, the current time. A position counts as open if its book was observed before the cutoff and there was no settlement before the cutoff; P&L only includes settlements `<= cutoff`. `PostgresStore.shadow_portfolio()` optionally excludes the run being preflighted so its own hypothetical fills are not counted twice.
+
+`src/polyweather/execution/sizing.py` implements fractional Kelly: `kelly_fraction(p_lcb, c)` returns `max(0, (p-c)/(1-c))`, `SizingPolicy` carries bankroll, `λ`, multiplier, and cap, and `size_order()` uses the unit cost of the expected fill (average price + fee) to convert the wager `B·λ·f*·m_t` into shares. The preflight probes at the maximum allowed, computes the quantity, and **replans** to obtain fill/edge at that size; the gate then applies the absolute caps. Shadow keeps size fixed so that signal measurement does not change with bankroll. Connecting live positions/fills, per-region correlation, and multiplier calibration is still pending.
+
+## 8. NautilusTrader integration
+
+### 8.1 Configuration
+
+Intent pseudocode with the names verified in `2.0.0rc8`:
+
+```python
+from nautilus_trader.adapters.polymarket import (
+    PolymarketDataClientConfig,
+    PolymarketDataClientFactory,
+    PolymarketExecutionClientConfig,
+    PolymarketExecutionClientFactory,
+    PolymarketInstrumentProviderConfig,
+)
+from nautilus_trader.config import TradingNodeConfig
+
+provider = PolymarketInstrumentProviderConfig(
+    event_slugs=[...],  # or load_all / market_slugs
+)
+config = TradingNodeConfig(
+    trader_id="POLYWEATHER-001",
+    cache=None,
+    data_clients={
+        "POLYMARKET": PolymarketDataClientConfig(instrument_config=provider),
+    },
+    exec_clients={
+        "POLYMARKET": PolymarketExecutionClientConfig(instrument_config=provider),
+    },
+)
+node = TradingNode(config=config)
+node.add_data_client_factory("POLYMARKET", PolymarketDataClientFactory)
+node.add_exec_client_factory("POLYMARKET", PolymarketExecutionClientFactory)
+node.build()
+```
+
+- Environment variables: `POLYMARKET_PK`, `POLYMARKET_API_KEY`, `POLYMARKET_API_SECRET`, `POLYMARKET_PASSPHRASE`, `POLYMARKET_BUILDER_API_KEY`, `POLYMARKET_BUILDER_SECRET`, `POLYMARKET_BUILDER_PASSPHRASE`. Verify exact names in the pinned version.
+- One live instance per process.
+- The instrument provider loads active markets; the strategy subscribes by `instrument_id`.
+- For an individual instrument without starting the node: `loader = await PolymarketDataLoader.from_market_slug(slug)`; `loader.instrument` is the `BinaryOption`.
+
+### 8.2 Instruments
+
+- `BinaryOption` with `venue=POLYMARKET`, `currency=pUSD` in the probe, `expiration_ns` and `activation_ns`.
+- Observed `instrument_id`: `{condition_id}-{token_id}.POLYMARKET`; do not confuse the YES/NO token with the market.
+- `price_precision=4`, `size_precision=6`, `price_increment=0.001`, `size_increment=0.000001` in the loaded London market; validate per instrument (there are 0.01 ticks).
+- **`expiration_ns` comes from Gamma `endDate`**: in London lowest 10-Nov, `expiration=2026-11-10T12:00Z`, before the local day ends (23:59Z) and before settlement (~03Z on the 11th). Do not use that expiration as a cutoff or as the real contract end. Gate 0 must decide whether to override the instrument, ignore the expiration for the strategy, or use its own instrument.
+- `min_quantity` of the `BinaryOption` was `None`; the real CLOB minimum is 5 shares. Do not trust the instrument for minimum sizing.
+- The `SettlementSpec` does not live in Nautilus; it lives in our domain and is associated by `market_id`.
+- `instrument.info` carries `market_version`, `event_id`, `token_id`, `condition_id`, `market_id`, `question_id`, `market_slug`; it is used to reconcile the catalog.
+
+### 8.3 Data
+
+- The adapter delivers L2 deltas, quotes, and trades. For research, persist the deltas and rebuild snapshots.
+- For the past without L2: build synthetic `QuoteTick`s from `mid ± spread_model/2`; use `TradeTick` when available.
+- For predictions: precompute and publish to Redis; the strategy reads them in `on_timer` (e.g., every 5 s) or in a custom data handler. Avoid network polling inside `on_timer`; local cache only.
+- If custom data is used in Nautilus, define stable types and serialization; do not break the backtest.
+
+### 8.4 Fee model
+
+`2.0.0rc8` exports `nautilus_trader.adapters.polymarket.PolymarketFeeModel` with `get_commission(order, fill_quantity, fill_px, instrument)`. The native fee model is used, not a Python copy:
+
+```python
+from nautilus_trader.adapters.polymarket import PolymarketFeeModel
+
+fee_model = PolymarketFeeModel()
+commission = fee_model.get_commission(order, fill_quantity, fill_px, instrument)
+```
+
+Caveat: Gamma returned empty `fees` in the probe; CLOB exposes `maker_base_fee`/`taker_base_fee` (1000 in London) but the semantics are unconfirmed. Gate 0 must validate the native fee against a real fill and reconcile. Theoretical tests with the documented formula `fee = 0.05 · shares · p · (1-p)`: `p=0.5`, `qty=100` → **1.25 pUSD**; `p=0.1`, `qty=100` → 0.45 pUSD. A result of 6.25 for the first case would correspond to a 0.25 rate, not the documented 0.05; do not adjust the model to that value. `tests/test_nautilus_fee.py` validates `PolymarketFeeModel` offline with a taker order (Submitted→Accepted→Filled) and Gamma `fee_schedule`; the real fill is still pending.
+
+### 8.5 Backtest
+
+Current contract: `src/polyweather/execution/nautilus_backtest.py` (`run_entry_backtest`, `run_l2_entry_backtest`, `run_plan_backtest`) wraps a single BUY IOC in `BacktestEngine`; the `OrderPlan` wrapper uses the shared intent's limit and quantity without trimming. `Quotes` and `BookSnapshot` are explicit inputs (Decimal, nanoseconds); the instrument is a `BinaryOption` with tick 0.001, size 0.000001, `pUSD`, and Gamma `info.fee_schedule`. `execution/replay.py` + `scripts/replay_quotes_nautilus.py` build the L1 series from real `quote_ticks` (`quote_window` deduplicates by timestamp and discards rows without price/size); since there is only top-of-book, the fill is limited to the top size. For L2, `run_l2_entry_backtest` converts each `BookSnapshot` into an `OrderBookDeltas` with clear + sorted levels (bids descending, asks ascending), uses `book_type=L2_MBP`, and lets the matching engine walk depth; `PostgresStore.book_window` + `scripts/replay_l2_nautilus.py` feed it from `book_snapshots`.
+
+```python
+from nautilus_trader.adapters.polymarket import PolymarketFeeModel
+from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
+from nautilus_trader.model import (
+    AccountType, BinaryOption, BookType, Currency, InstrumentClose,
+    InstrumentCloseType, Money, OmsType, Venue,
+)
+
+engine = BacktestEngine(config=BacktestEngineConfig(trader_id="POLY-BACKTEST-001"))
+engine.add_venue(
+    venue=Venue("POLYMARKET"),
+    oms_type=OmsType.NETTING,
+    account_type=AccountType.CASH,
+    base_currency=Currency.from_str("pUSD"),
+    starting_balances=[Money(1000, Currency.from_str("pUSD"))],
+    book_type=BookType.L1_MBP,          # L2: BookType.L2_MBP with OrderBookDeltas
+    fee_model=PolymarketFeeModel(),      # required, even if the fee is zero
+)
+engine.add_instrument(instrument)
+engine.add_strategy(strategy)
+engine.add_data([*quotes, InstrumentClose(...)])  # close only if there is settlement
+engine.run(start=..., end=...)
+```
+
+Findings verified with `2.0.0rc8`:
+
+- The engine **does settle**: an `InstrumentClose` with `close_type=CONTRACT_EXPIRED` triggers a reduce-only SELL expiration order and closes the position. There is no need to simulate a manual SELL; with `close_price` 0/1 the fee is zero (`p·(1-p)=0`), consistent with redemption.
+- Portfolio P&L includes the entry commission: 10 shares @0.50 with fee 0.125 and settlement 1.0 leaves 1004.875 pUSD (`+4.875`); settlement 0 leaves 994.875 (`−5.125`). `account_pnl` is derived from `account.balance_total(pUSD)`.
+- `bypass_logging=True` alone does not silence the engine's INFO logs in this RC; the harness uses `LoggerConfig(stdout_level=ERROR, bypass_logging=True, print_config=False)`.
+- `InstrumentClose` is not the UMA event; the caller must resolve the outcome first (CLI/METAR/UMA).
+
+Verified with L2: 35 real snapshots and the exact snapshot of a 100-share shadow BUY decision gave 100 @ 0.10344 in Nautilus, equal to the paper fill; commission differed by 0.000014 pUSD due to per-level rounding. `benchmark_closed.py --nautilus` adds multi-event replay with a synthetic L1 quote: 2026-11-02→08, 35 events, baseline 28 trades −15.0879 pUSD and nowcast@15 10 trades +9.1165 pUSD with 5 shares; the engine matched the paper (`max_abs_diff` 0.000005). This is not edge: the synthetic quote has no historical L2. `scripts/reconcile_shadow_l2.py` closes the loop with shadow decisions: 3/3 BUYs reproduced exact shares and average price in Nautilus, with engine fee ≤ 0.000014 pUSD below paper. Pending: historical L2, latency/slippage, maker fill, and promotion of the replay to a strategy backtest.
+
+### 8.6 Strategy
+
+```python
+class WeatherStrategy(Strategy):
+    def on_start(self):
+        self.subscribe_order_book_deltas(...)
+        self.subscribe_quotes(...)
+        self.clock.set_timer("predictions", timedelta(seconds=5), self.on_predictions)
+
+    def on_predictions(self, event):
+        pred = self.cache.get_prediction(...)
+        book = self.cache.order_book(...)
+        edge = compute_edge(pred, book, fee_model)
+        decision = self.risk.evaluate(edge)
+        if decision.allowed:
+            self.submit_order(intent)
+
+    def on_order_filled(self, event):
+        self.reconcile(event)
+```
+
+The strategy does not download forecasts or parse METAR. It only consumes `Prediction` + book + risk.
+
+## 9. Model service
+
+### 9.1 Interface
+
+- `GET /health` → artifact status, DB, Redis, last prediction.
+- `GET /model` → champion version, metrics, promotion date.
+- `POST /predict` (internal) → `{market_id, as_of}` → `Prediction`.
+- `POST /reload` (internal, authenticated) → loads champion artifact.
+- Publishes to the Redis Stream `predictions` and persists to Postgres.
+
+### 9.2 Inference
+
+1. Load champion (`joblib`/ONNX) and calibrators at startup.
+2. Build features from DB/lake with `as_of`.
+3. Check freshness and coverage; if anything critical is missing, return a `Prediction` with `status=degraded` and `p_lcb=0` (do not trade).
+4. Predict distribution, calibrate, blend, normalize brackets.
+5. Compute `p_lcb` by bootstrap/parametric.
+6. Persist and publish.
+7. Target latency: < 100 ms per market; batch per event.
+
+**v0 implemented:** `scripts/predict_brackets.py` is research inference, not a service: by default it fits the empirical baseline with data up to `target-1`; with `--artifact` it loads a JSON artifact registered in `model_versions` and verifies model, lead, `data_cutoff < target`, and `artifact_sha256`; with `--ensemble-artifact` it loads a registered bundle, verifies family, version, lead, cutoff, and bundle SHA, and verifies each component against its registered `model_version` and SHA, requiring the same `data_cutoff` across all components (not the same build timestamp). In that case the run uses the artifact's cutoff and `min_samples`. It takes the ladder from the active Gamma snapshot and uses the last book's mid only if `max_book_age_seconds` (default 900) is not exceeded; an older book is persisted as `book_stale` and leaves `edge`/`edge_lcb` NULL, while the Gamma fallback has no timestamp, is used only as a price reference, and does not generate edge; if the sum of Gamma prices is inconsistent (>25%), it does not compute edge. It computes one-sided 95% Wilson `p_lcb` and `edge_lcb` per bracket; it is not a joint interval and does not cover regime error. `--persist` writes an immutable run to `prediction_runs`/`bracket_predictions` with `as_of`, `data_cutoff`, `model_version`, `config_hash`, `features_hash`, `market_price_source`, `market_price_observed_at`, and `artifact_sha256` in features/config; the Gamma fallback leaves the timestamp NULL explicitly. `as_of` is taken after reading the books, so that no observed quote falls after the prediction. The v0 registry allows building and loading baseline artifacts and ensemble bundles (`scripts/build_baseline_artifact.py`, `scripts/build_ensemble_artifact.py`), but there is still no champion/promotion or per-version metrics. The equal-weight ensemble does enter inference with `--ensemble-artifact`: it computes each component ladder, averages probabilities, and uses `p_lcb = min(p_lcb_componentes)` per bracket; it persists `model=ensemble` with components in `features_hash`/`config`. Isotonic calibration remains only in walk-forward evaluators; it did not improve GFS/ECMWF but did improve the ensemble of 3 (0.7238 vs 0.7370), but it is not applied to inference. `scripts/daily_refresh.py` orchestrates the daily flow: cutoff = last settled label, baseline artifacts and bundles per lead, registry/SHA/cutoff/lead/min_samples verification, 5-station `--shortlist`, and idempotent persistence per target/version/lead; it does not include a scheduler or promotion.
+
+**Challenger v0:** `scripts/challenger_report.py` cross-references settled runs with `latest_labels`, requires `model_versions.data_cutoff < prediction_runs.target_date` (PIT in SQL and defense in Python), and picks the most recent run by `(model_version,target_date,lead_days)`; a ladder with a missing label or incompatible unit is discarded entirely so as not to score partial rows, groups by version, and requires `--min-ladders` complete ladders. `src/polyweather/models/challenger.py` implements the pure ranking: Brier, then log loss, then version; `top-1` is reported but does not participate in the ordering. A challenger must beat the champion by `--min-improvement` (default 0.005). The report adds counterfactual economics per version: `src/polyweather/models/counterfactual.py` reproduces each settled bracket against the point-in-time book of `run.as_of` with the same order/fee policy, picks the best edge per event, settles with the label, and computes `n_settled`, net PnL, fees, ROI, fill rate, and slippage. It does not use `shadow_decisions` for the model gate; those rows remain as economics separate from the strategy/config. It applies `--min-settled`/`--min-net-pnl` to the probabilistic result and persists that already-gated `promote`. The report does not mutate `model_versions.status`; `--persist` adds snapshots to `model_evaluations` and requires `--family/--lead` so that the scope is unambiguous. It returns `no_champion`, `champion_underpowered`, `challenger_brier_gain`, `insufficient_improvement`, or `champion_is_best`; mutation of `model_versions.status` is left for later human approval.
+
+**Promotion/rollback v0:** `scripts/promote_model.py` keeps the challenger as a gate and does not automate the decision: by default it only prints the plan. The champion is scoped by `(model_family, config.lead_days)`: the report accepts `--family/--lead`, the promote step derives the scope from the artifact, and the partial index of `0015_champion_scope.sql` guarantees at most one champion per path. A promotion requires `recommendation.promote=true`, `best_version` equal to the target, a settled score for the target and for the champion of that path, `status != champion`, an artifact present, and a SHA identical to the registry; it also requires `n_settled >= --min-settled` (default 30) and `net_pnl > --min-net-pnl` (default 0) for the target, so as not to promote a Brier improvement that does not survive fees/fills. `--apply --confirm-version` executes in one transaction: the previous champion of the path to `retired`, the target to `champion`, and an audit entry in `model_promotions` (migration 0014). Rollback returns to the `previous_version` of the last audited transition of the champion for that path; if there are multiple scopes it requires `--family/--lead`, and it also leaves an audit trail. `predict_brackets.py --champion` selects by `status`, `model_family`, and `config.lead_days`, and dispatches to the ensemble, baseline, or nowcast loader; if there are multiple scopes and `--champion-family` is not passed, it fails closed. `daily_refresh.py` queries the champion of `equal_weight_residual_ensemble` for each lead and uses `--champion`; if none exists, it falls back to the fresh bundle. `--ignore-champion` forces the fresh bundle for recovery/ablation.
+
+**Drift v0 (forecast residuals):** `src/polyweather/models/drift.py` compares the recent window and the reference window of daily errors (`forecast - observed`, in °F) per station/model/lead/statistic. It requires a minimum sample in both windows; an MAE streak requires both a ratio and an absolute delta (defaults: warning 1.25× and 0.75 °F; drift 1.50× and 1.50 °F), and bias only counts if it worsens in absolute value (moving toward zero does not reduce risk). Multipliers: `ok` 1.0, `warning` 0.5, `drift` 0.0, `insufficient` 0.0 by default (configurable, fail-closed). `scripts/drift_report.py` joins `previous_daily_forecasts` with `latest_labels`, converts °C→°F, and emits JSON per scope; it does not mutate the registry or execute orders. `preflight_orders.py --drift-json`/`--drift-latest` applies the multiplier per row: component runs require the exact scope; `ensemble` uses the minimum of the three members and requires all of them to be present; a missing or `insufficient` scope pauses the row (×0). Kelly composes the multiplier over the wager; fixed reduces `max_shares`. The file is explicit: it is not generated or scheduled automatically, its SHA goes into `config_hash`, and it includes `complete`/`filters`; `preflight_orders` rejects `complete=false` so as not to confuse a filtered report with full coverage; it also requires `end < run.as_of.date()` (no lookahead) and `run.as_of.date() - end <= --max-drift-age-days` (default 3). Missing or `insufficient` scopes pause the row. Persisting drift history and validating it forward is still pending. Smoke 2026-09-01→2026-11-09: 200 scopes evaluated (166 ok), 34 in warning/drift, with KHOU highest and KLAX lowest as the main focuses.
+
+**Label revisions (0019):** `settlement_labels` keeps one row per revision (`revision`), with uniqueness per identity+parser+revision. `record_label` takes an advisory lock per identity, compares the latest revision, and only inserts if value/unit/bracket/reports changed; thus a correction gets its own `computed_at`. `load_residual_points(label_as_of=...)` selects the latest revision with `computed_at <= as_of`. Historical labels already backfilled remain at revision 1; this does not reconstruct their past availability, but it prevents losing future corrections. All consumers that join labels (`training_samples`, `latest_label`, `challenger_report`, `evaluate_predictions`, `settle_shadow`, `drift_data`) select the latest revision first; otherwise a correction would duplicate rows and training weight. `training_samples(label_as_of=...)` also allows choosing the revision available at a PIT cutoff; `benchmark_closed.py --label-pit` uses it with the baseline cutoff and reconstructs `nowcast_samples` per event with as-of labels, reusing an anchor cache of METAR anchors so as not to repeat observation queries. `walk_forward.py`, `walk_forward_ensemble.py`, and `walk_forward_nowcast.py` accept `--label-pit --label-settle-hour-utc 14`; at each target they reload `training_samples(end=target-1, label_as_of=target 14:00 UTC)` instead of accumulating backfilled labels or later corrections. In the ensemble this is done per model; in nowcast only the training `observed_f` changes because the anchor does not depend on the label. Online calibration is disabled with `--label-pit` (`calibration=disabled_pit`): the pairs do not carry `computed_at` and in replay with backfilled labels would use hindsight; `raw_calibration_window` and `calibrated` are not emitted until availability is propagated per label.
+
+**Drift forward backtest v0:** `scripts/drift_backtest.py` evaluates the signal with historical cutoffs. The default `pit` mode passes `label_as_of = cutoff+1 14:00 UTC` and `load_residual_points` filters `settlement_labels.computed_at <= label_as_of`, choosing the label in force at that instant; the detector only receives residuals with `date_local <= cutoff` and the outcome uses the most recent label of the following `horizon` days. The `retrospective` mode uses the most recent label for the detector and is descriptive only. The current DB has all historical labels with `computed_at=2026-11-10` (backfill), so `pit` has no sample; the 2026-08-01→11-02 smoke is retrospective and **does not validate PIT**. To validate for real, labels captured live must be accumulated. A synthetic smoke with 49 days and labels computed the next day produced 1 PIT scope (current MAE 2.0 F, future 10.0 F, warning), confirming that the filter and the outcome flow work when vintages exist.
+
+**Persistent drift and schedule v0 (0018):** `drift_report.py --persist` loads `drift_reports`/`drift_scopes`; the canonical `report_hash` excludes `generated_at` so that reruns of the same cutoff do not duplicate rows, and `complete/filters` remain persisted for audit. `polyweather-drift.timer` runs daily at 14:00 UTC with `Persistent=true`, writes `artifacts/drift/latest.json`, and persists the snapshot. After writing the artifact, it updates `data_health.drift_snapshot` only if the report is `complete`; a filtered report is persisted for audit but does not mark health as healthy. The healthcheck marks warning after 36 h (optional before the first run). `preflight_orders --drift-latest` queries the latest `complete` snapshot with `end < run.as_of.date()` and within `--max-drift-age-days`; if none exists, it fails closed. `--drift-json` remains available for replay.
+
+**Persistent evaluations (0016 + 0017):** `model_evaluations` stores an append-only snapshot per `(model_version, window_start, window_end, evaluated_at)` with Brier/log loss/top-1, `is_best`, `promote`, current champion, reason, and counterfactual economics (settled, net PnL, fees, ROI, fill rate, slippage) and the already-gated `promote`. The report does not change the registry; `--persist` only writes these rows and requires `--family/--lead`. This provides a basis for drift and for auditing recommendations without depending on the weekly job's stdout.
+
+**Forward evaluation v0:** `scripts/evaluate_predictions.py` cross-references `prediction_runs`/`bracket_predictions` with the latest `settlement_label` per station/day/statistic (prioritizing `nws_cli` over `metar_routine`), discards rows with an incompatible unit or ladders without exactly one outcome, and reports Brier, log loss, ECE, and top-1. The market comparison uses only `book` quotes with a timestamp; Gamma and `book_stale` do not count as market price. `--forward-only` fixes the start of the blind test at `2026-11-10` and rejects earlier targets. Synthetic smoke with 11 brackets: Brier 0.0040, market Brier 0.0090, skill +0.5556. The registered forward sample includes baseline run_id=17 (KLAX, target 2026-11-10) and 6 runs (20, 22-26; 5 stations, target 2026-11-11); ensemble run_id=27 (KLAX, target 2026-11-10) and 5 runs (28-32; 5 stations, target 2026-11-11); and refresh run_id=33/34 (5 stations, targets 2026-11-10/11): 15 runs / 506 rows. The evaluator joins `model_versions` by default, so it excludes the 4 legacy runs `residual-baseline-v0` (1, 6, 9, 12; 88 rows) unless `--include-unregistered` is used; no run has fresh `book` quotes (`market_n=0`) and there are still no settled labels.
+
+**Automatic labels:** `polyweather-labels.timer` runs at 09:10 and 13:10
+UTC the pair `backfill_iem.py --recent-days 3` → `backfill_labels.py
+--recent-days 3`, after the close of the local day and before the daily
+refresh at 12:00. `backfill_iem --recent-days N` ends on the current UTC day
+(not yesterday), because a U.S. local day closes as late as 08:00 UTC of the
+following day; `shadow_cycle` passes the same one-day margin. The first ingests METAR IEM (network);
+the second computes labels from the DB. It is idempotent. Without ingestion,
+`backfill_labels` would not see new observations and would leave the forward
+target without a label.
+
+**Automatic forward score:** `polyweather-forward-score.timer` runs
+`scripts/forward_score.py` at 09:40 and 13:40 UTC, 30 min after the
+IEM+labels pair. The scorer calls the evaluator with `--forward-only --forward-lock`,
+requires at least one run with the `primary` role, writes `artifacts/forward/latest.json`,
+and records `data_health.forward_score` (`ok` only if there is a scored primary run of the required target —yesterday UTC— and its primary aggregate has
+`metrics.n > 0`; it also requires the 10 `station × highest/lowest`
+pairs of the target in `settlement_labels` and in the predictions of the primary run;
+`degraded` if any pair, label/ladder, or the score is missing or stale). The healthcheck marks it warning
+after 26 h.
+
+**Weekly challenger v0:** `scripts/challenger_weekly.py` enumerates the registered `(model_family, lead_days)` paths, runs `challenger_report.py --persist` per path, and returns failure if any path fails; it does not promote. `polyweather-challenger.timer` runs on Mondays at 16:00 UTC with `Persistent=true`, after the daily refresh at 12:00 UTC, so as not to evaluate stale labels. The job writes `data_health` source `challenger_weekly` (`ok`/`degraded`) and the healthcheck marks it warning if more than 8 days pass without execution; until its first run the source is optional and does not generate a clean-deploy warning. The report still has no real forward labels, so today it persists zero snapshots.
+
+**Intraday nowcast scheduler v0:** `scripts/nowcast_intraday.py` closes the gap between the daily cycle at 12:00 UTC and the METAR cutoff at 15:00 local. It iterates only the five shortlist stations, computes local time with `ZoneInfo`, and considers a station eligible within `[cutoff, cutoff+6 h)`; it picks the most recent registered `metar_nowcast_empirical_residual` artifact with `config.cutoff_hour=15` and `data_cutoff < target_date`, validates base model/lead, runs `predict_brackets.py --station --as-of --nowcast-artifact --persist`, parses `persisted run_id`, and launches `shadow_fills.py --persist`. It is idempotent per `(station_id, target_date, model_version)` by querying `prediction_runs`/`bracket_predictions`, serializes executions with an advisory lock, records `ok/error` in `data_health` (`nowcast_scheduler`; heartbeat `ok` on each check with no stations due and a critical threshold of 26 h in the healthcheck), and does not place orders. `polyweather-nowcast.timer` invokes it every 10 min; `--dry-run` allows reviewing the commands without writing.
+
+**METAR nowcast v0 (research):** `src/polyweather/models/nowcast.py` anchors the partial extreme: `highest` uses `max(observed, forecast)` before 15:00 local and the observed value afterward; `lowest` uses the observed value. `scripts/walk_forward_nowcast.py` reconstructs only reports with `observed_at_utc < cutoff`, fits the same empirical residual model with train up to `t-1`, and evaluates against the final label. Result 2025-03→2026-11: at 18:00 Brier 0.1059 vs 0.7731 for the forecast (n=6,190); the 15 h cutoff was chosen in-sample and the observation timestamp is a proxy for availability, so that synthetic walk-forward is not yet a live signal or a comparison against the market; the closed highest benchmark in the next paragraph does compare against prices. `scripts/build_nowcast_artifact.py` registers a `metar_nowcast_empirical_residual` artifact with residual groups; `predict_brackets.py --nowcast-artifact` verifies family/mode/lead/cutoff/SHA, uses `--as-of` for the clock and quotes (`latest_book_quote(as_of=...)`), disables Gamma in backdated mode, and combines AWC+IEM with deduplication. Forward validation and future members are still pending.
+
+**Closed benchmark v0:** `scripts/backfill_closed_events.py` resolves canonical slugs in Gamma, persists closed events/markets, and downloads `/prices-history` in a target−2 d→+2 d window. `scripts/benchmark_closed.py` takes the last YES price before the local cutoff, normalizes the ladder, and uses as target the winning bracket resolved by the market (`outcome_prices`), not the METAR label; it validates that the `resolutionSource` station matches the registry and excludes mismatches. It discards ladders whose YES sum exceeds 1.20 or whose oldest last trade exceeds `--max-price-age-min` (default 360), signals of stale/illiquid prices. Sample 2026-10-04→11-08: 161 highest events (19 Denver 2026-10-04→22 resolved at KBKF excluded), cutoff 06:00: baseline Brier 0.7783/log loss 1.7392/top-1 33.5% vs market 0.5549/1.0598/57.8%; `station_mismatch_skips=19`. It is a price benchmark, not an execution simulation; the baseline does not beat the market. The 34 lowest events have sums 1.3–3.0 and are left out.
+
+With `--nowcast-cutoff` the same script builds point-in-time METAR anchors for all historical samples, fits the nowcast model with train strictly before each target, and compares it with the market at the same cutoff. 161 highest events (36 days × 5 stations minus the 19 Denver KBKF), target resolved by the market: 15:00 nowcast Brier 0.2061/log loss 0.4751/top-1 85.1% vs market 0.2598/0.4652/78.3%; 18:00 0.0169/0.1307/100% vs 0.0086/0.0229/99.4%. There is no uniform edge: at 15:00 it wins Brier/top-1 but loses log loss; at 18:00 the market wins Brier/log loss. With `--max-price-age-min 30` (n=157, 4 skips) KDEN n=17 remains; it is not stale >30 min, but it is a pocket of 17 events. It is not economic edge: normalized last-trade prices, without fees/spread/fills and the observed timestamp is a proxy for availability. `station_mismatch_skips=19`; `stale_price_skips=0`; 36 days of the same regime/5 stations.
+
+**Economic sensitivity v0 (research):** `src/polyweather/models/economics.py` and `scripts/benchmark_closed.py --economic` select at most one YES bracket per event with `model_p - fill - fee >= --min-edge`, fill = raw price + `--spread-cents` rounded up to the cent, fee `0.05·p·(1-p)`. Closed events use `/prices-history` at **15 min**, so the audit applies `--price-lag-sec 900`. With 30 min of freshness, +5¢, 5% fee, and 900 s lag: point p 159 events, 55 trades, 65.5% wins, ROI +48.5%; `--economic-lcb` (Wilson 95%) 57 trades, 68.4%, +41.3%; +2¢ 67 trades, 59.7%, +46.2%; monthly split point +55.8%/+30.3%. **It is not an executable backtest:** `/prices-history` does not preserve bid/ask or depth, the fill is an assumption, the cutoff/threshold/LCB were chosen in-sample, and the price is still the last trade of a 15-min bar. The operational conclusion remains not to trade until forward L2 and paper fills are captured.
+
+**Paper fills L2 v0.2:** `src/polyweather/models/economics.py:paper_fill_asks` sorts the asks, buys up to `max_shares` and `max_price`, and charges `0.05·shares·p·(1-p)` per level. `src/polyweather/execution/strategy.py:plan_buy_order` is the only strategy→order path: it caps at `min(0.999, p_lcb)`, rounds to the book tick, requires visible depth ≥ `min_order_size`, computes `expected_edge`, and emits a candidate LIMIT IOC `OrderIntent`; the shadow/risk gate requires `expected_edge >= min_edge` before marking `BUY` or sending to live. `src/polyweather/execution/paper.py:execute_paper` consumes the same intent against the ladder. `scripts/shadow_fills.py` takes a persisted `prediction_run`, looks for the full book in `book_snapshots` with `observed_at <= as_of`, requires freshness, and uses that plan (`logic_version=2`); without a plan or fill it remains `no_fill`, and the edge is reviewed before marking `BUY`. Brackets are grouped by `event_id` (fallback station/statistic/date) and only the event's highest `net_edge` remains `BUY`; the other `BUY`s become `DUPLICATE_EVENT`, so that correlated positions are not counted as independent. `--persist` inserts idempotent rows into `shadow_decisions` with a config hash; `scripts/settle_shadow.py` updates `outcome`, `settled_at`, and `pnl` (BUY only) from the latest label, CLI before METAR, and requires **exactly one winning bracket per group `(run_id, event_id/fallback)`**; groups with 0 or >1 winners (incomplete/overlapping ladder) or incompatible units are skipped. `scripts/shadow_cycle.py` chains recent labels (`backfill_iem` + `backfill_labels`, a 3-day window ending on the last complete day per station to exclude a partial label from the current day), collector with `--target-date` for highest+lowest, `daily_refresh --force` to create a new run at decision time, `shadow_fills --statistics highest --persist` for the last ensemble lead-1 runs per station, and `settle_shadow`; `--dry-run` prints the pipeline without network/DB. `shadow_fills` evaluates only `highest` by default: the observed `lowest` books have asks of 0.001 with high depth and are not executable; `--statistics highest,lowest` is opt-in. Synthetic smoke run 27/KLAX 84-85°F and 86-87°F: asks 0.06/0.08, one `BUY` and one `DUPLICATE_EVENT`; persist 2, rerun 0; label 85°F → P&L 46.859 and duplicate without P&L; a synthetic run with two overlapping brackets in the same event gave `invalid_groups=1`, `candidates=0`, without P&L. Smoke of the real cycle with target 2026-11-10: 376 reports, 30 labels, run 53, 55 highest brackets, 0 BUY. Test rows deleted. The script does not place orders. The real book sample is still from a single cutoff; cron/deployment and more forward days are needed for defensible P&L.
+
+**Shadow cycle v0.1:** `scripts/shadow_cycle.py` runs `daily_refresh --build-only` (warms/verifies artifacts without persisting), then `collect.py --target-date <target> --kind both` for **each target in the horizon**, then `daily_refresh --force` to create decisions with freshly captured books, and finally `shadow_fills` for the last run of each target/station; `settle_shadow` settles only up to the cycle date. Invariants: a local label is only computed if its local day has already ended; the YES token is taken from `outcomes` (`Yes`/`No`), never by position; an inference run without persisted rows returns an error instead of pretending success. Evidence 2026-11-10 (horizon 2, targets 11-10/11): commands in order, runs 61/62, fresh books, and paper fills; it is not evidence of edge.
+
+### 9.3 Artifacts
+
+```
+artifacts/
+  emos/
+    station=KLGA/lead=0/model_version=.../model.joblib
+  calibration/
+    station=KLGA/type=beta/model_version=...
+  blend/
+    station=KLGA/model_version=...
+  registry.json
+```
+
+- v0 implemented: `artifacts/models/<model_version>.json` (canonical JSON, no joblib) + a row in `model_versions` with `artifact_sha256`; `scripts/build_baseline_artifact.py` builds and registers a baseline, `scripts/build_ensemble_artifact.py` registers an `equal-weight-residual-ensemble` bundle that references the SHAs of its components and registers `data_cutoff`/`lead_days` per component, and `scripts/build_nowcast_artifact.py` registers `metar_nowcast_empirical_residual` with groups per cutoff; `predict_brackets.py --artifact|--ensemble-artifact|--nowcast-artifact` verifies the SHA against the registry and, in the bundle, also each component. The `emos/calibration/blend/registry.json` layout above remains the v1 goal.
+- Semantic `model_version`: `emos-2026.11.1+cal.3+blend.2`.
+- v1: `git_sha`, `data_snapshot_id`, `metrics`; v0 `status` remains `research`.
+- Never overwritten; a new version is created.
+
+## 10. Deployment
+
+```yaml
+# docker/compose.yaml (schema)
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg16
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+  collector:
+    build: .
+    command: ["python", "-m", "polyweather.services.collector"]
+    depends_on: [postgres, redis]
+  model:
+    build: .
+    command: ["python", "-m", "polyweather.services.model_service"]
+    depends_on: [postgres, redis]
+  trader:
+    build: .
+    command: ["python", "-m", "polyweather.services.trader"]
+    depends_on: [postgres, redis]
+    env_file: [.env.trader]
+  evaluator:
+    build: .
+    command: ["python", "-m", "polyweather.services.evaluator"]
+    depends_on: [postgres, redis]
+  prometheus:
+    image: prom/prometheus
+  grafana:
+    image: grafana/grafana
+```
+
+- `.env` is never versioned.
+- `trader` on a restricted network; only egress to Polymarket and DB/Redis.
+- Daily Postgres backups; Parquet synchronized.
+- NTP/systemd-timesyncd for the clock.
+- JSON logs to stdout; retention 30 days.
+
+## 11. Security
+
+| Area | Control |
+|---|---|
+| Keys | Secret manager/env; never logs; rotation |
+| Wallet | Hot wallet with a limit; owner key offline; manual withdrawals |
+| API | API key with minimum permissions; IP allowlist if available |
+| Orders | Rate limit; max notional; kill switch |
+| Data | Schema validation; slug/string sanitization |
+| Dependencies | Pin + lockfile; audit; minimal images |
+| Access | SSH keys; no password; 2FA on Polymarket/email |
+| Audit | Every order/prediction with `model_version` and `prediction_id` |
+
+## 12. Testing
+
+| Level | What it tests | Tools |
+|---|---|---|
+| Unit | METAR/CLI/HKO parser, brackets, rounding, fees, Kelly, limits | pytest, hypothesis |
+| Golden | Real cases per station; official resolutions | fixtures |
+| Integration | Gamma/CLOB clients, WSS reconnect, rate limits | respx/pytest-httpx, mocks |
+| Replay | Historical data → predictions → backtest | versioned dataset |
+| Model | Calibration, leakage, drift | walk-forward |
+| Live | Instrument/order smoke test; paper | testnet/small size |
+| Chaos | API down, stale, 429, clock skew, DB down | fault injection |
+
+**Rule:** no CI test calls real APIs. Recorded fixtures are used; live smoke tests are manual/controlled.
+
+## 13. Observability
+
+### 13.1 Metrics
+
+- `pw_data_lag_seconds{source,station}`
+- `pw_prediction_latency_seconds`
+- `pw_prediction_age_seconds{market}`
+- `pw_market_spread_bps{market}`
+- `pw_order_latency_seconds`
+- `pw_order_rejects_total{reason}`
+- `pw_fill_ratio`
+- `pw_position_notional{station}`
+- `pw_pnl_daily`
+- `pw_drawdown`
+- `pw_brier_rolling{station}`
+- `pw_calibration_slope{station}`
+- `pw_model_version_info{version}`
+
+### 13.2 Alerts
+
+| Condition | Severity | Action |
+|---|---|---|
+| METAR stale > 90 min | warning | Reduce size |
+| METAR stale > 2 h | critical | Pause station |
+| Forecast stale > 12 h | warning | Reduce |
+| Book stale > 60 s | critical | Cancel quotes |
+| Spread > 20¢ with position | warning | Do not open |
+| Drawdown > 5% | warning | 50% size |
+| Drawdown > 10% | critical | Halt |
+| Order reject rate > 10% | critical | Pause |
+| Auth failure | critical | Halt |
+| Balance mismatch | critical | Halt |
+| Rule hash change | warning | Pause market |
+
+### 13.3 SLOs
+
+- Trader uptime: 99.5% monthly.
+- Prediction latency: p95 < 500 ms (batch), p95 < 5 s from METAR.
+- Book freshness: p95 < 5 s.
+- Order ack: p95 < 2 s.
+- Zero orders after cutoff.
+
+## 14. Failure modes and degradation
+
+| Failure | Detection | Behavior |
+|---|---|---|
+| Gamma/CLOB down | health check | Retries; no new orders; cancel quotes |
+| WSS disconnected | heartbeat | Reconnect with backoff; REST resync; pause |
+| Missing METAR | freshness | Model uses the last observation; reduces size; does not open on affected brackets |
+| Missing forecast | coverage | Model falls back to persistence/climatology; reduces size |
+| Incomplete book | validation | Do not trade that bracket |
+| DB down | health | Trader continues with cache; no new predictions; alert |
+| Redis down | health | Trader uses local cache; stale predictions → pause |
+| Model does not load | startup | Do not start the trader; alert |
+| Order rejected | exec event | Limited retry; no loop; alert |
+| Partial fill | exec event | Reconcile; do not assume a full fill |
+| Position discrepancy | reconciliation | Halt; manual review |
+| Rule change | hash | Pause market; review parser |
+| Clock skew | NTP | Halt; correct |
+
+## 15. Architecture decisions (ADR)
+
+| ADR | Decision | Reason | Consequence |
+|---|---|---|---|
+| ADR-001 | Nautilus `2.0.0rc8` | Latest v2; native adapter | RC; pin and fallback |
+| ADR-002 | Model in a separate service | Avoids blocking the trader; research/live parity | Prediction interface |
+| ADR-003 | Postgres + Redis + Parquet | Relational + streams + lake | More components, but simple |
+| ADR-004 | Thin strategy | Fewer bugs; testable | Depends on predictions |
+| ADR-005 | Maker-first | High fees | Risk of no-fill/adverse selection |
+| ADR-006 | 5 US stations v1 (data baseline) | US backfill (IEM/NBM/HRRR) is simpler; observed liquidity is NOT superior | Less diversification/volume; expand internationally with G2/G3 |
+| ADR-007 | Explicit redemption in v1 | The adapter exposes PositionClient; automating it adds operational risk | Controlled operation; evaluate automation in phase 6 |
+| ADR-008 | Obsidian optional | Markdown docs; no dependency | No runtime impact |

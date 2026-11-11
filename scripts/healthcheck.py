@@ -1,0 +1,196 @@
+#!/usr/bin/env python
+"""Check freshness and collector status from Postgres ``data_health``.
+
+Exit codes: 0 healthy (or only warnings without --strict), 1 unhealthy, 2 DB,
+configuration, or webhook delivery error. The database read is read-only; the
+optional alert deduplication state is written under ``--alert-state``. This
+script never contacts venues.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from polyweather.ops.alerts import maybe_send_alert
+from polyweather.ops.health import (
+    DEFAULT_THRESHOLDS,
+    HealthIssue,
+    HealthRow,
+    HealthThreshold,
+    evaluate_health,
+    has_critical,
+)
+from polyweather.storage.postgres import PostgresStore
+
+DEFAULT_DSN = os.getenv(
+    "DATABASE_URL",
+    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+)
+
+
+def _parse_age_overrides(values: list[str]) -> dict[str, HealthThreshold]:
+    overrides: dict[str, HealthThreshold] = {}
+    for value in values:
+        source, separator, raw_seconds = value.partition("=")
+        if not separator or not source:
+            raise ValueError(f"invalid --max-age {value!r}; expected SOURCE=SECONDS")
+        try:
+            seconds = float(raw_seconds)
+        except ValueError as exc:
+            raise ValueError(f"invalid --max-age {value!r}; expected SOURCE=SECONDS") from exc
+        if seconds < 0:
+            raise ValueError(f"invalid --max-age {value!r}; seconds must be non-negative")
+        overrides[source] = HealthThreshold(
+            seconds,
+            "critical",
+            f"override {source}",
+        )
+    return overrides
+
+
+def _issue_dict(issue: HealthIssue) -> dict[str, object]:
+    return {
+        "source": issue.source,
+        "severity": issue.severity,
+        "message": issue.message,
+        "age_s": issue.age_s,
+    }
+
+
+def _emit_alert(
+    issues: list[HealthIssue],
+    *,
+    webhook_url: str,
+    state_path: Path,
+    cooldown_s: float,
+    now: datetime,
+) -> bool:
+    """Deliver an alert; return True only if delivery itself failed."""
+    try:
+        result = maybe_send_alert(
+            issues,
+            now=now,
+            webhook_url=webhook_url,
+            state_path=state_path,
+            cooldown_s=cooldown_s,
+        )
+        if result.sent:
+            print(f"alert: sent ({result.reason})", file=sys.stderr)
+    except Exception as exc:
+        print(f"healthcheck: alert delivery failed: {exc}", file=sys.stderr)
+        return True
+    return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dsn", default=DEFAULT_DSN)
+    parser.add_argument(
+        "--max-age",
+        action="append",
+        default=[],
+        metavar="SOURCE=SECONDS",
+        help="override a source freshness threshold; repeat for multiple sources",
+    )
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit 1 on warnings as well as critical issues",
+    )
+    parser.add_argument(
+        "--webhook-url",
+        default=os.getenv("ALERT_WEBHOOK_URL", ""),
+        help="POST alerts to this Slack/Discord-compatible webhook (env ALERT_WEBHOOK_URL)",
+    )
+    parser.add_argument(
+        "--alert-state",
+        type=Path,
+        default=Path(os.getenv("ALERT_STATE", ".runtime/health_alert.json")),
+        help="deduplication state file (env ALERT_STATE)",
+    )
+    parser.add_argument(
+        "--alert-cooldown",
+        type=float,
+        default=900.0,
+        help="repeat the same unresolved alert at most this often (seconds)",
+    )
+    parser.add_argument("--no-alert", action="store_true", help="never send a webhook")
+    args = parser.parse_args()
+    if args.alert_cooldown < 0:
+        print("healthcheck: --alert-cooldown must be non-negative", file=sys.stderr)
+        return 2
+    try:
+        thresholds = {**DEFAULT_THRESHOLDS, **_parse_age_overrides(args.max_age)}
+    except ValueError as exc:
+        print(f"healthcheck: {exc}", file=sys.stderr)
+        return 2
+    try:
+        with PostgresStore(args.dsn) as store:
+            rows = [
+                HealthRow(source=str(source), status=str(status), last_ts=last_ts)
+                for source, status, last_ts in store.conn.execute(
+                    "SELECT source, status, last_ts FROM data_health ORDER BY source"
+                ).fetchall()
+            ]
+    except Exception as exc:
+        print(f"healthcheck: cannot read data_health: {exc}", file=sys.stderr)
+        if not args.no_alert:
+            _emit_alert(
+                [
+                    HealthIssue(
+                        source="database",
+                        severity="critical",
+                        message="cannot read data_health",
+                    )
+                ],
+                webhook_url=args.webhook_url,
+                state_path=args.alert_state,
+                cooldown_s=args.alert_cooldown,
+                now=datetime.now(UTC),
+            )
+        return 2
+
+    now = datetime.now(UTC)
+    issues = evaluate_health(rows, now=now, thresholds=thresholds)
+    failed = has_critical(issues) or (
+        args.strict and any(issue.severity == "warning" for issue in issues)
+    )
+    alert_failed = False
+    if not args.no_alert:
+        alert_failed = _emit_alert(
+            issues,
+            webhook_url=args.webhook_url,
+            state_path=args.alert_state,
+            cooldown_s=args.alert_cooldown,
+            now=now,
+        )
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ok": not failed,
+                    "sources": len(rows),
+                    "issues": [_issue_dict(issue) for issue in issues],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif issues:
+        for issue in issues:
+            print(f"{issue.severity.upper():8} {issue.source:18} {issue.message}")
+    else:
+        print(f"health: ok ({len(rows)} sources)")
+    if failed:
+        return 1
+    return 2 if alert_failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

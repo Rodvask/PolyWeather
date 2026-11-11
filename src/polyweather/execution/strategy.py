@@ -1,0 +1,147 @@
+"""Single strategy-to-order planning path for paper, backtest, and live."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from polyweather.execution.orders import (
+    OrderIntent,
+    OrderSide,
+    OrderType,
+    TimeInForce,
+    client_order_id,
+    floor_shares,
+)
+from polyweather.models.economics import PaperFill, paper_fill_asks
+
+
+@dataclass(frozen=True, slots=True)
+class OrderPolicy:
+    max_shares: float
+    min_order_size: float
+    min_edge: float
+    fee_rate: float
+    max_price: float = 0.999
+
+    def __post_init__(self) -> None:
+        if self.max_shares <= 0.0:
+            raise ValueError("max_shares must be positive")
+        if self.min_order_size < 0.0:
+            raise ValueError("min_order_size must be non-negative")
+        if self.min_edge < 0.0:
+            raise ValueError("min_edge must be non-negative")
+        if self.fee_rate < 0.0:
+            raise ValueError("fee_rate must be non-negative")
+        if not 0.0 < self.max_price <= 1.0:
+            raise ValueError("max_price must be in (0, 1]")
+
+
+@dataclass(frozen=True, slots=True)
+class OrderPlan:
+    prediction_id: int
+    event_id: str | None
+    target_date: date
+    station_id: str
+    statistic: str
+    market_id: str
+    token_id: str
+    bracket_label: str
+    probability_lcb: float
+    config_hash: str
+    min_order_size: float
+    intent: OrderIntent
+    expected_edge: float
+    expected_fill: PaperFill
+
+
+def _floor_tick(value: float, tick_size: float) -> float:
+    if tick_size <= 0.0:
+        raise ValueError("tick_size must be positive")
+    return round(math.floor(value / tick_size + 1e-12) * tick_size, 10)
+
+
+def plan_buy_order(
+    *,
+    prediction_id: int,
+    event_id: str | None,
+    target_date: date,
+    station_id: str,
+    statistic: str,
+    market_id: str,
+    token_id: str,
+    bracket_label: str,
+    probability_lcb: float,
+    venue_min_order_size: float,
+    asks: Iterable[tuple[float, float]],
+    policy: OrderPolicy,
+    tick_size: float,
+    config_hash: str,
+    created_at: datetime,
+) -> OrderPlan | None:
+    """Build the candidate BUY order later approved or rejected by risk.
+
+    Price is capped by ``probability_lcb`` and rounded down to the venue tick.
+    The visible book must contain at least ``min_order_size`` shares at or below
+    the limit. ``expected_edge`` is attached for the shared risk gate; this
+    function intentionally returns a candidate even when that edge is below
+    ``min_edge`` so shadow reporting can keep its ``NO_EDGE`` diagnostics.
+    Live execution MUST check ``expected_edge >= policy.min_edge`` before
+    submitting the intent.
+    """
+    if venue_min_order_size < 0.0:
+        raise ValueError("venue_min_order_size must be non-negative")
+    effective_min_order_size = max(policy.min_order_size, venue_min_order_size)
+    limit_price = _floor_tick(
+        min(policy.max_price, probability_lcb),
+        tick_size,
+    )
+    if limit_price <= 0.0 or probability_lcb <= policy.min_edge:
+        return None
+    quantity = floor_shares(policy.max_shares)
+    if quantity < effective_min_order_size:
+        return None
+    fill = paper_fill_asks(
+        asks,
+        max_shares=quantity,
+        max_price=limit_price,
+        fee_rate=policy.fee_rate,
+        min_order_size=effective_min_order_size,
+    )
+    if fill is None:
+        return None
+    expected_edge = probability_lcb - fill.average_price - fill.fee_per_share
+    intent = OrderIntent(
+        client_order_id=client_order_id(
+            prediction_id,
+            token_id,
+            config_hash,
+            quantity,
+        ),
+        market_id=market_id,
+        token_id=token_id,
+        side=OrderSide.BUY,
+        order_type=OrderType.LIMIT,
+        time_in_force=TimeInForce.IOC,
+        limit_price=limit_price,
+        quantity=quantity,
+        created_at=created_at,
+    )
+    return OrderPlan(
+        prediction_id=prediction_id,
+        event_id=event_id,
+        target_date=target_date,
+        station_id=station_id,
+        statistic=statistic,
+        market_id=market_id,
+        token_id=token_id,
+        bracket_label=bracket_label,
+        probability_lcb=probability_lcb,
+        config_hash=config_hash,
+        min_order_size=effective_min_order_size,
+        intent=intent,
+        expected_edge=expected_edge,
+        expected_fill=fill,
+    )

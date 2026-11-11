@@ -1,0 +1,96 @@
+"""Tests for CLOB market-stream tick normalization."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from polyweather.data.wss import (
+    WssTickError,
+    instrument_id_for_market,
+    nanos_to_datetime,
+    quote_record_from_tick,
+    token_id_from_instrument_id,
+    trade_record_from_tick,
+)
+
+
+def test_instrument_id_round_trip() -> None:
+    instrument_id = instrument_id_for_market("0xabc", "12345")
+    assert instrument_id == "0xabc-12345.POLYMARKET"
+    assert token_id_from_instrument_id(instrument_id) == "12345"
+
+
+def test_nanos_to_datetime_is_utc() -> None:
+    assert nanos_to_datetime(1_700_000_000_000_000_000) == datetime(
+        2023, 11, 14, 22, 13, 20, tzinfo=UTC
+    )
+
+
+def test_quote_record_normalizes_decimals_and_timestamps() -> None:
+    tick = SimpleNamespace(
+        bid_price=Decimal("0.12"),
+        ask_price=Decimal("0.13"),
+        bid_size=Decimal("100"),
+        ask_size=Decimal("200"),
+        ts_event=1_700_000_000_000_000_000,
+        ts_init=1_700_000_001_000_000_000,
+    )
+    record = quote_record_from_tick(
+        tick,
+        token_id="12345",
+        instrument_id="0xabc-12345.POLYMARKET",
+        market_id="market-1",
+    )
+    assert record.bid_price == Decimal("0.12")
+    assert record.ask_price == Decimal("0.13")
+    assert record.bid_size == Decimal("100")
+    assert record.ask_size == Decimal("200")
+    assert record.observed_at == datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
+    assert record.received_at == datetime(2023, 11, 14, 22, 13, 21, tzinfo=UTC)
+    assert record.market_id == "market-1"
+
+
+def test_trade_record_normalizes_side_and_id() -> None:
+    class Side:
+        name = "BUY"
+
+    tick = SimpleNamespace(
+        price=Decimal("0.42"),
+        size=Decimal("5"),
+        aggressor_side=Side(),
+        trade_id="trade-1",
+        ts_event=1_700_000_000_000_000_000,
+        ts_init=1_700_000_000_000_000_000,
+    )
+    record = trade_record_from_tick(
+        tick,
+        token_id="12345",
+        instrument_id="0xabc-12345.POLYMARKET",
+        market_id=None,
+    )
+    assert record.price == Decimal("0.42")
+    assert record.size == Decimal("5")
+    assert record.aggressor_side == "BUY"
+    assert record.exchange_trade_id == "trade-1"
+
+
+def test_invalid_decimal_rejected() -> None:
+    tick = SimpleNamespace(
+        price="not-a-price",
+        size=Decimal("5"),
+        aggressor_side=None,
+        trade_id=None,
+        ts_event=0,
+        ts_init=0,
+    )
+    with pytest.raises(WssTickError):
+        trade_record_from_tick(
+            tick,
+            token_id="12345",
+            instrument_id="0xabc-12345.POLYMARKET",
+            market_id=None,
+        )
