@@ -346,7 +346,6 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 6. Self-learning with gates; do not promote on a single metric.
 7. Start with 5 US stations as a **data baseline**, not for liquidity. The volume evidence shows no US advantage; the global market dominates and low-price brackets have high 24h vol but little depth.
 8. Include the highest/lowest `statistic` in settlement; the global fallback is Weather Underground → lowest bracket, not Polymarket US's "last fair price".
-9. Obsidian is not a dependency; the docs are Markdown and can be opened as a vault.
 
 ## 8. Open questions
 

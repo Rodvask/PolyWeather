@@ -862,4 +862,3 @@ services:
 | ADR-005 | Maker-first | High fees | Risk of no-fill/adverse selection |
 | ADR-006 | 5 US stations v1 (data baseline) | US backfill (IEM/NBM/HRRR) is simpler; observed liquidity is NOT superior | Less diversification/volume; expand internationally with G2/G3 |
 | ADR-007 | Explicit redemption in v1 | The adapter exposes PositionClient; automating it adds operational risk | Controlled operation; evaluate automation in phase 6 |
-| ADR-008 | Obsidian optional | Markdown docs; no dependency | No runtime impact |

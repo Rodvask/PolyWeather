@@ -292,10 +292,6 @@ journalctl --user -u polyweather-health.service -n 50
 - [Releasing](docs/RELEASING.md): version policy, tags, changelog and GitHub Releases.
 - [Stations](docs/STATIONS.md): city map, ICAO, timezone, unit, bracket and settlement traps.
 
-## Documentation and Obsidian
-
-The documents are standard Markdown and can be opened as an Obsidian vault. **Obsidian is not a bot dependency and is not installed on the server**: it is a local reading/editing tool. The source of truth is this repository; `.obsidian/` is not versioned. If Obsidian is used, open the project root as a vault on the local machine. The graph/backlinks help navigate the research, but they do not change the architecture or the execution.
-
 ## Recommended initial scope
 
 - **Venue**: Polymarket.com (global). Polymarket US is left for a later phase.
