@@ -70,7 +70,13 @@ git worktree remove /tmp/polyweather-release
 git tag -a vX.Y.Z -m "PolyWeather vX.Y.Z"
 git push origin main --follow-tags
 
-# 7. Wait for the tag CI to pass, then publish notes and artifacts.
+# 7. Wait for the tag CI run to succeed before publishing. Local tests skip
+# Postgres-backed tests unless TEST_DATABASE_URL is set; CI runs them.
+TAG_RUN="$(gh run list --branch vX.Y.Z --workflow CI --limit 1 \
+  --json databaseId --jq '.[0].databaseId')"
+gh run watch "$TAG_RUN" --exit-status
+
+# 8. Publish notes and artifacts only after green tag CI.
 gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" \
   --generate-notes /tmp/polyweather-dist/*
 ```
