@@ -66,10 +66,11 @@ def _parse_station_ids(raw: str) -> list[str]:
 
 
 async def main() -> int:
+    today_utc = datetime.now(UTC).date()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
     parser.add_argument("--start", type=date.fromisoformat, default=date(2024, 1, 1))
-    parser.add_argument("--end", type=date.fromisoformat, default=date.today())
+    parser.add_argument("--end", type=date.fromisoformat, default=today_utc)
     parser.add_argument(
         "--recent-days",
         type=int,
@@ -89,7 +90,7 @@ async def main() -> int:
         # Fetch through the current UTC day: a US local settlement day ends
         # up to 08:00 UTC on the following date, so ending at
         # ``today - 1`` would leave the last 8 hours empty.
-        args.start, args.end = _recent_bounds(date.today(), args.recent_days)
+        args.start, args.end = _recent_bounds(today_utc, args.recent_days)
 
     station_ids = _parse_station_ids(args.stations)
     if not station_ids:

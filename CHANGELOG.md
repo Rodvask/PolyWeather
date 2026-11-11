@@ -24,11 +24,16 @@ changes the forward lock.
 
 - Timer units no longer `Requires=` their services, which made every service
   run immediately when the target started instead of waiting for its schedule.
-- Labels now refresh after each US regional day close (06:15/07:15/08:15 UTC)
-  with an 08:45 retry, and the forward score starts at 08:30 instead of 09:40.
-  The NWS CLI collector runs hourly, and the scorer defaults to the latest
+- Labels refresh after each US regional day close (06:15/07:15/08:15 UTC) with
+  08:45/09:15/09:45 retries; early labels are provisional. The forward score
+  runs at 09:30/10:00 after the first post-close routine METAR is confirmed,
+  not at 08:30, and no longer treats a pre-confirmation label as final.
+- The NWS CLI collector runs hourly. The scorer defaults to the latest
   settlement day complete in every shortlist timezone rather than UTC
   yesterday, avoiding a false degraded state before the Pacific day ends.
+- `backfill_labels.py` and `backfill_iem.py` derive `--recent-days` from the
+  current UTC date, not the host-local date, and label coverage requires
+  routine temperatures within one hour of both local-day edges.
 
 ## [0.1.1] - 2026-11-11
 

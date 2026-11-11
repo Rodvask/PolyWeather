@@ -1,12 +1,14 @@
 [Unit]
 PartOf=polyweather.target
-Description=Backfill PolyWeather labels after each US local-day close
+Description=Backfill PolyWeather labels after local-day closes and confirmation
 
 [Timer]
 OnCalendar=*-*-* 06:15:00 UTC
 OnCalendar=*-*-* 07:15:00 UTC
 OnCalendar=*-*-* 08:15:00 UTC
 OnCalendar=*-*-* 08:45:00 UTC
+OnCalendar=*-*-* 09:15:00 UTC
+OnCalendar=*-*-* 09:45:00 UTC
 OnCalendar=*-*-* 13:10:00 UTC
 AccuracySec=1min
 Persistent=true

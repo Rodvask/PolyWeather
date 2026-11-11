@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
+from polyweather.domain.stations import initial_stations
+from scripts import forward_score
 from scripts.forward_score import _status, latest_complete_target
 
 
@@ -20,6 +22,50 @@ def test_latest_complete_target_waits_for_pacific_day() -> None:
     assert latest_complete_target(datetime(2026, 11, 11, 8, 0, tzinfo=UTC)) == date(
         2026, 11, 10
     )
+
+
+def test_missing_pairs_require_post_close_confirmation(monkeypatch) -> None:
+    class _Result:
+        def __init__(self, rows: list[tuple[object, ...]]) -> None:
+            self.rows = rows
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self.rows
+
+        def fetchone(self) -> tuple[object, ...] | None:
+            return self.rows[0] if self.rows else None
+
+    class _Conn:
+        def execute(self, sql: str, params: tuple[object, ...]) -> _Result:
+            if "FROM settlement_labels" in sql:
+                return _Result(
+                    [
+                        (station.station_id, statistic)
+                        for station in initial_stations()
+                        for statistic in ("highest", "lowest")
+                    ]
+                )
+            return _Result([(1,)] if params[0] == "KLAX" else [])
+
+    class _Store:
+        def __init__(self, _dsn: str) -> None:
+            self.conn = _Conn()
+
+        def __enter__(self) -> _Store:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(forward_score, "PostgresStore", _Store)
+    missing = forward_score._missing_label_pairs("dsn", date(2026, 11, 10))
+    expected = sorted(
+        (station.station_id, statistic)
+        for station in initial_stations()
+        if station.icao != "KLAX"
+        for statistic in ("highest", "lowest")
+    )
+    assert missing == expected
 
 
 def test_forward_status_requires_a_current_primary_run() -> None:

@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from polyweather.domain.settlement import day_bounds_utc
 from polyweather.domain.stations import initial_stations
 from polyweather.storage.postgres import PostgresStore
 
@@ -22,6 +23,7 @@ DEFAULT_DSN = os.getenv(
 )
 DEFAULT_LOCK = ROOT / "docs" / "forward-lock.json"
 DEFAULT_REPORT = ROOT / "artifacts" / "forward" / "latest.json"
+CONFIRMATION_WINDOW = timedelta(hours=2)
 
 
 def latest_complete_target(now: datetime) -> date:
@@ -69,6 +71,37 @@ def _evaluate(dsn: str, lock: Path) -> dict[str, object]:
     return payload
 
 
+def _confirmed_station_ids(dsn: str, target: date) -> set[str]:
+    """Stations with a routine METAR after their local day closes.
+
+    A label can be computed from observations inside the local day before the
+    IEM archive has caught up with the first routine report of the next day.
+    That label is provisional; require the post-close report before treating
+    the station's pair as scoreable.
+    """
+    confirmed: set[str] = set()
+    with PostgresStore(dsn) as store:
+        for station in initial_stations():
+            _, end = day_bounds_utc(target, station.timezone)
+            row = store.conn.execute(
+                """
+                SELECT 1
+                FROM metar_reports
+                WHERE station_icao = %s
+                  AND source = 'iem_asos'
+                  AND observed_at_utc >= %s
+                  AND observed_at_utc < %s
+                  AND lower(report_type::text) <> 'speci'
+                  AND temp_c IS NOT NULL
+                LIMIT 1
+                """,
+                (station.icao, end, end + CONFIRMATION_WINDOW),
+            ).fetchone()
+            if row is not None:
+                confirmed.add(station.station_id)
+    return confirmed
+
+
 def _missing_label_pairs(dsn: str, target: date) -> list[tuple[str, str]]:
     expected = {
         (station.station_id, statistic)
@@ -90,7 +123,10 @@ def _missing_label_pairs(dsn: str, target: date) -> list[tuple[str, str]]:
             (target,),
         ).fetchall()
     found = {(str(row[0]), str(row[1])) for row in rows}
-    return sorted(expected - found)
+    confirmed = _confirmed_station_ids(dsn, target)
+    missing = expected - found
+    missing.update(pair for pair in expected - missing if pair[0] not in confirmed)
+    return sorted(missing)
 
 
 def _missing_prediction_pairs(

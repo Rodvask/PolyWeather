@@ -39,6 +39,26 @@ def test_day_is_covered_requires_both_edges() -> None:
     assert not _day_is_covered(speci_only, start, end)
 
 
+def test_day_is_covered_rejects_stale_edges() -> None:
+    start = datetime(2026, 11, 10, 8, tzinfo=UTC)
+    end = start + timedelta(days=1)
+
+    complete = [_observation(start + timedelta(hours=1)), _observation(end - timedelta(hours=1))]
+    assert _day_is_covered(complete, start, end)
+
+    late_start = [
+        _observation(start + timedelta(hours=2)),
+        _observation(end - timedelta(hours=1)),
+    ]
+    assert not _day_is_covered(late_start, start, end)
+
+    early_tail = [
+        _observation(start + timedelta(hours=1)),
+        _observation(end - timedelta(hours=2)),
+    ]
+    assert not _day_is_covered(early_tail, start, end)
+
+
 def test_expected_latest_waits_for_us_local_day_tail() -> None:
     assert _expected_latest(datetime(2026, 11, 11, 2, tzinfo=UTC)) == date(2026, 11, 9)
     assert _expected_latest(datetime(2026, 11, 11, 9, tzinfo=UTC)) == date(2026, 11, 10)

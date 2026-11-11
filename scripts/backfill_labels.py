@@ -14,7 +14,7 @@ from polyweather.domain.settlement import day_bounds_utc
 from polyweather.domain.stations import initial_stations
 from polyweather.storage.postgres import PostgresStore
 
-COMPLETENESS_MARGIN = timedelta(hours=3)
+COMPLETENESS_MARGIN = timedelta(hours=1)
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
@@ -64,13 +64,14 @@ def _parse_station_ids(raw: str) -> list[str]:
 
 
 def main() -> int:
+    now = datetime.now(UTC)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
     parser.add_argument("--start", type=date.fromisoformat, default=date(2025, 1, 1))
     parser.add_argument(
         "--end",
         type=date.fromisoformat,
-        default=date.today() - timedelta(days=1),
+        default=now.date() - timedelta(days=1),
     )
     parser.add_argument(
         "--recent-days",
@@ -88,7 +89,7 @@ def main() -> int:
     if args.recent_days:
         if args.recent_days < 1:
             parser.error("--recent-days must be positive")
-        args.end = date.today() - timedelta(days=1)
+        args.end = now.date() - timedelta(days=1)
         args.start = args.end - timedelta(days=args.recent_days - 1)
 
     requested = set(_parse_station_ids(args.stations))
@@ -110,7 +111,6 @@ def main() -> int:
     errors = 0
     latest: date | None = None
     by_station: Counter[str] = Counter()
-    now = datetime.now(UTC)
 
     with PostgresStore(args.dsn) as store:
         for station in stations:
