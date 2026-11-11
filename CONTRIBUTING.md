@@ -65,5 +65,5 @@ must stay local.
 
 Keep changes scoped, explain the behavioral change and verification command,
 and update the relevant Markdown document when a contract or operational
-workflow changes. By contributing you agree that your contribution is licensed
-under the MIT License.
+workflow changes. Releases follow [docs/RELEASING.md](docs/RELEASING.md). By
+contributing you agree that your contribution is licensed under the MIT License.

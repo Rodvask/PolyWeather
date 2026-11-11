@@ -1,0 +1,95 @@
+# Releasing PolyWeather
+
+PolyWeather uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for
+the application and keeps model artifacts versioned separately.
+
+## Version policy
+
+Application versions are `MAJOR.MINOR.PATCH`:
+
+| Change | Version | Examples |
+|---|---|---|
+| Bug fix, docs, tests, no intended behavior change | PATCH | parser fix, typing, corrected command |
+| Feature, data source, model/strategy behavior, migration, or pre-1.0 breaking change | MINOR | new collector, new model, changed signal |
+| Stable public API/config contract broken | MAJOR | config/schema/API change after 1.0 |
+
+Before `1.0.0`, `MINOR` may contain breaking changes. Use `1.0.0` only when the
+configuration/API contract and the paper/shadow workflow are stable enough to
+promise compatibility.
+
+Do not use the application version for model identity. Model artifacts use
+their own immutable names, for example `nowcast-gfs-15h-2026-11-09`; the
+pre-registered set and its SHA live in `docs/forward-lock.json`.
+
+## Rules
+
+- Release only from a green `main`: `make check` must pass.
+- Every release has an annotated tag `vX.Y.Z` and a GitHub Release.
+- Never move or reuse a release tag. Fix forward with a new PATCH release.
+- Update `CHANGELOG.md` before tagging; use `Added`, `Changed`, `Fixed`,
+  `Security`, and `Notes` sections for user-visible changes.
+- Do not tag routine data collection, model runs, or forward-lock refreshes.
+  If a release changes the forward lock, mention its SHA and the model versions
+  in the release notes.
+- Tags are immutable; the `Unreleased` changelog section is the only moving
+  section.
+
+## Release checklist
+
+```bash
+# 1. Verify the exact commit that will be released.
+git switch main
+git pull --ff-only
+make check
+
+# 2. Bump PATCH or MINOR. This updates pyproject.toml and uv.lock.
+.venv/bin/uv version --bump patch   # or: --bump minor
+.venv/bin/uv version                # confirm the new version
+
+# 3. Move the changelog entries from Unreleased to the new version and date.
+# 4. Review and commit the version/changelog change.
+git add pyproject.toml uv.lock CHANGELOG.md
+git commit -m "chore(release): vX.Y.Z"
+
+# 5. Tag and push the commit and tag atomically.
+git tag -a vX.Y.Z -m "PolyWeather vX.Y.Z"
+git push origin main --follow-tags
+
+# 6. Publish curated notes (or use GitHub generated notes).
+gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" --generate-notes
+```
+
+After publishing, verify that the tag points at the release commit and that the
+GitHub Release is visible:
+
+```bash
+git show --stat vX.Y.Z
+gh release view vX.Y.Z
+```
+
+## Hotfix
+
+Branch from the released tag, make the smallest fix, add a PATCH changelog entry,
+and release a new tag. Do not rewrite the released tag:
+
+```bash
+git switch -c hotfix/vX.Y.Z+1 vX.Y.Z
+# fix + test
+make check
+git switch main
+# merge/cherry-pick the fix, bump PATCH, and repeat the release checklist
+```
+
+## Automation
+
+Manual releases are intentional while the project has a single maintainer and a
+pre-1.0 contract. When release volume justifies it, add one of:
+
+- **release-please** for Conventional Commits and release PRs;
+- **python-semantic-release** for automatic version/tag/publish;
+- a tag-triggered GitHub Actions workflow that tests, builds and attaches
+  `sdist`/wheel artifacts.
+
+Until then, Conventional Commit prefixes (`feat:`, `fix:`, `docs:`, `test:`,
+`chore:`, `refactor:`) keep the history readable and make later automation
+straightforward.

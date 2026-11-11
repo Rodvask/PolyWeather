@@ -289,6 +289,7 @@ journalctl --user -u polyweather-health.service -n 50
 - [Model Card](docs/MODEL_CARD.md): assumptions, features, G2 metrics, limits and change rules of the primary model.
 - [Roadmap](docs/ROADMAP.md): phases, tasks and acceptance gates.
 - [Forward lock](docs/FORWARD_LOCK.md): versions, SHAs and the pre-registered holdout rule.
+- [Releasing](docs/RELEASING.md): version policy, tags, changelog and GitHub Releases.
 - [Stations](docs/STATIONS.md): city map, ICAO, timezone, unit, bracket and settlement traps.
 
 ## Documentation and Obsidian
