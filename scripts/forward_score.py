@@ -10,6 +10,7 @@ import subprocess
 import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from polyweather.domain.stations import initial_stations
 from polyweather.storage.postgres import PostgresStore
@@ -21,6 +22,21 @@ DEFAULT_DSN = os.getenv(
 )
 DEFAULT_LOCK = ROOT / "docs" / "forward-lock.json"
 DEFAULT_REPORT = ROOT / "artifacts" / "forward" / "latest.json"
+
+
+def latest_complete_target(now: datetime) -> date:
+    """Latest settlement date complete in every shortlist timezone.
+
+    A U.S. local day can close as late as 08:00 UTC the following date. Using
+    UTC yesterday would make the scorer demand a label before the Pacific day
+    has ended and report a false degradation.
+    """
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    return min(
+        now.astimezone(ZoneInfo(station.timezone)).date() - timedelta(days=1)
+        for station in initial_stations()
+    )
 
 
 def _evaluate(dsn: str, lock: Path) -> dict[str, object]:
@@ -167,10 +183,10 @@ def main() -> int:
         "--required-target",
         type=date.fromisoformat,
         default=None,
-        help="latest primary target that must be scored (default: yesterday UTC)",
+        help="latest primary target that must be scored (default: latest complete local day)",
     )
     args = parser.parse_args()
-    required_target = args.required_target or date.today() - timedelta(days=1)
+    required_target = args.required_target or latest_complete_target(datetime.now(UTC))
 
     try:
         payload = _evaluate(args.dsn, args.lock)

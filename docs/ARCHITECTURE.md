@@ -670,21 +670,23 @@ The strategy does not download forecasts or parse METAR. It only consumes `Predi
 
 **Forward evaluation v0:** `scripts/evaluate_predictions.py` cross-references `prediction_runs`/`bracket_predictions` with the latest `settlement_label` per station/day/statistic (prioritizing `nws_cli` over `metar_routine`), discards rows with an incompatible unit or ladders without exactly one outcome, and reports Brier, log loss, ECE, and top-1. The market comparison uses only `book` quotes with a timestamp; Gamma and `book_stale` do not count as market price. `--forward-only` fixes the start of the blind test at `2026-11-10` and rejects earlier targets. Synthetic smoke with 11 brackets: Brier 0.0040, market Brier 0.0090, skill +0.5556. The registered forward sample includes baseline run_id=17 (KLAX, target 2026-11-10) and 6 runs (20, 22-26; 5 stations, target 2026-11-11); ensemble run_id=27 (KLAX, target 2026-11-10) and 5 runs (28-32; 5 stations, target 2026-11-11); and refresh run_id=33/34 (5 stations, targets 2026-11-10/11): 15 runs / 506 rows. The evaluator joins `model_versions` by default, so it excludes the 4 legacy runs `residual-baseline-v0` (1, 6, 9, 12; 88 rows) unless `--include-unregistered` is used; no run has fresh `book` quotes (`market_n=0`) and there are still no settled labels.
 
-**Automatic labels:** `polyweather-labels.timer` runs at 09:10 and 13:10
-UTC the pair `backfill_iem.py --recent-days 3` → `backfill_labels.py
---recent-days 3`, after the close of the local day and before the daily
-refresh at 12:00. `backfill_iem --recent-days N` ends on the current UTC day
-(not yesterday), because a U.S. local day closes as late as 08:00 UTC of the
-following day; `shadow_cycle` passes the same one-day margin. The first ingests METAR IEM (network);
-the second computes labels from the DB. It is idempotent. Without ingestion,
-`backfill_labels` would not see new observations and would leave the forward
-target without a label.
+**Automatic labels:** `polyweather-labels.timer` runs at 06:15, 07:15, 08:15,
+08:45 and 13:10 UTC the pair `backfill_iem.py --recent-days 3` →
+`backfill_labels.py --recent-days 3`. The 06:15/07:15/08:15 attempts follow
+the Central, Mountain and Pacific local-day closes, so labels appear as soon
+as each station's day is usable; 08:45 is a retry for IEM ingestion latency.
+`backfill_iem --recent-days N` ends on the current UTC day (not yesterday),
+because a U.S. local day closes as late as 08:00 UTC of the following day;
+`shadow_cycle` passes the same one-day margin. The first command ingests METAR
+IEM (network); the second computes labels from the DB. It is idempotent.
+Without ingestion, `backfill_labels` would not see new observations and would
+leave the forward target without a label.
 
 **Automatic forward score:** `polyweather-forward-score.timer` runs
-`scripts/forward_score.py` at 09:40 and 13:40 UTC, 30 min after the
-IEM+labels pair. The scorer calls the evaluator with `--forward-only --forward-lock`,
+`scripts/forward_score.py` at 08:30, 09:00, 13:40 and 14:40 UTC, after the
+label refreshes. The scorer calls the evaluator with `--forward-only --forward-lock`,
 requires at least one run with the `primary` role, writes `artifacts/forward/latest.json`,
-and records `data_health.forward_score` (`ok` only if there is a scored primary run of the required target —yesterday UTC— and its primary aggregate has
+and records `data_health.forward_score` (`ok` only if there is a scored primary run of the required target —the latest settlement day complete in every shortlist timezone, not UTC yesterday— and its primary aggregate has
 `metrics.n > 0`; it also requires the 10 `station × highest/lowest`
 pairs of the target in `settlement_labels` and in the predictions of the primary run;
 `degraded` if any pair, label/ladder, or the score is missing or stale). The healthcheck marks it warning

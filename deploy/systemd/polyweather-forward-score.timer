@@ -3,9 +3,11 @@ PartOf=polyweather.target
 Description=Score PolyWeather forward predictions after labels
 
 [Timer]
-OnCalendar=*-*-* 09:40:00 UTC
+OnCalendar=*-*-* 08:30:00 UTC
+OnCalendar=*-*-* 09:00:00 UTC
 OnCalendar=*-*-* 13:40:00 UTC
-AccuracySec=10min
+OnCalendar=*-*-* 14:40:00 UTC
+AccuracySec=1min
 Persistent=true
 Unit=polyweather-forward-score.service
 

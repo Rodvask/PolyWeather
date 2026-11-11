@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 
-from scripts.forward_score import _status
+from scripts.forward_score import _status, latest_complete_target
 
 
 def _payload(target: str = "2026-11-10") -> dict[str, object]:
@@ -11,6 +11,15 @@ def _payload(target: str = "2026-11-10") -> dict[str, object]:
         "runs": [{"role": "primary", "target_date": target}],
         "aggregate": [{"role": "primary", "metrics": {"n": 11}}],
     }
+
+
+def test_latest_complete_target_waits_for_pacific_day() -> None:
+    assert latest_complete_target(datetime(2026, 11, 11, 7, 59, tzinfo=UTC)) == date(
+        2026, 11, 9
+    )
+    assert latest_complete_target(datetime(2026, 11, 11, 8, 0, tzinfo=UTC)) == date(
+        2026, 11, 10
+    )
 
 
 def test_forward_status_requires_a_current_primary_run() -> None:
