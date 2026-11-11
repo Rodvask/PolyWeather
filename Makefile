@@ -5,7 +5,7 @@ LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit health services test lint format check logs down docker-logs
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit health services status stop restart test lint format check logs down docker-logs
 
 help:
 	@printf '%s\n' \
@@ -21,7 +21,10 @@ help:
 	  '  make shadow     Run one daily shadow cycle' \
 	  '  make audit      Audit forward primary coverage' \
 	  '  make health     Check freshness (after the first collection cycle)' \
-	  '  make services   Install and enable the Linux systemd user units' \
+	  '  make services   Install and enable the Linux systemd automation target' \
+	  '  make status     Show the automation target, timers and health' \
+	  '  make stop       Stop all PolyWeather user units' \
+	  '  make restart    Restart all PolyWeather user units' \
 	  '  make test       Run the test suite' \
 	  '  make lint       Run ruff check' \
 	  '  make format     Format the code with ruff' \
@@ -66,6 +69,19 @@ health:
 
 services:
 	./deploy/install-systemd.sh --enable
+
+status:
+	@systemctl --user is-enabled polyweather.target
+	@systemctl --user list-timers 'polyweather-*' --all
+	@systemctl --user --no-pager status polyweather.target polyweather-db.service \
+	  polyweather-collector.service polyweather-wss.service polyweather-shadow-scheduler.service || true
+	@$(LOAD_ENV) $(PY) scripts/healthcheck.py
+
+stop:
+	systemctl --user stop polyweather.target
+
+restart:
+	systemctl --user restart polyweather.target
 
 test:
 	@$(LOAD_ENV) $(PY) -m pytest -q

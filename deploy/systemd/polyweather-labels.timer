@@ -1,4 +1,5 @@
 [Unit]
+PartOf=polyweather.target
 Description=Backfill PolyWeather labels after US local day close
 Requires=polyweather-labels.service
 

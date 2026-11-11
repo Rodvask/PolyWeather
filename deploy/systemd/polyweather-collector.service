@@ -1,4 +1,5 @@
 [Unit]
+PartOf=polyweather.target
 Description=PolyWeather public-data collector loop
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service

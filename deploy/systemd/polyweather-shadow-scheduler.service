@@ -1,4 +1,5 @@
 [Unit]
+PartOf=polyweather.target
 Description=PolyWeather daily shadow scheduler
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service

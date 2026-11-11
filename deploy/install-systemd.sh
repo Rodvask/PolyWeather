@@ -18,28 +18,17 @@ if [[ ! -x "$ROOT/.venv/bin/python" ]]; then
   exit 1
 fi
 mkdir -p "$UNIT_DIR"
-for unit in "$ROOT"/deploy/systemd/*.service "$ROOT"/deploy/systemd/*.timer; do
+for unit in "$ROOT"/deploy/systemd/*.service "$ROOT"/deploy/systemd/*.timer "$ROOT"/deploy/systemd/*.target; do
   name="$(basename "$unit")"
   sed "s|@PROJECT_DIR@|$ROOT|g" "$unit" > "$UNIT_DIR/$name"
   echo "installed $UNIT_DIR/$name"
 done
 
 echo "Run: systemctl --user daemon-reload"
-echo "Then: systemctl --user enable --now polyweather-db.service polyweather-collector.service polyweather-wss.service polyweather-shadow-scheduler.service polyweather-nowcast.timer polyweather-challenger.timer polyweather-drift.timer polyweather-forward-audit.timer polyweather-labels.timer polyweather-forward-score.timer polyweather-prices.timer polyweather-health.timer"
+echo "Then: systemctl --user enable --now polyweather.target"
 if [[ "$ENABLE" -eq 1 ]]; then
   systemctl --user daemon-reload
-  systemctl --user enable --now polyweather-db.service
-  systemctl --user enable --now polyweather-collector.service
-  systemctl --user enable --now polyweather-wss.service
-  systemctl --user enable --now polyweather-shadow-scheduler.service
-  systemctl --user enable --now polyweather-nowcast.timer
-  systemctl --user enable --now polyweather-challenger.timer
-  systemctl --user enable --now polyweather-drift.timer
-  systemctl --user enable --now polyweather-forward-audit.timer
-  systemctl --user enable --now polyweather-labels.timer
-  systemctl --user enable --now polyweather-forward-score.timer
-  systemctl --user enable --now polyweather-prices.timer
-  systemctl --user enable --now polyweather-health.timer
+  systemctl --user enable --now polyweather.target
   # User units do not start at boot unless lingering is enabled. This is
   # normally permitted for the current user; do not fail an otherwise valid
   # install if the policy forbids it.
@@ -49,5 +38,6 @@ if [[ "$ENABLE" -eq 1 ]]; then
         echo "warning: could not enable lingering; run: loginctl enable-linger $USER" >&2
     fi
   fi
-  echo "enabled; check: systemctl --user status polyweather-db.service polyweather-collector.service polyweather-wss.service"
+  echo "enabled; check: systemctl --user list-timers 'polyweather-*' --all"
+  echo "               systemctl --user status polyweather.target"
 fi

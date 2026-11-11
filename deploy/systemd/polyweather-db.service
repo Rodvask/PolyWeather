@@ -1,4 +1,5 @@
 [Unit]
+PartOf=polyweather.target
 Description=PolyWeather Postgres container
 Documentation=file://@PROJECT_DIR@/README.md
 After=network-online.target

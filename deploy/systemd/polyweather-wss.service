@@ -1,4 +1,5 @@
 [Unit]
+PartOf=polyweather.target
 Description=PolyWeather CLOB WebSocket quote/trade collector
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service

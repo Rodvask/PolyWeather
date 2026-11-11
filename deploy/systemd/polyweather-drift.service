@@ -1,4 +1,5 @@
 [Unit]
+PartOf=polyweather.target
 Description=Persist PolyWeather forecast-residual drift snapshot
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service

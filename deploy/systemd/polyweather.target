@@ -1,0 +1,20 @@
+[Unit]
+Description=PolyWeather paper/shadow automation
+Documentation=file://@PROJECT_DIR@/README.md
+Wants=network-online.target \
+      polyweather-db.service \
+      polyweather-collector.service \
+      polyweather-wss.service \
+      polyweather-shadow-scheduler.service \
+      polyweather-nowcast.timer \
+      polyweather-challenger.timer \
+      polyweather-drift.timer \
+      polyweather-forward-audit.timer \
+      polyweather-forward-score.timer \
+      polyweather-health.timer \
+      polyweather-labels.timer \
+      polyweather-prices.timer
+After=network-online.target
+
+[Install]
+WantedBy=default.target
