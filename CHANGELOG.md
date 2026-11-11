@@ -15,6 +15,8 @@ changes the forward lock.
 - Unified `polyweather.target` for the complete paper/shadow automation, with
   `make status`, `make stop` and `make restart`; all units are `PartOf` the
   target so the control plane can be managed as one group.
+- `make verify-units` and CI render the user units in an isolated XDG root and
+  validate them with `systemd-analyze`.
 
 ## [0.1.1] - 2026-11-11
 

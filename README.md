@@ -282,7 +282,7 @@ journalctl --user -u polyweather-challenger.service -n 50
 journalctl --user -u polyweather-health.service -n 50
 ```
 
-`make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
+`make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`; `make verify-units` renders the units to a temporary XDG root and runs `systemd-analyze --user verify` without enabling anything. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
 
 `deploy/install-systemd.sh --enable` installs and enables the target and tries `loginctl enable-linger "$USER"` so it survives logout/reboot. With no webhook configured the healthcheck sends nothing; with a webhook, repeated alerts are grouped for 900 s and recovery is notified once. The target runs paper/shadow only; there are no live orders.
 

@@ -5,7 +5,7 @@ LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit health services status stop restart test lint format check logs down docker-logs
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit health services status stop restart verify-units test lint format check logs down docker-logs
 
 help:
 	@printf '%s\n' \
@@ -25,6 +25,7 @@ help:
 	  '  make status     Show the automation target, timers and health' \
 	  '  make stop       Stop all PolyWeather user units' \
 	  '  make restart    Restart all PolyWeather user units' \
+	  '  make verify-units Validate systemd unit syntax and dependencies' \
 	  '  make test       Run the test suite' \
 	  '  make lint       Run ruff check' \
 	  '  make format     Format the code with ruff' \
@@ -82,6 +83,9 @@ stop:
 
 restart:
 	systemctl --user restart polyweather.target
+
+verify-units:
+	./deploy/verify-systemd.sh
 
 test:
 	@$(LOAD_ENV) $(PY) -m pytest -q
