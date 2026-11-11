@@ -26,8 +26,10 @@ changes the forward lock.
   run immediately when the target started instead of waiting for its schedule.
 - Labels refresh after each US regional day close (06:15/07:15/08:15 UTC) with
   08:45/09:15/09:45 retries; early labels are provisional. The forward score
-  runs at 09:30/10:00 after the first post-close routine METAR is confirmed,
-  not at 08:30, and no longer treats a pre-confirmation label as final.
+  runs at 09:00 using the live AWC post-close routine METAR (refreshed by the
+  score service itself), with 09:30/10:00 retries for IEM/label latency; it no
+  longer treats a pre-confirmation label as final, and the old 08:30 score is
+  retracted.
 - The NWS CLI collector runs hourly. The scorer defaults to the latest
   settlement day complete in every shortlist timezone rather than UTC
   yesterday, avoiding a false degraded state before the Pacific day ends.

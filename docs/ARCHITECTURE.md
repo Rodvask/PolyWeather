@@ -676,9 +676,10 @@ The strategy does not download forecasts or parse METAR. It only consumes `Predi
 the Central, Mountain and Pacific local-day closes, so labels appear early for
 monitoring, but they are provisional. A settlement is not confirmed until the
 first routine METAR of the following local day (Pacific first report ~08:53
-UTC); the 09:15/09:45 runs add that confirmation and a retry for IEM ingestion
-latency. A label additionally requires routine temperatures within one hour of
-both local-day edges; otherwise the station is left incomplete.
+UTC); the 08:45 labels are scoreable once that watermark appears in the live
+AWC feed, while 09:15/09:45 are retries for IEM ingestion latency. A label
+additionally requires routine temperatures within one hour of both local-day
+edges; otherwise the station is left incomplete.
 `backfill_iem --recent-days N` ends on the current UTC day (not yesterday),
 because a U.S. local day closes as late as 08:00 UTC of the following day;
 `shadow_cycle` passes the same one-day margin. The first command ingests METAR
@@ -687,18 +688,22 @@ Without ingestion, `backfill_labels` would not see new observations and would
 leave the forward target without a label.
 
 **Automatic forward score:** `polyweather-forward-score.timer` runs
-`scripts/forward_score.py` at 09:30, 10:00, 13:40 and 14:40 UTC. The scorer
+`scripts/forward_score.py` at 09:00, 09:30, 10:00, 13:40 and 14:40 UTC. The
+first attempt uses the 08:45 labels and the live AWC post-close routine METAR
+(~08:53); the score service runs `collect_metar.py` as `ExecStartPre` so this
+does not depend on the collector loop phase. 09:30/10:00 are retries for IEM
+latency or a missing label. The scorer
 calls the evaluator with `--forward-only --forward-lock`, requires at least one
 run with the `primary` role, writes `artifacts/forward/latest.json`, and records
 `data_health.forward_score`. It also requires, for every shortlist station, a
-routine IEM METAR after that station's local day ends (within two hours), so a
-label computed before IEM caught up with the post-close report is never scored
-as final. `ok` additionally requires a scored primary run of the required
-target —the latest settlement day complete in every shortlist timezone, not UTC
-yesterday— with `metrics.n > 0`, plus the 10 `station × highest/lowest` pairs of
-the target in `settlement_labels` and in the predictions of the primary run;
-`degraded` if any pair, label/ladder, confirmation, or score is missing or
-stale. The healthcheck marks it warning after 26 h.
+routine post-close METAR from AWC or IEM (within two hours), so a label computed
+before the confirmation watermark is never scored as final. `ok` additionally
+requires a scored primary run of the required target —the latest settlement day
+complete in every shortlist timezone, not UTC yesterday— with `metrics.n > 0`,
+plus the 10 `station × highest/lowest` pairs of the target in
+`settlement_labels` and in the predictions of the primary run; `degraded` if any
+pair, label/ladder, confirmation, or score is missing or stale. The healthcheck
+marks it warning after 26 h.
 
 **Weekly challenger v0:** `scripts/challenger_weekly.py` enumerates the registered `(model_family, lead_days)` paths, runs `challenger_report.py --persist` per path, and returns failure if any path fails; it does not promote. `polyweather-challenger.timer` runs on Mondays at 16:00 UTC with `Persistent=true`, after the daily refresh at 12:00 UTC, so as not to evaluate stale labels. The job writes `data_health` source `challenger_weekly` (`ok`/`degraded`) and the healthcheck marks it warning if more than 8 days pass without execution; until its first run the source is optional and does not generate a clean-deploy warning. The report still has no real forward labels, so today it persists zero snapshots.
 

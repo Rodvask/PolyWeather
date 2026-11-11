@@ -12,6 +12,7 @@ TimeoutStartSec=1800
 WorkingDirectory=@PROJECT_DIR@
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-@PROJECT_DIR@/.env
+ExecStartPre=-@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/collect_metar.py
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/forward_score.py
 
 [Install]

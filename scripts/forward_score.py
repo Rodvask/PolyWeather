@@ -77,7 +77,8 @@ def _confirmed_station_ids(dsn: str, target: date) -> set[str]:
     A label can be computed from observations inside the local day before the
     IEM archive has caught up with the first routine report of the next day.
     That label is provisional; require the post-close report before treating
-    the station's pair as scoreable.
+    the station's pair as scoreable. The live AWC feed confirms the watermark
+    earlier than IEM and is accepted here.
     """
     confirmed: set[str] = set()
     with PostgresStore(dsn) as store:
@@ -88,7 +89,7 @@ def _confirmed_station_ids(dsn: str, target: date) -> set[str]:
                 SELECT 1
                 FROM metar_reports
                 WHERE station_icao = %s
-                  AND source = 'iem_asos'
+                  AND source IN ('aviationweather', 'iem_asos')
                   AND observed_at_utc >= %s
                   AND observed_at_utc < %s
                   AND lower(report_type::text) <> 'speci'
