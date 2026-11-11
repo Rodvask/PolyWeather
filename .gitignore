@@ -14,6 +14,7 @@ htmlcov/
 !.env.example
 WATCHDOG.yml
 .runtime/
+# Runtime data is root-only; package sources use directories named "data".
 /data/
 /artifacts/
 .obsidian/

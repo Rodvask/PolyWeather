@@ -23,7 +23,10 @@ pre-registered set and its SHA live in `docs/forward-lock.json`.
 
 ## Rules
 
-- Release only from a green `main`: `make check` must pass.
+- Release only from a green `main` and a clean checkout. `make check` in a
+  dirty worktree can pass using ignored or untracked source that CI never sees.
+- Before tagging, verify the release commit in a fresh worktree and confirm
+  package source is tracked (`git ls-files`), not merely present on disk.
 - Every release has an annotated tag `vX.Y.Z` and a GitHub Release.
 - Never move or reuse a release tag. Fix forward with a new PATCH release.
 - Update `CHANGELOG.md` before tagging; use `Added`, `Changed`, `Fixed`,
@@ -57,6 +60,9 @@ cd /tmp/polyweather-release
 uv sync --frozen --extra dev --python 3.13
 uv run pytest -q
 uv run ruff check .
+uv build
+mkdir -p /tmp/polyweather-dist
+cp dist/* /tmp/polyweather-dist/
 cd -
 git worktree remove /tmp/polyweather-release
 
@@ -64,8 +70,9 @@ git worktree remove /tmp/polyweather-release
 git tag -a vX.Y.Z -m "PolyWeather vX.Y.Z"
 git push origin main --follow-tags
 
-# 7. Publish curated notes (or use GitHub generated notes).
-gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" --generate-notes
+# 7. Wait for the tag CI to pass, then publish notes and artifacts.
+gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" \
+  --generate-notes /tmp/polyweather-dist/*
 ```
 
 After publishing, verify that the tag points at the release commit and that the
