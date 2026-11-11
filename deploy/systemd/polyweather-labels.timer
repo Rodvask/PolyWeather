@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Backfill PolyWeather labels after US local day close
-Requires=polyweather-labels.service
 
 [Timer]
 OnCalendar=*-*-* 09:10:00 UTC

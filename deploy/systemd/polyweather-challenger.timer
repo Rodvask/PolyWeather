@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Run PolyWeather forward model evaluation weekly
-Requires=polyweather-challenger.service
 
 [Timer]
 OnCalendar=Mon 16:00 UTC

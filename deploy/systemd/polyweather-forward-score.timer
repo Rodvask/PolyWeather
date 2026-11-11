@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Score PolyWeather forward predictions after labels
-Requires=polyweather-forward-score.service
 
 [Timer]
 OnCalendar=*-*-* 09:40:00 UTC

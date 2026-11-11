@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Refresh PolyWeather CLOB price history twice daily
-Requires=polyweather-prices.service
 
 [Timer]
 OnCalendar=*-*-* 09:20:00 UTC

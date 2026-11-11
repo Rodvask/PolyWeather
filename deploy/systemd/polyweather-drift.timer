@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Run PolyWeather drift snapshot daily
-Requires=polyweather-drift.service
 
 [Timer]
 OnCalendar=*-*-* 14:00 UTC

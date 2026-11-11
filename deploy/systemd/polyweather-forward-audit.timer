@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Run PolyWeather forward coverage audit every 15 minutes
-Requires=polyweather-forward-audit.service
 
 [Timer]
 OnBootSec=5min

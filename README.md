@@ -274,7 +274,8 @@ Units in `deploy/systemd/`: `polyweather.target` groups the complete paper/shado
 cp .env.example .env   # fill in DATABASE_URL and ALERT_WEBHOOK_URL; .env is not versioned
 ./deploy/install-systemd.sh
 systemctl --user daemon-reload
-systemctl --user enable --now polyweather.target
+systemctl --user enable polyweather.target
+systemctl --user restart polyweather.target
 systemctl --user status polyweather.target
 systemctl --user list-timers 'polyweather-*' --all
 journalctl --user -u polyweather-wss.service -n 50
@@ -284,7 +285,7 @@ journalctl --user -u polyweather-health.service -n 50
 
 `make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`; `make verify-units` renders the units to a temporary XDG root and runs `systemd-analyze --user verify` without enabling anything. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
 
-`deploy/install-systemd.sh --enable` installs and enables the target and tries `loginctl enable-linger "$USER"` so it survives logout/reboot. With no webhook configured the healthcheck sends nothing; with a webhook, repeated alerts are grouped for 900 s and recovery is notified once. The target runs paper/shadow only; there are no live orders.
+`deploy/install-systemd.sh --enable` installs the units, disables legacy per-unit boot symlinks, enables the target and restarts it so changed unit files apply; it tries `loginctl enable-linger "$USER"` so it survives logout/reboot. With no webhook configured the healthcheck sends nothing; with a webhook, repeated alerts are grouped for 900 s and recovery is notified once. The target runs paper/shadow only; there are no live orders.
 
 ## Documents
 

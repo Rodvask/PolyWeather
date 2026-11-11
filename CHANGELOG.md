@@ -17,6 +17,13 @@ changes the forward lock.
   target so the control plane can be managed as one group.
 - `make verify-units` and CI render the user units in an isolated XDG root and
   validate them with `systemd-analyze`.
+- The installer migrates legacy per-unit boot symlinks to the target and
+  restarts the target so changed unit files apply on upgrades.
+
+### Fixed
+
+- Timer units no longer `Requires=` their services, which made every service
+  run immediately when the target started instead of waiting for its schedule.
 
 ## [0.1.1] - 2026-11-11
 

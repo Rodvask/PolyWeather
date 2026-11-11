@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Check PolyWeather station-local nowcast windows
-Requires=polyweather-nowcast.service
 
 [Timer]
 OnBootSec=5min

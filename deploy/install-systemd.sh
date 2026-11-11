@@ -25,10 +25,23 @@ for unit in "$ROOT"/deploy/systemd/*.service "$ROOT"/deploy/systemd/*.timer "$RO
 done
 
 echo "Run: systemctl --user daemon-reload"
-echo "Then: systemctl --user enable --now polyweather.target"
+echo "Then: systemctl --user enable polyweather.target"
+echo "      systemctl --user restart polyweather.target"
 if [[ "$ENABLE" -eq 1 ]]; then
   systemctl --user daemon-reload
-  systemctl --user enable --now polyweather.target
+  # Stop the target first when an earlier install already has it active; the
+  # PartOf links propagate the stop to the group. Legacy installs that enabled
+  # individual units are still active, so stop those explicitly before the
+  # target starts them from the freshly loaded unit files.
+  systemctl --user stop polyweather.target >/dev/null 2>&1 || true
+  for unit in "$ROOT"/deploy/systemd/*.service "$ROOT"/deploy/systemd/*.timer; do
+    name="$(basename "$unit")"
+    systemctl --user disable "$name" >/dev/null 2>&1 || true
+    systemctl --user stop "$name" >/dev/null 2>&1 || true
+  done
+  systemctl --user enable polyweather.target
+  # Restart also starts an inactive target after the legacy stop above.
+  systemctl --user restart polyweather.target
   # User units do not start at boot unless lingering is enabled. This is
   # normally permitted for the current user; do not fail an otherwise valid
   # install if the policy forbids it.

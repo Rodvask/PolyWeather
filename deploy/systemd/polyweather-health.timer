@@ -1,7 +1,6 @@
 [Unit]
 PartOf=polyweather.target
 Description=Run PolyWeather healthcheck periodically
-Requires=polyweather-health.service
 
 [Timer]
 OnCalendar=*:0/5
