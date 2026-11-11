@@ -14,8 +14,8 @@ htmlcov/
 !.env.example
 WATCHDOG.yml
 .runtime/
-data/
-artifacts/
+/data/
+/artifacts/
 .obsidian/
 .vscode/
 .idea/
