@@ -51,11 +51,20 @@ make check
 git add pyproject.toml uv.lock CHANGELOG.md
 git commit -m "chore(release): vX.Y.Z"
 
-# 5. Tag and push the commit and tag atomically.
+# 5. Verify the exact commit from a clean checkout, not the dirty worktree.
+git worktree add --detach /tmp/polyweather-release "$(git rev-parse HEAD)"
+cd /tmp/polyweather-release
+uv sync --frozen --extra dev --python 3.13
+uv run pytest -q
+uv run ruff check .
+cd -
+git worktree remove /tmp/polyweather-release
+
+# 6. Tag and push the commit and tag atomically.
 git tag -a vX.Y.Z -m "PolyWeather vX.Y.Z"
 git push origin main --follow-tags
 
-# 6. Publish curated notes (or use GitHub generated notes).
+# 7. Publish curated notes (or use GitHub generated notes).
 gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" --generate-notes
 ```
 

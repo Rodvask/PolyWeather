@@ -10,6 +10,17 @@ changes the forward lock.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-11
+
+### Fixed
+
+- Ship the `polyweather.data` package (`gamma`, `clob`, `metar`, `wss`,
+  `iem`, `nws_cli`, `forecasts`, `previous`) in the repository and source
+  distributions. The runtime `/data/` ignore is now anchored to the repository
+  root so it no longer masks package source.
+- Pin Ruff's first-party package list so lint results do not depend on the
+  interpreter or checkout layout.
+
 ## [0.1.0] - 2026-11-11
 
 ### Added
@@ -37,5 +48,6 @@ changes the forward lock.
 - The pre-registered forward test starts on 2026-11-10; its manifest is
   `docs/forward-lock.json`.
 
-[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.1.0
