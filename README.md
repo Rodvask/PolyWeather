@@ -34,6 +34,8 @@ make health
 | `make health` | Checks freshness once the collectors/schedulers have run |
 | `make run` | Collectors in the foreground |
 | `make nowcast` / `make shadow` | One manual tick of nowcast/shadow cycle |
+| `make status` | Automation target, timers and current data health |
+| `make stop` / `make restart` | Stop or restart the full automation target |
 | `make test` / `make lint` | Verification before a PR |
 
 No API keys are needed for the public collectors. `ALERT_WEBHOOK_URL` is optional. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security issue, see [SECURITY.md](SECURITY.md). License: [MIT](LICENSE).
@@ -266,20 +268,23 @@ The local DB listens on `127.0.0.1:5433` (`polyweather/polyweather`); `scripts/c
 
 ### Deployment with systemd (user)
 
-Units in `deploy/systemd/`: `polyweather-db.service` (Postgres at boot), `polyweather-collector.service`, `polyweather-wss.service`, `polyweather-shadow-scheduler.service`, `polyweather-nowcast.timer` (every 10 min), `polyweather-forward-audit.timer` (every 15 min), `polyweather-labels.timer` (09:10 and 13:10 UTC; IEM + labels), `polyweather-forward-score.timer` (09:40 and 13:40 UTC; evaluates only the lock and persists `artifacts/forward/latest.json` + `data_health.forward_score`), `polyweather-prices.timer` (09:20 and 21:20 UTC; refreshes `price_history`), `polyweather-challenger.timer` (weekly, Monday 16:00 UTC), `polyweather-drift.timer` (daily, 14:00 UTC; persists snapshot, writes `artifacts/drift/latest.json` and updates `data_health.drift_snapshot`, warning after 36 h) and `polyweather-health.timer` (every 5 min). The weekly job runs 4 h after the 12:00 UTC daily refresh so as not to score stale labels; its healthcheck is optional until the first run so as not to alert on a clean deploy. The installer replaces `@PROJECT_DIR@` with the real checkout and writes to `~/.config/systemd/user`:
+Units in `deploy/systemd/`: `polyweather.target` groups the complete paper/shadow automation; `polyweather-db.service` (Postgres at boot), `polyweather-collector.service`, `polyweather-wss.service`, `polyweather-shadow-scheduler.service`, `polyweather-nowcast.timer` (every 10 min), `polyweather-forward-audit.timer` (every 15 min), `polyweather-labels.timer` (09:10 and 13:10 UTC; IEM + labels), `polyweather-forward-score.timer` (09:40 and 13:40 UTC; evaluates only the lock and persists `artifacts/forward/latest.json` + `data_health.forward_score`), `polyweather-prices.timer` (09:20 and 21:20 UTC; refreshes `price_history`), `polyweather-challenger.timer` (weekly, Monday 16:00 UTC), `polyweather-drift.timer` (daily, 14:00 UTC; persists snapshot, writes `artifacts/drift/latest.json` and updates `data_health.drift_snapshot`, warning after 36 h) and `polyweather-health.timer` (every 5 min). The weekly job runs 4 h after the 12:00 UTC daily refresh so as not to score stale labels; its healthcheck is optional until the first run so as not to alert on a clean deploy. The installer replaces `@PROJECT_DIR@` with the real checkout and writes to `~/.config/systemd/user`:
 
 ```bash
 cp .env.example .env   # fill in DATABASE_URL and ALERT_WEBHOOK_URL; .env is not versioned
 ./deploy/install-systemd.sh
 systemctl --user daemon-reload
-systemctl --user enable --now polyweather-db.service polyweather-collector.service polyweather-wss.service polyweather-shadow-scheduler.service polyweather-nowcast.timer polyweather-challenger.timer polyweather-drift.timer polyweather-health.timer
-systemctl --user status polyweather-collector.service polyweather-wss.service polyweather-shadow-scheduler.service polyweather-nowcast.timer polyweather-challenger.timer polyweather-drift.timer
+systemctl --user enable --now polyweather.target
+systemctl --user status polyweather.target
+systemctl --user list-timers 'polyweather-*' --all
 journalctl --user -u polyweather-wss.service -n 50
 journalctl --user -u polyweather-challenger.service -n 50
 journalctl --user -u polyweather-health.service -n 50
 ```
 
-`deploy/install-systemd.sh --enable` performs the installation and the `enable --now`, including `polyweather-db.service`; it also tries `loginctl enable-linger "$USER"` so that the units survive logout/reboot. If policy blocks it, run that command once. With no webhook configured the healthcheck sends nothing; with a webhook, the first failure is sent, repeated ones are grouped for 900 s and recovery is notified once. The scheduler runs only paper/shadow; there are no live orders.
+`make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
+
+`deploy/install-systemd.sh --enable` installs and enables the target and tries `loginctl enable-linger "$USER"` so it survives logout/reboot. With no webhook configured the healthcheck sends nothing; with a webhook, repeated alerts are grouped for 900 s and recovery is notified once. The target runs paper/shadow only; there are no live orders.
 
 ## Documents
 
