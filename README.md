@@ -9,7 +9,7 @@ Research and execution bot for Polymarket daily temperature markets, built on Na
 Requirements: Git, Docker with Compose, Python 3.13-3.14 and, optionally, [`uv`](https://docs.astral.sh/uv/). The setup uses `venv` + `pip` if `uv` is not installed. Timer automation uses user systemd on Linux; it requires neither `sudo` nor trading keys.
 
 ```bash
-git clone <your-fork>/PolyWeather.git
+git clone https://github.com/Rodvask/PolyWeather.git
 cd PolyWeather
 cp .env.example .env
 
