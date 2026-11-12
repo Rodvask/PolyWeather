@@ -12,6 +12,11 @@ changes the forward lock.
 
 ### Fixed
 
+- The Docker image now includes `docs/forward-lock.json`. Without it the
+  container's scheduled `forward_score` and `audit_forward_predictions` jobs
+  exited with `FileNotFoundError`, so forward scoring was silently degraded and
+  the forward audit never recorded health. The lock remains excluded from the
+  rest of the image.
 - Login now verifies the session with `/auth/me` before navigating. If the browser
   drops the session cookie, the form stays on the login page with an actionable
   cookie error instead of silently looping back. API requests log method, path

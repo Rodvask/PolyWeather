@@ -20,7 +20,6 @@ dist
 build
 web/admin/node_modules
 web/admin/dist
-docs
 deploy
 tests
 WATCHDOG.yml
