@@ -194,6 +194,7 @@ def walk_forward_bankroll(
     *,
     bankroll: float = 1000.0,
     daily_fraction: float = 0.1,
+    fill_fraction: float = 1.0,
     max_daily_loss_fraction: float | None = None,
     max_drawdown_fraction: float | None = None,
 ) -> WalkForwardSummary:
@@ -201,10 +202,12 @@ def walk_forward_bankroll(
 
     All trades for a target date share that date's budget equally and settle
     together; the next date sees the resulting bankroll. This avoids making the
-    result depend on an arbitrary intra-day station order. Returns are daily
-    P&L over the start-of-day bankroll; Sharpe is annualized with 365 days and
-    is only defined with at least 30 traded dates and non-zero variance. Trades
-    with a non-positive cost are skipped rather than dividing by zero.
+    result depend on an arbitrary intra-day station order. ``fill_fraction``
+    scales the deployed part of each allocation, leaving the remainder in cash
+    for a capacity/fill sensitivity. Returns are daily P&L over the
+    start-of-day bankroll; Sharpe is annualized with 365 days and is only
+    defined with at least 30 traded dates and non-zero variance. Trades with a
+    non-positive cost are skipped rather than dividing by zero.
 
     Loss limits are checked after each settled day; the simulation stops before
     the next date, so it never trades past a breached limit.
@@ -213,6 +216,8 @@ def walk_forward_bankroll(
         raise ValueError("bankroll must be positive")
     if not 0.0 < daily_fraction <= 1.0:
         raise ValueError("daily_fraction must be in (0, 1]")
+    if not 0.0 < fill_fraction <= 1.0:
+        raise ValueError("fill_fraction must be in (0, 1]")
     if max_daily_loss_fraction is not None and not (
         0.0 < max_daily_loss_fraction <= 1.0
     ):
@@ -241,7 +246,7 @@ def walk_forward_bankroll(
             continue
         start = equity
         budget = start * daily_fraction
-        per_trade = budget / len(day_trades)
+        per_trade = budget / len(day_trades) * fill_fraction
         pnl = sum((per_trade / trade.cost) * trade.pnl for trade in day_trades)
         equity += pnl
         days += 1
@@ -305,7 +310,13 @@ def invert_trade(trade: Trade) -> Trade:
 class StressRun:
     name: str
     daily_fraction: float
+    fill_fraction: float
     summary: WalkForwardSummary
+
+
+def _fee_shock(trade: Trade, multiplier: float) -> Trade:
+    extra_fee = trade.fee * (multiplier - 1.0)
+    return replace(trade, fee=trade.fee + extra_fee, pnl=trade.pnl - extra_fee)
 
 
 def stress_walk_forward(
@@ -319,46 +330,59 @@ def stress_walk_forward(
     """Run comparable capital-path perturbations on the selected trades.
 
     The scenario is deliberately limited to input perturbations: drop the latest
-    target date, drop a middle date (API gap), invert every settled outcome, or
-    halve the daily budget. All runs use the same ``walk_forward_bankroll`` and
-    loss limits.
+    target date, drop a middle date (API gap), invert every settled outcome,
+    increase every fee by 50%, deploy only 70% of each allocation (fill -30%),
+    or halve the daily budget. All runs use the same ``walk_forward_bankroll``
+    and loss limits.
     """
     rows_list = list(rows)
     dates = sorted({target_date for target_date, _ in rows_list})
     latest = dates[-1] if dates else None
     middle = dates[(len(dates) - 1) // 2] if dates else None
-    scenarios: list[tuple[str, float, list[tuple[date, Trade]]]] = [
-        ("base", daily_fraction, rows_list),
+    scenarios: list[tuple[str, float, float, list[tuple[date, Trade]]]] = [
+        ("base", daily_fraction, 1.0, rows_list),
         (
             "drop_latest_date",
             daily_fraction,
+            1.0,
             [row for row in rows_list if row[0] != latest],
         ),
         (
             "api_gap",
             daily_fraction,
+            1.0,
             [row for row in rows_list if row[0] != middle],
         ),
         (
             "invert_outcomes",
             daily_fraction,
+            1.0,
             [(target_date, invert_trade(trade)) for target_date, trade in rows_list],
         ),
-        ("halve_budget", daily_fraction / 2.0, rows_list),
+        (
+            "fee_plus_50",
+            daily_fraction,
+            1.0,
+            [(target_date, _fee_shock(trade, 1.5)) for target_date, trade in rows_list],
+        ),
+        ("fill_minus_30", daily_fraction, 0.7, rows_list),
+        ("halve_budget", daily_fraction / 2.0, 1.0, rows_list),
     ]
     return [
         StressRun(
             name=name,
             daily_fraction=fraction,
+            fill_fraction=fill,
             summary=walk_forward_bankroll(
                 scenario_rows,
                 bankroll=bankroll,
                 daily_fraction=fraction,
+                fill_fraction=fill,
                 max_daily_loss_fraction=max_daily_loss_fraction,
                 max_drawdown_fraction=max_drawdown_fraction,
             ),
         )
-        for name, fraction, scenario_rows in scenarios
+        for name, fraction, fill, scenario_rows in scenarios
     ]
 
 

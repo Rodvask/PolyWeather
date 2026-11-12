@@ -305,6 +305,8 @@ def test_stress_walk_forward_perturbs_selected_rows() -> None:
         "drop_latest_date",
         "api_gap",
         "invert_outcomes",
+        "fee_plus_50",
+        "fill_minus_30",
         "halve_budget",
     ]
     assert by_name["base"].summary.days == 3
@@ -314,8 +316,36 @@ def test_stress_walk_forward_perturbs_selected_rows() -> None:
     assert by_name["api_gap"].summary.days == 2
     assert by_name["api_gap"].summary.final_bankroll == pytest.approx(143.0)
     assert by_name["invert_outcomes"].summary.final_bankroll == pytest.approx(89.1)
+    assert by_name["fee_plus_50"].summary.final_bankroll == pytest.approx(128.7)
+    assert by_name["fill_minus_30"].fill_fraction == pytest.approx(0.7)
+    assert by_name["fill_minus_30"].summary.final_bankroll == pytest.approx(120.4071)
     assert by_name["halve_budget"].daily_fraction == pytest.approx(0.05)
     assert all(run.summary.halted is False for run in runs)
+
+
+def test_stress_walk_forward_applies_fee_and_fill_shocks() -> None:
+    target = date(2026, 11, 10)
+    trade = Trade(
+        bracket="a",
+        model_probability=0.8,
+        market_probability=0.7,
+        fill=0.5,
+        fee=0.05,
+        pnl=0.45,
+        won=True,
+    )
+
+    runs = stress_walk_forward(
+        [(target, trade)],
+        bankroll=100.0,
+        daily_fraction=0.1,
+    )
+    by_name = {run.name: run for run in runs}
+
+    assert by_name["base"].summary.final_bankroll == pytest.approx(108.181818)
+    assert by_name["fee_plus_50"].summary.final_bankroll == pytest.approx(107.391304)
+    assert by_name["fill_minus_30"].fill_fraction == pytest.approx(0.7)
+    assert by_name["fill_minus_30"].summary.final_bankroll == pytest.approx(105.727273)
 
 
 def test_walk_forward_validates_and_handles_empty_rows() -> None:
@@ -329,6 +359,10 @@ def test_walk_forward_validates_and_handles_empty_rows() -> None:
         walk_forward_bankroll([], daily_fraction=0.0)
     with pytest.raises(ValueError):
         walk_forward_bankroll([], daily_fraction=1.1)
+    with pytest.raises(ValueError):
+        walk_forward_bankroll([], fill_fraction=0.0)
+    with pytest.raises(ValueError):
+        walk_forward_bankroll([], fill_fraction=1.1)
     with pytest.raises(ValueError):
         walk_forward_bankroll([], max_daily_loss_fraction=0.0)
     with pytest.raises(ValueError):

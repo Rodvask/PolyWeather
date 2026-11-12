@@ -10,6 +10,19 @@ changes the forward lock.
 
 ## [Unreleased]
 
+### Added
+
+- Capital-path cost sensitivity for Gate G3: `--economic-stress` now includes
+  `fee_plus_50` and `fill_minus_30`. The fee scenario increases each selected
+  trade's fee by 50% and reduces P&L by the extra fee; the fill scenario
+  deploys only 70% of each daily allocation and leaves the rest in cash.
+  `walk_forward_bankroll` exposes the same `fill_fraction` input. 2026-11-02→08,
+  +5¢ spread and 5% fee: nowcast base 1,673.4930; `fee_plus_50` 1,652.7625;
+  `fill_minus_30` 1,446.3559. The baseline stays at 478.2969 because all 29
+  trades lose: a losing trade's P&L is `-cost`, so a higher fee reduces shares
+  but not the allocated loss. These are sensitivities, not venue fill
+  simulations.
+
 ## [0.2.0] - 2026-11-12
 
 ### Added

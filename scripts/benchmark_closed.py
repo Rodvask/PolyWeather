@@ -361,6 +361,7 @@ def _print_walk_forward_summary(
     *,
     bankroll: float,
     daily_fraction: float,
+    fill_fraction: float = 1.0,
 ) -> None:
     sharpe = "nan" if summary.sharpe is None else f"{summary.sharpe:.4f}"
     halt_reason = summary.halt_reason or "none"
@@ -373,7 +374,7 @@ def _print_walk_forward_summary(
         f"max_drawdown={summary.max_drawdown:.4f} "
         f"max_drawdown_fraction={summary.max_drawdown_fraction:.4f} "
         f"sharpe={sharpe} halted={summary.halted} halt_reason={halt_reason} "
-        f"daily_fraction={daily_fraction:.3f}",
+        f"daily_fraction={daily_fraction:.3f} fill_fraction={fill_fraction:.3f}",
     )
 
 
@@ -425,6 +426,7 @@ def _print_walk_forward_stress(
             run.summary,
             bankroll=bankroll,
             daily_fraction=run.daily_fraction,
+            fill_fraction=run.fill_fraction,
         )
 
 
