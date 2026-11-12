@@ -76,9 +76,16 @@ TAG_RUN="$(gh run list --branch vX.Y.Z --workflow CI --limit 1 \
   --json databaseId --jq '.[0].databaseId')"
 gh run watch "$TAG_RUN" --exit-status
 
-# 8. Publish notes and artifacts only after green tag CI.
+# 8. Publish notes and artifacts only after green tag CI. The release body
+# must contain the version's CHANGELOG section, not only generated commit
+# notes. Replace 0.2.0 / 0.1.1 with the current and previous versions.
+{
+  printf '%s\n\n' 'PolyWeather `0.2.0`. Changes since `0.1.1`.'
+  awk 'BEGIN{p=0} /^## \[0\.2\.0\]/{p=1;next} p && /^## \[0\.1\.1\]/{exit} p' CHANGELOG.md
+  printf '\n%s\n' 'Full changelog: https://github.com/Rodvask/PolyWeather/blob/v0.2.0/CHANGELOG.md'
+} > /tmp/polyweather-release-notes.md
 gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" \
-  --generate-notes /tmp/polyweather-dist/*
+  --notes-file /tmp/polyweather-release-notes.md /tmp/polyweather-dist/*
 ```
 
 After publishing, verify that the tag points at the release commit and that the
