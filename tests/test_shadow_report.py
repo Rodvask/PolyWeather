@@ -10,7 +10,11 @@ from decimal import Decimal
 
 import pytest
 
-from polyweather.ops.shadow_report import ShadowReportRow, summarize_shadow
+from polyweather.ops.shadow_report import (
+    ShadowReportRow,
+    shadow_report_path,
+    summarize_shadow,
+)
 from scripts.shadow_report import main
 
 TEST_DSN = os.getenv("TEST_DATABASE_URL")
@@ -120,3 +124,9 @@ def test_cli_json_out_writes_nested_report(tmp_path, monkeypatch) -> None:
     payload = json.loads(report_path.read_text(encoding="utf-8"))
     assert "overall" in payload
     assert payload["overall"]["decisions"] >= 0
+
+
+def test_report_path_is_canonical(tmp_path) -> None:
+    assert shadow_report_path(date(2026, 11, 13), tmp_path) == (
+        tmp_path / "artifacts" / "shadow" / "report-2026-11-13.json"
+    )

@@ -231,13 +231,18 @@ def test_repeated_execute_skips_after_success(monkeypatch: pytest.MonkeyPatch) -
     assert runs == [date(2026, 11, 10)]
 
 
-def test_execute_skips_when_ensemble_decisions_exist_today(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_execute_skips_when_ensemble_decisions_and_report_exist_today(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
     health: list[tuple[str, datetime | None]] = []
     lock = object()
+    report = tmp_path / "report.json"
+    report.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(shadow_scheduler, "_acquire_lock", lambda _dsn: lock)
     monkeypatch.setattr(shadow_scheduler, "_release_lock", lambda _conn: None)
     monkeypatch.setattr(shadow_scheduler, "_succeeded_on", lambda *_args: False)
     monkeypatch.setattr(shadow_scheduler, "_has_shadow_decisions_on", lambda *_args: True)
+    monkeypatch.setattr(shadow_scheduler, "shadow_report_path", lambda *_args: report)
     monkeypatch.setattr(
         shadow_scheduler,
         "_run_cycle",

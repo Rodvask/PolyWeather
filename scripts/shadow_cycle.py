@@ -21,6 +21,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from polyweather.domain.stations import initial_stations
+from polyweather.ops.shadow_report import shadow_report_path
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -212,7 +213,7 @@ def main() -> int:
         args.horizon,
         "--build-only",
     )
-    report_path = ROOT / "artifacts" / "shadow" / f"report-{args.date.isoformat()}.json"
+    report_path = shadow_report_path(args.date, ROOT)
     report_command = _command(
         sys.executable,
         ROOT / "scripts" / "shadow_report.py",

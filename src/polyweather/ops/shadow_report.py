@@ -12,6 +12,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+
+
+def shadow_report_path(target_date: date, root: Path) -> Path:
+    """Return the canonical daily shadow report artifact path."""
+    return root / "artifacts" / "shadow" / f"report-{target_date.isoformat()}.json"
 
 
 @dataclass(frozen=True, slots=True)

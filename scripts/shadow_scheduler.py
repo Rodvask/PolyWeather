@@ -3,7 +3,9 @@
 
 The scheduler is intentionally thin: it waits for the configured UTC time,
 takes a Postgres advisory lock, invokes ``scripts/shadow_cycle.py`` as a
-subprocess, and records the result in ``data_health``. It never places orders.
+subprocess, and records the result in ``data_health``. A day with decisions but
+no daily report artifact is retried, so a failed report run is not skipped. It
+never places orders.
 
 One-shot mode is suitable for cron; daemon mode is suitable for a small
 service. Run-at defaults to 12:00 UTC so the station-local previous day is
@@ -25,6 +27,7 @@ from pathlib import Path
 import psycopg
 
 from polyweather.ops.scheduler import missed_daily_run, next_daily_run, parse_daily_time
+from polyweather.ops.shadow_report import shadow_report_path
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -209,11 +212,20 @@ def _execute(
             log.info("shadow cycle already succeeded for %s; skipping", resolved_date)
             return True
         if not force and target_date is None and _has_shadow_decisions_on(
-            dsn, datetime.now(UTC).date()
+            dsn, resolved_date
         ):
-            log.info("ensemble shadow decisions already exist today; skipping")
-            _record_health(dsn, status="ok", last_ts=datetime.now(UTC))
-            return True
+            report_path = shadow_report_path(resolved_date, ROOT)
+            if report_path.is_file():
+                log.info(
+                    "ensemble shadow decisions and report already exist today; "
+                    "skipping"
+                )
+                _record_health(dsn, status="ok", last_ts=datetime.now(UTC))
+                return True
+            log.warning(
+                "ensemble shadow decisions exist but %s is missing; rerunning",
+                report_path,
+            )
         succeeded = _run_cycle(
             dsn=dsn,
             target_date=resolved_date,
