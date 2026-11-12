@@ -66,41 +66,42 @@ def _parse_sources(value: str) -> tuple[str, ...]:
     return sources
 
 
-def _book_market_ladder(
+def _market_price_ladder(
     store: PostgresStore,
     catalog: Any,
     *,
     as_of: datetime,
     max_age_seconds: float,
 ) -> tuple[dict[str, float] | None, str]:
-    """Build a complete fresh top-of-book mid ladder, or explain why not."""
-    prices: dict[str, float] = {}
-    markets = catalog.markets
-    for item in markets:
+    """Build the benchmark-compatible normalized last-price ladder.
+
+    Every bracket must have a YES-token price observed at or before ``as_of``;
+    the ladder is rejected if any price is missing, stale, non-positive, or if
+    the raw sum exceeds the benchmark's 1.20 guard.
+    """
+    raw: dict[str, Decimal] = {}
+    for item in catalog.markets:
         token = item.yes_token
         if not token:
             return None, "missing_token"
-        quote = store.latest_book_quote(token, as_of=as_of)
-        if quote is None or quote[0] is None or quote[1] is None:
-            return None, "missing_book"
-        if book_quote_is_stale(
-            observed_at=quote[2],
-            now=as_of,
-            max_age_seconds=max_age_seconds,
-        ):
-            return None, "stale_book"
-        mid = float((quote[0] + quote[1]) / Decimal(2))
-        if mid <= 0.0:
+        point = store.latest_price(token, as_of=as_of)
+        if point is None:
+            return None, "missing_price"
+        observed_at, price = point
+        age_seconds = (as_of - observed_at).total_seconds()
+        if age_seconds > max_age_seconds:
+            return None, "stale_price"
+        if price <= 0:
             return None, "non_positive"
-        prices[item.bracket.label] = mid
-    if not prices or len(prices) != len(markets):
+        raw[item.bracket.label] = Decimal(price)
+    if not raw or len(raw) != len(catalog.markets):
         return None, "incomplete_ladder"
-    total = sum(prices.values())
-    if total <= 0.0:
+    total = sum(raw.values(), Decimal(0))
+    if total <= 0:
         return None, "zero_sum"
-    return {label: price / total for label, price in prices.items()}, "book"
-
-
+    if total > Decimal("1.20"):
+        return None, "sum_too_high"
+    return {label: float(price / total) for label, price in raw.items()}, "last_price"
 def _forecast_c(
     store: PostgresStore,
     *,
@@ -217,8 +218,17 @@ def main() -> int:
         type=float,
         default=None,
         help=(
-            "blend the calibrated ladder with a fresh full top-of-book mid "
-            "ladder in logit space (0=model, 1=market; default: off)"
+            "blend the calibrated ladder with the normalized last-price "
+            "market ladder in logit space (0=model, 1=market; default: off)"
+        ),
+    )
+    parser.add_argument(
+        "--market-price-max-age-seconds",
+        type=int,
+        default=1800,
+        help=(
+            "reject market-blend prices older than this many seconds "
+            "(default: 1800)"
         ),
     )
     parser.add_argument(
@@ -808,11 +818,11 @@ def main() -> int:
             market_blend_info: dict[str, object] | None = None
             market_blend_status = "off"
             if args.market_blend_weight is not None:
-                market_ladder, reason = _book_market_ladder(
+                market_ladder, reason = _market_price_ladder(
                     store,
                     catalog,
                     as_of=as_of,
-                    max_age_seconds=args.max_book_age_seconds,
+                    max_age_seconds=args.market_price_max_age_seconds,
                 )
                 if market_ladder is None:
                     market_blend_status = f"skip:{reason}"
@@ -834,11 +844,11 @@ def main() -> int:
                             )
                         market_blend_info = {
                             "weight": args.market_blend_weight,
-                            "source": "book_mid",
+                            "source": "last_price",
                             "brackets": len(market_ladder),
                         }
                         market_blend_status = (
-                            f"book weight={args.market_blend_weight:.2f}"
+                            f"last_price weight={args.market_blend_weight:.2f}"
                         )
             features = {
                 "model": model_label,

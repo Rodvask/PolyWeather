@@ -51,6 +51,15 @@ class _Store:
         assert as_of is not None
         return None
 
+    def latest_price(
+        self,
+        _token: str,
+        *,
+        as_of: object,
+    ) -> tuple[object, Decimal] | None:
+        assert as_of is not None
+        return None
+
 
 @dataclass
 class _Model:
@@ -321,14 +330,14 @@ def test_market_blend_uses_complete_book_ladder(
     for index, market in enumerate(catalog.markets):
         market.yes_token = f"token-{index}"
 
-    class _QuotedStore(_Store):
-        def latest_book_quote(
+    class _PricedStore(_Store):
+        def latest_price(
             self,
             _token: str,
             *,
             as_of: object,
-        ) -> tuple[Decimal, Decimal, object] | None:
-            return Decimal("0.4"), Decimal("0.6"), as_of
+        ) -> tuple[object, Decimal] | None:
+            return as_of, Decimal("0.5")
 
     _install_inference_fakes(
         monkeypatch,
@@ -336,39 +345,40 @@ def test_market_blend_uses_complete_book_ladder(
         catalog,
         market_blend_weight=0.5,
     )
-    monkeypatch.setattr(predict_brackets, "PostgresStore", _QuotedStore)
+    monkeypatch.setattr(predict_brackets, "PostgresStore", _PricedStore)
 
     assert predict_brackets.main() == 0
     out = capsys.readouterr().out
-    assert "market_blend=book weight=0.50" in out
+    assert "market_blend=last_price weight=0.50" in out
 
 
-def test_book_market_ladder_normalizes_complete_quotes() -> None:
+def test_market_price_ladder_normalizes_complete_prices() -> None:
     catalog = _Catalog()
     for index, market in enumerate(catalog.markets):
         market.yes_token = f"token-{index}"
 
-    class _StoreWithQuotes(_Store):
-        def latest_book_quote(
+    class _StoreWithPrices(_Store):
+        def latest_price(
             self,
             token: str,
             *,
             as_of: object,
-        ) -> tuple[Decimal, Decimal, object] | None:
-            quotes = {
-                "token-0": (Decimal("0.6"), Decimal("0.8"), as_of),
-                "token-1": (Decimal("0.2"), Decimal("0.4"), as_of),
+        ) -> tuple[object, Decimal] | None:
+            prices = {
+                "token-0": Decimal("0.7"),
+                "token-1": Decimal("0.3"),
             }
-            return quotes.get(token)
+            price = prices.get(token)
+            return None if price is None else (as_of, price)
 
     as_of = datetime(2026, 11, 11, 12, tzinfo=UTC)
-    ladder, reason = predict_brackets._book_market_ladder(
-        _StoreWithQuotes(""),
+    ladder, reason = predict_brackets._market_price_ladder(
+        _StoreWithPrices(""),
         catalog,
         as_of=as_of,
         max_age_seconds=900,
     )
-    assert reason == "book"
+    assert reason == "last_price"
     assert ladder is not None
     assert sum(ladder.values()) == pytest.approx(1.0)
     assert ladder["70-71°F"] == pytest.approx(0.7)
