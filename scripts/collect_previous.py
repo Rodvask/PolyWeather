@@ -22,7 +22,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_MODELS = "gfs_seamless,ecmwf_ifs025,icon_seamless"
+DEFAULT_MODELS = "gfs_seamless,ecmwf_ifs025,icon_seamless,ncep_nbm_conus"
 
 
 async def main() -> int:

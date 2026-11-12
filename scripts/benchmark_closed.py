@@ -14,6 +14,10 @@ above 1.20, or whose oldest last trade is older than ``--max-price-age-min``,
 are treated as stale/illiquid and skipped; this mostly affects the thin
 lowest-temperature markets.
 
+With ``--distribution student_t`` the deterministic baseline uses a
+Student-t residual distribution with an EWMA bias/scale state instead of the
+empirical residual histogram.
+
 With ``--economic`` it buys at most one YES bracket per event at the raw
 last-trade price plus ``--spread-cents``, rounded up to a one-cent tick, and
 charges the documented taker fee. Closed-event history is backfilled at
@@ -36,15 +40,22 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections import Counter
+import random
+from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from math import exp, log
 from zoneinfo import ZoneInfo
 
-from polyweather.domain.catalog import CatalogMarket, EventCatalog, build_catalogs
-from polyweather.domain.models import SettlementStatistic, Unit
+from polyweather.domain.catalog import (
+    CatalogMarket,
+    EventCatalog,
+    build_catalogs,
+    select_preferred_catalogs,
+)
+from polyweather.domain.models import SettlementStatistic, Unit, Venue
 from polyweather.domain.settlement import temperature_for_unit
-from polyweather.domain.stations import StationSpec, initial_stations
+from polyweather.domain.stations import StationSpec, all_stations
 from polyweather.execution.nautilus_backtest import Quote, run_entry_backtest
 from polyweather.execution.replay import datetime_to_ns
 from polyweather.features.nowcast import observed_so_far_f
@@ -56,10 +67,11 @@ from polyweather.models.baseline import (
     fit_residuals,
     log_loss,
 )
-from polyweather.models.calibrate import calibration_slope
+from polyweather.models.calibrate import LadderTemperatureCalibrator, calibration_slope
 from polyweather.models.economics import Trade, select_trade, summarize_trades
 from polyweather.models.evaluation import ranked_probability_score
 from polyweather.models.nowcast import nowcast_anchor
+from polyweather.models.student_t import NoStudentTError, fit_student_t_residuals
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -134,6 +146,10 @@ def _model_ladder(
     min_samples: int,
     smoothing: float,
     label_as_of: datetime | None = None,
+    distribution: str = "empirical",
+    student_t_df: float = 5.0,
+    student_t_halflife_days: float = 180.0,
+    student_t_min_samples: int | None = None,
 ) -> dict[str, float] | None:
     ref = catalog.ref
     forecast = store.deterministic_forecast_value(
@@ -152,11 +168,34 @@ def _model_ladder(
         label_as_of=label_as_of,
     )
     try:
-        fitted = fit_residuals(samples, min_samples=min_samples)
+        if distribution == "student_t":
+            fitted = fit_student_t_residuals(
+                samples,
+                min_samples=(
+                    student_t_min_samples
+                    if student_t_min_samples is not None
+                    else min_samples
+                ),
+                df=student_t_df,
+                halflife_days=student_t_halflife_days,
+                as_of=ref.date,
+            )
+        else:
+            fitted = fit_residuals(samples, min_samples=min_samples)
     except ValueError:
         return None
     forecast_f = _to_f(forecast[0], forecast[1])
     try:
+        if distribution == "student_t":
+            return fitted.bracket_probabilities(
+                station_id=catalog.station.station_id,
+                statistic=SettlementStatistic(ref.kind),
+                model=model,
+                lead_days=lead_days,
+                month=ref.date.month,
+                forecast_f=forecast_f,
+                brackets=catalog.brackets,
+            )
         return fitted.bracket_probabilities(
             station_id=catalog.station.station_id,
             statistic=SettlementStatistic(ref.kind),
@@ -167,7 +206,7 @@ def _model_ladder(
             brackets=catalog.brackets,
             smoothing=smoothing,
         )
-    except NoResidualsError:
+    except (NoResidualsError, NoStudentTError):
         return None
 
 
@@ -435,6 +474,546 @@ def _scores(probabilities: dict[str, float], outcome: str) -> tuple[float, float
     )
 
 
+def _logit(probability: float) -> float:
+    clipped = min(max(probability, 1e-9), 1.0 - 1e-9)
+    return log(clipped / (1.0 - clipped))
+
+
+def _sigmoid(value: float) -> float:
+    if value >= 0.0:
+        return 1.0 / (1.0 + exp(-value))
+    exponent = exp(value)
+    return exponent / (1.0 + exponent)
+
+
+def _logit_blend(
+    model_probabilities: dict[str, float],
+    market_probabilities: dict[str, float],
+    *,
+    market_weight: float,
+) -> dict[str, float] | None:
+    """Blend two complete ladders in logit space and renormalize."""
+    if not 0.0 <= market_weight <= 1.0:
+        raise ValueError("market_weight must be in [0, 1]")
+    if set(model_probabilities) != set(market_probabilities):
+        return None
+    if not model_probabilities:
+        return None
+    blended = {
+        label: _sigmoid(
+            (1.0 - market_weight) * _logit(probability)
+            + market_weight * _logit(market_probabilities[label])
+        )
+        for label, probability in model_probabilities.items()
+    }
+    total = sum(blended.values())
+    if total <= 0.0:
+        return None
+    return {label: probability / total for label, probability in blended.items()}
+
+
+BlendRow = tuple[dict[str, float], str, tuple[str, ...]]
+BlendSignal = tuple[
+    date, str, dict[str, float], dict[str, float], str, tuple[str, ...]
+]
+
+
+def _blend_rows(signals: list[BlendSignal], weight: float) -> list[BlendRow]:
+    rows: list[BlendRow] = []
+    for _, _, model, market, outcome, labels in signals:
+        blended = _logit_blend(model, market, market_weight=weight)
+        if blended is not None:
+            rows.append((blended, outcome, labels))
+    return rows
+
+
+def _blend_scores(rows: list[BlendRow]) -> dict[str, float]:
+    count = len(rows)
+    return {
+        "brier": sum(
+            brier_score(probabilities, outcome)
+            for probabilities, outcome, _ in rows
+        ) / count,
+        "logloss": sum(
+            log_loss(probabilities, outcome)
+            for probabilities, outcome, _ in rows
+        ) / count,
+        "rps": sum(
+            ranked_probability_score(probabilities, outcome, labels)
+            for probabilities, outcome, labels in rows
+        ) / count,
+        "ece": expected_calibration_error(
+            (probability, bracket == outcome)
+            for probabilities, outcome, _ in rows
+            for bracket, probability in probabilities.items()
+        ),
+        "top1": sum(
+            max(probabilities, key=probabilities.get) == outcome
+            for probabilities, outcome, _ in rows
+        ) / count,
+    }
+
+
+def _print_blend_metrics(
+    label: str,
+    signals: list[BlendSignal],
+    weights: tuple[float, ...],
+) -> None:
+    print(f"\nBLEND {label} market=normalized_last_trade l2=unavailable")
+    print("weight n brier logloss rps ece top1")
+    for weight in weights:
+        rows = _blend_rows(signals, weight)
+        if not rows:
+            print(f"{weight:.2f} 0 nan nan nan nan nan")
+            continue
+        scores = _blend_scores(rows)
+        print(
+            f"{weight:.2f} {len(rows)} {scores['brier']:.4f} "
+            f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+            f"{scores['ece']:.4f} {scores['top1']:.4f}",
+        )
+
+
+WalkForwardRow = tuple[date, str, float, BlendRow, BlendRow, BlendRow]
+
+
+def _walk_forward_rows(
+    signals: list[BlendSignal],
+    weights: tuple[float, ...],
+    *,
+    min_history: int,
+    objective: str,
+) -> list[WalkForwardRow]:
+    """Return target rows with a weight chosen only from strictly earlier dates."""
+    selected: list[WalkForwardRow] = []
+    for target_date, station, model, market, outcome, labels in sorted(
+        signals, key=lambda signal: signal[0],
+    ):
+        prior = [signal for signal in signals if signal[0] < target_date]
+        if len(prior) < min_history:
+            continue
+        candidate_rows = {
+            weight: rows
+            for weight in weights
+            if (rows := _blend_rows(prior, weight))
+        }
+        if not candidate_rows:
+            continue
+        weight = min(
+            candidate_rows,
+            key=lambda candidate: _blend_scores(candidate_rows[candidate])[objective],
+        )
+        blended = _logit_blend(model, market, market_weight=weight)
+        if blended is not None:
+            selected.append(
+                (
+                    target_date,
+                    station,
+                    weight,
+                    (blended, outcome, labels),
+                    (model, outcome, labels),
+                    (market, outcome, labels),
+                ),
+            )
+    return selected
+
+
+def _market_entropy(probabilities: dict[str, float]) -> float:
+    return -sum(
+        probability * log(probability)
+        for probability in probabilities.values()
+        if probability > 0.0
+    )
+
+
+def _tercile_thresholds(values: list[float]) -> tuple[float, float]:
+    ordered = sorted(values)
+    return ordered[len(ordered) // 3], ordered[(2 * len(ordered)) // 3]
+
+
+def _row_metric(row: BlendRow, metric: str) -> float:
+    probabilities, outcome, labels = row
+    if metric == "brier":
+        return brier_score(probabilities, outcome)
+    if metric == "logloss":
+        return log_loss(probabilities, outcome)
+    if metric == "rps":
+        return ranked_probability_score(probabilities, outcome, labels)
+    raise ValueError(f"unknown metric: {metric}")
+
+
+def _cluster_bootstrap_pair_delta(
+    rows: list[tuple[date, BlendRow, BlendRow]],
+    *,
+    metric: str,
+    resamples: int = 2000,
+    seed: int = 20261111,
+) -> tuple[float, float]:
+    """Bootstrap a metric delta by target date, not by bracket.
+
+    Stations on the same date share weather and market conditions, so treating
+    every bracket as independent would understate the interval. Dates are
+    resampled with replacement and all rows for a sampled date are kept.
+    """
+    by_date: dict[date, list[tuple[date, BlendRow, BlendRow]]] = defaultdict(list)
+    for row in rows:
+        by_date[row[0]].append(row)
+    dates = sorted(by_date)
+    if not dates:
+        return (0.0, 0.0)
+    rng = random.Random(seed)
+    deltas: list[float] = []
+    for _ in range(resamples):
+        sampled: list[tuple[date, BlendRow, BlendRow]] = []
+        for _ in dates:
+            sampled.extend(by_date[rng.choice(dates)])
+        count = len(sampled)
+        policy = sum(_row_metric(row[1], metric) for row in sampled) / count
+        reference = sum(_row_metric(row[2], metric) for row in sampled) / count
+        deltas.append(policy - reference)
+    deltas.sort()
+    return (
+        deltas[int(0.025 * len(deltas))],
+        deltas[int(0.975 * len(deltas)) - 1],
+    )
+
+
+def _cluster_bootstrap_delta(
+    rows: list[WalkForwardRow],
+    *,
+    policy_index: int,
+    reference_index: int,
+    metric: str,
+    resamples: int = 2000,
+    seed: int = 20261111,
+) -> tuple[float, float]:
+    return _cluster_bootstrap_pair_delta(
+        [(row[0], row[policy_index], row[reference_index]) for row in rows],
+        metric=metric,
+        resamples=resamples,
+        seed=seed,
+    )
+
+
+def _print_walk_forward_group(
+    label: str,
+    rows: list[WalkForwardRow],
+    *,
+    selected_text: str,
+) -> None:
+    print(f"\nBLEND walk_forward by {label} selected_weights={selected_text}")
+    print("group policy n brier logloss rps ece top1")
+    groups: dict[str, list[WalkForwardRow]] = {}
+    if label == "regime":
+        entropies = [_market_entropy(row[5][0]) for row in rows]
+        low, high = _tercile_thresholds(entropies)
+        print(
+            "regime_split=exploratory_post_hoc thresholds=all_rows "
+            "bootstrap=date_cluster_2000",
+        )
+        print(f"regime_entropy_terciles q1={low:.4f} q2={high:.4f}")
+        for row, entropy in zip(rows, entropies, strict=True):
+            key = "low" if entropy <= low else "mid" if entropy <= high else "high"
+            groups.setdefault(key, []).append(row)
+    else:
+        for row in rows:
+            target_date, station = row[0], row[1]
+            key = station if label == "station" else target_date.strftime("%Y-%m")
+            groups.setdefault(key, []).append(row)
+    for key in sorted(groups):
+        group = groups[key]
+        for policy, index in (("blend", 3), ("nowcast", 4), ("market", 5)):
+            scores = _blend_scores([row[index] for row in group])
+            print(
+                f"{key} {policy} {len(group)} {scores['brier']:.4f} "
+                f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+                f"{scores['ece']:.4f} {scores['top1']:.4f}",
+            )
+        if label == "regime":
+            market_low, market_high = _cluster_bootstrap_delta(
+                group, policy_index=3, reference_index=5, metric="brier",
+            )
+            nowcast_low, nowcast_high = _cluster_bootstrap_delta(
+                group, policy_index=3, reference_index=4, metric="brier",
+            )
+            print(
+                f"{key} brier_delta_vs_market ci95=[{market_low:+.4f},"
+                f"{market_high:+.4f}] brier_delta_vs_nowcast ci95=["
+                f"{nowcast_low:+.4f},{nowcast_high:+.4f}]",
+            )
+
+
+def _print_nowcast_group(label: str, signals: list[BlendSignal]) -> None:
+    """Report production nowcast vs market by a descriptive grouping."""
+    print(f"\nNOWCAST by {label} market=normalized_last_trade l2=unavailable")
+    print("group policy n brier logloss rps ece top1")
+    groups: dict[str, list[BlendSignal]] = {}
+    if label == "regime":
+        entropies = [_market_entropy(signal[3]) for signal in signals]
+        low, high = _tercile_thresholds(entropies)
+        print(
+            "regime_split=exploratory_post_hoc thresholds=all_rows "
+            "bootstrap=date_cluster_2000",
+        )
+        print(f"regime_entropy_terciles q1={low:.4f} q2={high:.4f}")
+        for signal, entropy in zip(signals, entropies, strict=True):
+            key = "low" if entropy <= low else "mid" if entropy <= high else "high"
+            groups.setdefault(key, []).append(signal)
+    else:
+        for signal in signals:
+            key = (
+                signal[1]
+                if label == "station"
+                else signal[0].strftime("%Y-%m")
+            )
+            groups.setdefault(key, []).append(signal)
+    for key in sorted(groups):
+        group = groups[key]
+        for policy, index in (("nowcast", 2), ("market", 3)):
+            scores = _blend_scores(
+                [(signal[index], signal[4], signal[5]) for signal in group],
+            )
+            print(
+                f"{key} {policy} {len(group)} {scores['brier']:.4f} "
+                f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+                f"{scores['ece']:.4f} {scores['top1']:.4f}",
+            )
+        if label == "regime":
+            low, high = _cluster_bootstrap_pair_delta(
+                [
+                    (
+                        signal[0],
+                        (signal[2], signal[4], signal[5]),
+                        (signal[3], signal[4], signal[5]),
+                    )
+                    for signal in group
+                ],
+                metric="brier",
+            )
+            print(
+                f"{key} brier_delta_nowcast_vs_market ci95=[{low:+.4f},"
+                f"{high:+.4f}]",
+            )
+
+
+TemperatureRow = tuple[
+    date,
+    str,
+    dict[str, float],
+    dict[str, float],
+    dict[str, float],
+    str,
+    tuple[str, ...],
+]
+
+
+def _temperature_rows(
+    signals: list[BlendSignal],
+    *,
+    min_history: int,
+) -> tuple[list[TemperatureRow], list[float]]:
+    """Temperature-scale each target with a fit from strictly earlier events."""
+    rows: list[TemperatureRow] = []
+    selected: list[float] = []
+    ordered = sorted(signals, key=lambda signal: signal[0])
+    for target_date, station, model, market, outcome, labels in ordered:
+        prior = [signal for signal in ordered if signal[0] < target_date]
+        calibrator = (
+            LadderTemperatureCalibrator.fit(
+                ((signal[2], signal[4]) for signal in prior),
+                min_samples=min_history,
+            )
+            if len(prior) >= min_history
+            else None
+        )
+        probabilities = calibrator.predict(model) if calibrator is not None else model
+        rows.append((target_date, station, model, probabilities, market, outcome, labels))
+        selected.append(calibrator.temperature if calibrator is not None else 1.0)
+    return rows, selected
+
+
+def _temperature_scores(
+    rows: list[TemperatureRow],
+    *,
+    policy_index: int = 3,
+) -> dict[str, float]:
+    scores = _blend_scores(
+        [(row[policy_index], row[5], row[6]) for row in rows],
+    )
+    pairs = [
+        (probability, bracket == row[5])
+        for row in rows
+        for bracket, probability in row[policy_index].items()
+    ]
+    slope = calibration_slope(pairs)
+    scores["slope"] = slope if slope is not None else float("nan")
+    return scores
+
+
+def _print_temperature_groups(rows: list[TemperatureRow], *, label: str) -> None:
+    """Report temperature scaling by station, market regime, or date half."""
+    print(f"\nTEMPERATURE by {label} bootstrap=date_cluster_2000")
+    print("group policy n brier logloss rps ece slope top1")
+    groups: dict[str, list[TemperatureRow]] = {}
+    if label == "regime":
+        entropies = [_market_entropy(row[4]) for row in rows]
+        low, high = _tercile_thresholds(entropies)
+        print(f"regime_entropy_terciles q1={low:.4f} q2={high:.4f}")
+        for row, entropy in zip(rows, entropies, strict=True):
+            key = "low" if entropy <= low else "mid" if entropy <= high else "high"
+            groups.setdefault(key, []).append(row)
+    elif label == "split":
+        dates = sorted({row[0] for row in rows})
+        split = dates[len(dates) // 2]
+        print(f"split_date={split.isoformat()}")
+        for row in rows:
+            groups.setdefault("early" if row[0] < split else "late", []).append(row)
+    else:
+        for row in rows:
+            groups.setdefault(row[1], []).append(row)
+    for key in sorted(groups):
+        group = groups[key]
+        for policy, index in (("base", 2), ("temperature", 3)):
+            scores = _temperature_scores(group, policy_index=index)
+            print(
+                f"{key} {policy} {len(group)} {scores['brier']:.4f} "
+                f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+                f"{scores['ece']:.4f} {scores['slope']:.4f} "
+                f"{scores['top1']:.4f}",
+            )
+        for metric in ("brier", "logloss", "rps"):
+            low, high = _cluster_bootstrap_pair_delta(
+                [
+                    (
+                        row[0],
+                        (row[3], row[5], row[6]),
+                        (row[2], row[5], row[6]),
+                    )
+                    for row in group
+                ],
+                metric=metric,
+            )
+            print(
+                f"{key} {metric}_delta_temperature_vs_base ci95=[{low:+.4f},"
+                f"{high:+.4f}]",
+            )
+
+
+def _print_temperature(
+    signals: list[BlendSignal],
+    *,
+    min_history: int,
+) -> None:
+    """Report in-sample and walk-forward ladder temperature scaling."""
+    print(
+        f"\nNOWCAST temperature min_history={min_history} "
+        "market=normalized_last_trade",
+    )
+    rows, selected = _temperature_rows(signals, min_history=min_history)
+    print("policy n brier logloss rps ece slope top1")
+    if not rows:
+        print("base 0 nan nan nan nan nan nan")
+        print("walk_forward 0 nan nan nan nan nan nan")
+    else:
+        for policy, index in (("base", 2), ("walk_forward", 3)):
+            scores = _temperature_scores(rows, policy_index=index)
+            print(
+                f"{policy} {len(rows)} {scores['brier']:.4f} "
+                f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+                f"{scores['ece']:.4f} {scores['slope']:.4f} "
+                f"{scores['top1']:.4f}",
+            )
+        for metric in ("brier", "logloss", "rps"):
+            low, high = _cluster_bootstrap_pair_delta(
+                [
+                    (
+                        row[0],
+                        (row[3], row[5], row[6]),
+                        (row[2], row[5], row[6]),
+                    )
+                    for row in rows
+                ],
+                metric=metric,
+            )
+            print(
+                f"walk_forward {metric}_delta_vs_base ci95=[{low:+.4f},"
+                f"{high:+.4f}]",
+            )
+    in_sample = LadderTemperatureCalibrator.fit(
+        ((signal[2], signal[4]) for signal in signals),
+        min_samples=min_history,
+    )
+    if in_sample is not None:
+        in_rows: list[TemperatureRow] = [
+            (
+                signal[0],
+                signal[1],
+                signal[2],
+                in_sample.predict(signal[2]),
+                signal[3],
+                signal[4],
+                signal[5],
+            )
+            for signal in signals
+        ]
+        scores = _temperature_scores(in_rows, policy_index=3)
+        print(
+            f"in_sample {len(in_rows)} {scores['brier']:.4f} "
+            f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+            f"{scores['ece']:.4f} {scores['slope']:.4f} "
+            f"{scores['top1']:.4f}",
+        )
+        print(f"in_sample_temperature {in_sample.temperature:.2f}")
+    selected_counts: Counter[float] = Counter(round(value, 2) for value in selected)
+    selected_text = ",".join(
+        f"{value:.2f}:{count}" for value, count in sorted(selected_counts.items())
+    )
+    print(f"selected_temperatures {selected_text}")
+    if rows:
+        _print_temperature_groups(rows, label="station")
+        _print_temperature_groups(rows, label="regime")
+        _print_temperature_groups(rows, label="split")
+
+
+def _print_walk_forward_blend(
+    signals: list[BlendSignal],
+    weights: tuple[float, ...],
+    *,
+    min_history: int,
+    objective: str,
+    group_by: str | None = None,
+) -> None:
+    """Select the blend weight only from events strictly before each target date."""
+    print(
+        f"\nBLEND walk_forward min_history={min_history} objective={objective} "
+        "market=normalized_last_trade l2=unavailable",
+    )
+    rows = _walk_forward_rows(
+        signals, weights, min_history=min_history, objective=objective,
+    )
+    print("policy n brier logloss rps ece top1")
+    if not rows:
+        print("blend 0 nan nan nan nan nan")
+        print("nowcast 0 nan nan nan nan nan")
+        print("market 0 nan nan nan nan nan")
+        print("selected_weights {}")
+        return
+    for policy, index in (("blend", 3), ("nowcast", 4), ("market", 5)):
+        scores = _blend_scores([row[index] for row in rows])
+        print(
+            f"{policy} {len(rows)} {scores['brier']:.4f} "
+            f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+            f"{scores['ece']:.4f} {scores['top1']:.4f}",
+        )
+    selected_weights: Counter[float] = Counter(row[2] for row in rows)
+    selected_text = ",".join(
+        f"{weight:.2f}:{count}" for weight, count in sorted(selected_weights.items())
+    )
+    print(f"selected_weights {selected_text}")
+    if group_by is not None:
+        _print_walk_forward_group(group_by, rows, selected_text=selected_text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -452,6 +1031,30 @@ def main() -> int:
     parser.add_argument("--lead-days", type=int, default=1)
     parser.add_argument("--min-samples", type=int, default=30)
     parser.add_argument("--smoothing", type=float, default=1.0)
+    parser.add_argument(
+        "--distribution",
+        choices=("empirical", "student_t"),
+        default="empirical",
+        help="deterministic-baseline residual distribution",
+    )
+    parser.add_argument(
+        "--student-t-df",
+        type=float,
+        default=5.0,
+        help="degrees of freedom for --distribution student_t",
+    )
+    parser.add_argument(
+        "--student-t-halflife-days",
+        type=float,
+        default=180.0,
+        help="EWMA half-life for the Student-t bias state",
+    )
+    parser.add_argument(
+        "--student-t-min-samples",
+        type=int,
+        default=60,
+        help="minimum samples per Student-t residual group",
+    )
     parser.add_argument(
         "--max-price-age-min",
         type=float,
@@ -539,6 +1142,58 @@ def main() -> int:
         default="highest",
         help="comma-separated highest/lowest (default: highest)",
     )
+    parser.add_argument(
+        "--blend-weights",
+        default="",
+        help=(
+            "comma-separated market weights for a logit model-market blend "
+            "(requires --nowcast-cutoff)"
+        ),
+    )
+    parser.add_argument(
+        "--blend-min-history",
+        type=int,
+        default=30,
+        help="events required before walk-forward blend weight selection",
+    )
+    parser.add_argument(
+        "--blend-objective",
+        choices=("brier", "logloss", "rps"),
+        default="brier",
+        help="prior-only objective for walk-forward blend weight selection",
+    )
+    parser.add_argument(
+        "--blend-group",
+        choices=("station", "month", "regime"),
+        default=None,
+        help=(
+            "also report walk-forward metrics by station, target month, or "
+            "market-entropy regime tercile"
+        ),
+    )
+    parser.add_argument(
+        "--nowcast-group",
+        choices=("station", "month", "regime"),
+        default=None,
+        help=(
+            "also report production nowcast vs market by station, target "
+            "month, or market-entropy regime tercile"
+        ),
+    )
+    parser.add_argument(
+        "--nowcast-temperature",
+        action="store_true",
+        help=(
+            "report walk-forward ladder temperature scaling of the nowcast "
+            "(requires --nowcast-cutoff; diagnostic, not promotion)"
+        ),
+    )
+    parser.add_argument(
+        "--temperature-min-history",
+        type=int,
+        default=30,
+        help="prior events required before temperature selection (default: 30)",
+    )
     args = parser.parse_args()
 
     if not 0 <= args.cutoff_hour <= 23:
@@ -553,6 +1208,14 @@ def main() -> int:
         parser.error("--min-samples must be positive")
     if args.smoothing < 0:
         parser.error("--smoothing must be non-negative")
+    if args.student_t_df <= 2:
+        parser.error("--student-t-df must be greater than 2")
+    if args.student_t_halflife_days <= 0:
+        parser.error("--student-t-halflife-days must be positive")
+    if args.student_t_min_samples < 1:
+        parser.error("--student-t-min-samples must be positive")
+    if args.distribution != "empirical" and args.nowcast_cutoff is not None:
+        parser.error("--distribution student_t does not support --nowcast-cutoff")
     if args.max_price_age_min <= 0:
         parser.error("--max-price-age-min must be positive")
     if args.min_edge < 0:
@@ -563,6 +1226,24 @@ def main() -> int:
         parser.error("--fee-rate must be non-negative")
     if args.price_lag_sec < 0:
         parser.error("--price-lag-sec must be non-negative")
+    try:
+        blend_weights = tuple(
+            float(value) for value in args.blend_weights.split(",") if value.strip()
+        )
+    except ValueError:
+        parser.error("--blend-weights must be comma-separated numbers")
+    if any(not 0.0 <= weight <= 1.0 for weight in blend_weights):
+        parser.error("--blend-weights must be in [0, 1]")
+    if args.blend_min_history < 1:
+        parser.error("--blend-min-history must be positive")
+    if blend_weights and args.nowcast_cutoff is None:
+        parser.error("--blend-weights requires --nowcast-cutoff")
+    if args.nowcast_group and args.nowcast_cutoff is None:
+        parser.error("--nowcast-group requires --nowcast-cutoff")
+    if args.nowcast_temperature and args.nowcast_cutoff is None:
+        parser.error("--nowcast-temperature requires --nowcast-cutoff")
+    if args.temperature_min_history < 1:
+        parser.error("--temperature-min-history must be positive")
     if args.nautilus and not args.economic:
         parser.error("--nautilus requires --economic")
     if args.nautilus_quantity <= 0:
@@ -611,6 +1292,9 @@ def main() -> int:
     baseline_market_calibration_pairs: list[tuple[float, bool]] = []
     nowcast_rps: list[float] = []
     nowcast_market_rps: list[float] = []
+    nowcast_signals: list[
+        tuple[date, str, dict[str, float], dict[str, float], str, tuple[str, ...]]
+    ] = []
     nowcast_calibration_pairs: list[tuple[float, bool]] = []
     nowcast_market_calibration_pairs: list[tuple[float, bool]] = []
     economic_enabled = args.economic or args.economic_sweep
@@ -628,7 +1312,11 @@ def main() -> int:
             ForecastSample,
         ] = {}
         if args.nowcast_cutoff is not None:
-            stations = {station.station_id: station for station in initial_stations()}
+            stations = {
+                station.station_id: station
+                for station in all_stations()
+                if station.venue is Venue.POLYMARKET_GLOBAL and station.slug_city in cities
+            }
             base_samples = store.training_samples(
                 model=args.model,
                 lead_days=args.lead_days,
@@ -643,7 +1331,9 @@ def main() -> int:
             nowcast_anchors = {
                 key: sample.forecast_f for key, sample in nowcast_samples.items()
             }
-        for catalog in build_catalogs(store.latest_events(active=True)):
+        for catalog in select_preferred_catalogs(
+            build_catalogs(store.latest_events(active=True))
+        ):
             ref = catalog.ref
             if (
                 not catalog.event.closed
@@ -683,6 +1373,10 @@ def main() -> int:
                 min_samples=args.min_samples,
                 smoothing=args.smoothing,
                 label_as_of=cutoff if args.label_pit else None,
+                distribution=args.distribution,
+                student_t_df=args.student_t_df,
+                student_t_halflife_days=args.student_t_halflife_days,
+                student_t_min_samples=args.student_t_min_samples,
             )
             if model_probs is None:
                 skipped += 1
@@ -830,6 +1524,16 @@ def main() -> int:
                     nowcast_market_calibration_pairs.extend(
                         (probability, label == outcome)
                         for label, probability in nowcast_market_probs.items()
+                    )
+                    nowcast_signals.append(
+                        (
+                            ref.date,
+                            catalog.station.icao,
+                            nowcast_probs,
+                            nowcast_market_probs,
+                            outcome,
+                            labels,
+                        ),
                     )
                 if economic_enabled:
                     economic_nowcast_events[catalog.station.icao] += 1
@@ -999,6 +1703,34 @@ def main() -> int:
             nowcast_market_rps,
             nowcast_market_calibration_pairs,
         )
+        if args.nowcast_temperature and nowcast_signals:
+            _print_temperature(
+                nowcast_signals,
+                min_history=args.temperature_min_history,
+            )
+        if args.nowcast_group and nowcast_signals:
+            _print_nowcast_group(args.nowcast_group, nowcast_signals)
+        if blend_weights and nowcast_signals:
+            _print_blend_metrics("in_sample_pooled", nowcast_signals, blend_weights)
+            blend_dates = sorted({signal[0] for signal in nowcast_signals})
+            split_date = blend_dates[len(blend_dates) // 2]
+            early = [signal for signal in nowcast_signals if signal[0] < split_date]
+            late = [signal for signal in nowcast_signals if signal[0] >= split_date]
+            if early:
+                _print_blend_metrics(
+                    f"in_sample_early<{split_date}", early, blend_weights,
+                )
+            if late:
+                _print_blend_metrics(
+                    f"in_sample_late>={split_date}", late, blend_weights,
+                )
+            _print_walk_forward_blend(
+                nowcast_signals,
+                blend_weights,
+                min_history=args.blend_min_history,
+                objective=args.blend_objective,
+                group_by=args.blend_group,
+            )
         if args.by_station:
             print("\nBY STATION (nowcast)")
             _group_metrics(

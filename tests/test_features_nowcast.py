@@ -104,3 +104,47 @@ def test_observed_so_far_merges_sources_and_collapses_duplicates() -> None:
 
     assert value == Decimal("77")
     assert store.sources == ["aviationweather", "iem_asos"]
+
+
+def test_observed_so_far_excludes_reports_outside_pit_window() -> None:
+    station = next(item for item in initial_stations() if item.icao == "KLAX")
+
+    def report(hour: int, temp_c: str) -> MetarObservation:
+        return MetarObservation(
+            raw=f"METAR KLAX 15{hour:02d}00Z 00000KT 10SM CLR {temp_c}/10 A3000",
+            station_icao="KLAX",
+            report_type=ReportType.ROUTINE,
+            observed_at_utc=datetime(2026, 1, 15, hour, tzinfo=UTC),
+            temp_c=Decimal(temp_c),
+            dewpoint_c=Decimal("10"),
+        )
+
+    # The fake store deliberately returns reports outside the requested
+    # window; the feature layer must still enforce the local cutoff.
+    previous_day = MetarObservation(
+        raw="METAR KLAX 142300Z 00000KT 10SM CLR 30/10 A3000",
+        station_icao="KLAX",
+        report_type=ReportType.ROUTINE,
+        observed_at_utc=datetime(2026, 1, 14, 23, tzinfo=UTC),
+        temp_c=Decimal("30"),
+        dewpoint_c=Decimal("10"),
+    )
+    after_cutoff = MetarObservation(
+        raw="METAR KLAX 152330Z 00000KT 10SM CLR 40/10 A3000",
+        station_icao="KLAX",
+        report_type=ReportType.ROUTINE,
+        observed_at_utc=datetime(2026, 1, 15, 23, 30, tzinfo=UTC),
+        temp_c=Decimal("40"),
+        dewpoint_c=Decimal("10"),
+    )
+    store = _StaticStore((previous_day, report(22, "25"), report(23, "35"), after_cutoff))
+
+    value = observed_so_far_f(
+        store,  # type: ignore[arg-type]
+        station,
+        date(2026, 1, 15),
+        SettlementStatistic.HIGHEST,
+        15,
+    )
+
+    assert value == Decimal("77")

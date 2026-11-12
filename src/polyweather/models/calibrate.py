@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal
 from math import exp, isfinite, log
 from typing import Protocol
@@ -19,6 +20,104 @@ class ProbabilityCalibrator(Protocol):
     def predict(self, probability: float) -> float:
         """Return the calibrated probability."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class LadderTemperatureCalibrator:
+    """Temperature scaling for a complete bracket ladder.
+
+    A single positive temperature divides the logits before the softmax. Values
+    below one sharpen an under-confident ladder, values above one smooth an
+    over-confident one, and one is the identity. The temperature is fitted by
+    minimizing the mean log loss over complete prior ladders; no target outcome
+    enters the fit.
+    """
+
+    temperature: float
+
+    def __post_init__(self) -> None:
+        if not isfinite(self.temperature) or self.temperature <= 0.0:
+            raise ValueError("temperature must be finite and positive")
+
+    @classmethod
+    def fit(
+        cls,
+        rows: Iterable[tuple[Mapping[str, float], str]],
+        *,
+        min_samples: int = 1,
+        grid: tuple[float, ...] | None = None,
+    ) -> LadderTemperatureCalibrator | None:
+        """Fit the temperature on prior ``(probabilities, outcome)`` ladders."""
+        if min_samples < 1:
+            raise ValueError("min_samples must be positive")
+        candidates = grid or tuple(0.4 + 0.05 * index for index in range(33))
+        if not candidates or any(
+            not isfinite(value) or value <= 0.0 for value in candidates
+        ):
+            raise ValueError("grid must contain finite positive temperatures")
+        prepared: list[tuple[dict[str, float], str]] = []
+        for probabilities, outcome in rows:
+            if not probabilities:
+                raise ValueError("probabilities must not be empty")
+            if outcome not in probabilities:
+                raise ValueError("outcome must be one of the ladder labels")
+            if any(
+                not isfinite(probability) or probability < 0.0
+                for probability in probabilities.values()
+            ):
+                raise ValueError("probabilities must be finite and non-negative")
+            if sum(probabilities.values()) <= 0.0:
+                raise ValueError("probabilities must have positive mass")
+            prepared.append((dict(probabilities), outcome))
+        if len(prepared) < min_samples:
+            return None
+
+        def loss(temperature: float) -> float:
+            return sum(
+                -log(
+                    max(
+                        _temperature_scale(probabilities, temperature)[outcome],
+                        1e-12,
+                    )
+                )
+                for probabilities, outcome in prepared
+            ) / len(prepared)
+
+        best = min(
+            candidates,
+            key=lambda temperature: (
+                loss(temperature),
+                abs(temperature - 1.0),
+                temperature,
+            ),
+        )
+        return cls(best)
+
+    def predict(self, probabilities: Mapping[str, float]) -> dict[str, float]:
+        """Return the temperature-scaled and renormalized ladder."""
+        return _temperature_scale(probabilities, self.temperature)
+
+
+def _temperature_scale(
+    probabilities: Mapping[str, float],
+    temperature: float,
+) -> dict[str, float]:
+    if not probabilities:
+        return {}
+    if not isfinite(temperature) or temperature <= 0.0:
+        raise ValueError("temperature must be finite and positive")
+    logits = {
+        label: log(max(probability, 1e-12)) / temperature
+        for label, probability in probabilities.items()
+    }
+    maximum = max(logits.values())
+    exponentials = {
+        label: exp(logit - maximum) for label, logit in logits.items()
+    }
+    total = sum(exponentials.values())
+    if total <= 0.0:
+        return dict(probabilities)
+    return {label: value / total for label, value in exponentials.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +356,29 @@ def _solve3(
             for index in range(column, 4):
                 augmented[row][index] -= factor * augmented[column][index]
     return [augmented[row][3] for row in range(3)]
+
+
+def calibration_window(
+    pairs: Iterable[tuple[date, float, bool]],
+    *,
+    target_date: date,
+    window_days: int,
+) -> list[tuple[float, bool]]:
+    """Return prior dated pairs inside the rolling window.
+
+    ``window_days=0`` keeps the expanding window (all prior pairs). Positive
+    values keep pairs from ``target_date - window_days`` up to, but not
+    including, ``target_date``. The target date is always excluded so a label
+    cannot leak into its own calibration fit.
+    """
+    if window_days < 0:
+        raise ValueError("window_days must be non-negative")
+    start = target_date - timedelta(days=window_days)
+    return [
+        (probability, bool(outcome))
+        for observed_date, probability, outcome in pairs
+        if observed_date < target_date and (window_days == 0 or observed_date >= start)
+    ]
 
 
 def calibrate_probabilities(

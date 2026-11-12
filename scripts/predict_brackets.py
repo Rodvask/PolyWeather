@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from polyweather.domain.catalog import build_catalogs
+from polyweather.domain.catalog import build_catalogs, select_preferred_catalogs
 from polyweather.domain.models import SettlementStatistic
 from polyweather.domain.predictions import BracketPrediction, PredictionRun, book_quote_is_stale
 from polyweather.domain.stations import initial_stations
@@ -21,7 +21,7 @@ from polyweather.models.artifacts import (
     load_model_artifact,
 )
 from polyweather.models.baseline import EmpiricalResidualModel, NoResidualsError, fit_residuals
-from polyweather.models.ensemble import combine_probability_estimates
+from polyweather.models.ensemble import combine_probability_bounds
 from polyweather.models.ensemble_artifacts import (
     ENSEMBLE_MODEL_FAMILY,
     EnsembleArtifact,
@@ -479,11 +479,11 @@ def main() -> int:
 
         persisted_rows: list[BracketPrediction] = []
 
-        catalogs = [
+        catalogs = select_preferred_catalogs(
             catalog
             for catalog in build_catalogs(store.latest_events(active=True))
             if catalog.ref.date == args.target
-        ]
+        )
         if args.station:
             catalogs = [
                 catalog for catalog in catalogs if catalog.station.icao == args.station.upper()
@@ -507,7 +507,7 @@ def main() -> int:
                 )
                 continue
             statistic = SettlementStatistic(catalog.ref.kind)
-            component_estimates: list[dict[str, tuple[float, float]]] = []
+            component_estimates: list[dict[str, tuple[float, float, float]]] = []
             component_forecasts: list[tuple[str, Decimal]] = []
             component_features: list[dict[str, str | int | None]] = []
             missing_component: str | None = None
@@ -573,7 +573,7 @@ def main() -> int:
                         "observation_sources": ",".join(args.nowcast_sources),
                     }
                 try:
-                    estimates = component_artifact.bracket_probabilities_with_lcb(
+                    estimates = component_artifact.bracket_probabilities_with_bounds(
                         station_id=catalog.station.station_id,
                         statistic=statistic,
                         model=lookup_model,
@@ -608,7 +608,7 @@ def main() -> int:
                 print(f"{catalog.station.icao} {statistic.value}: {missing_component}")
                 continue
             if ensemble is not None:
-                probabilities = combine_probability_estimates(component_estimates)
+                probabilities = combine_probability_bounds(component_estimates)
                 forecast_f = sum(
                     (component_forecast for _, component_forecast in component_forecasts),
                     Decimal(0),
@@ -668,7 +668,7 @@ def main() -> int:
                 estimate = probabilities.get(item.bracket.label)
                 if estimate is None:
                     continue
-                probability, probability_lcb = estimate
+                probability, probability_lcb, probability_ucb = estimate
                 price: float | None = None
                 price_source: str | None = None
                 price_observed_at: datetime | None = None
@@ -699,7 +699,7 @@ def main() -> int:
                     edge_lcb = probability_lcb - price
                     print(
                         f"  {item.bracket.label:>14}  p={probability:.3f} "
-                        f"lcb={probability_lcb:.3f}  "
+                        f"lcb={probability_lcb:.3f} ucb={probability_ucb:.3f}  "
                         f"px={price:.3f} ({price_source})  "
                         f"edge={edge:+.3f} edge_lcb={edge_lcb:+.3f}",
                     )
@@ -707,19 +707,19 @@ def main() -> int:
                     shown_age = max(0.0, price_age_seconds or 0.0)
                     print(
                         f"  {item.bracket.label:>14}  p={probability:.3f} "
-                        f"lcb={probability_lcb:.3f}  "
+                        f"lcb={probability_lcb:.3f} ucb={probability_ucb:.3f}  "
                         f"px={price:.3f} (book_stale age={shown_age:.0f}s)  no edge",
                     )
                 elif price_source == "gamma":
                     print(
                         f"  {item.bracket.label:>14}  p={probability:.3f} "
-                        f"lcb={probability_lcb:.3f}  "
+                        f"lcb={probability_lcb:.3f} ucb={probability_ucb:.3f}  "
                         f"px={price:.3f} (gamma, no timestamp)  no edge",
                     )
                 else:
                     print(
                         f"  {item.bracket.label:>14}  p={probability:.3f} "
-                        f"lcb={probability_lcb:.3f}",
+                        f"lcb={probability_lcb:.3f} ucb={probability_ucb:.3f}",
                     )
                 if args.persist:
                     persisted_rows.append(
@@ -735,6 +735,7 @@ def main() -> int:
                             forecast_f=forecast_f,
                             probability=probability,
                             probability_lcb=probability_lcb,
+                            probability_ucb=probability_ucb,
                             market_price=price,
                             market_price_source=price_source,
                             market_price_observed_at=price_observed_at,

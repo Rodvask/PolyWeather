@@ -130,6 +130,36 @@ def _missing_label_pairs(dsn: str, target: date) -> list[tuple[str, str]]:
     return sorted(missing)
 
 
+def _primary_run_ids_for_target(
+    dsn: str,
+    target: date,
+    lock: Path,
+) -> set[int]:
+    """Return primary run ids for ``target`` from the locked model version.
+
+    The evaluator only emits runs it can score, so its ``runs`` list may still
+    be for the previous complete target. Missing-prediction coverage must use
+    the required target's runs, not those run ids.
+    """
+    try:
+        lock_data = json.loads(lock.read_text())
+    except (OSError, json.JSONDecodeError):
+        return set()
+    model_version = lock_data.get("primary_model_version")
+    if not isinstance(model_version, str) or not model_version:
+        return set()
+    with PostgresStore(dsn) as store:
+        rows = store.conn.execute(
+            """
+            SELECT run_id
+            FROM prediction_runs
+            WHERE target_date = %s AND model_version = %s
+            """,
+            (target, model_version),
+        ).fetchall()
+    return {int(row[0]) for row in rows}
+
+
 def _missing_prediction_pairs(
     dsn: str,
     target: date,
@@ -238,18 +268,21 @@ def main() -> int:
             )
         return 1
 
-    primary_run_ids = {
-        int(run["run_id"])
-        for run in payload.get("runs", [])
-        if isinstance(run, dict)
-        and run.get("role") == "primary"
-        and run.get("run_id") is not None
-    }
+    required_run_ids = _primary_run_ids_for_target(args.dsn, required_target, args.lock)
+    if not required_run_ids:
+        required_run_ids = {
+            int(run["run_id"])
+            for run in payload.get("runs", [])
+            if isinstance(run, dict)
+            and run.get("role") == "primary"
+            and run.get("target_date") == required_target.isoformat()
+            and run.get("run_id") is not None
+        }
     missing_labels = _missing_label_pairs(args.dsn, required_target)
     missing_predictions = _missing_prediction_pairs(
         args.dsn,
         required_target,
-        primary_run_ids,
+        required_run_ids,
     )
     status = _status(
         payload,

@@ -71,3 +71,4 @@ class BracketPrediction:
     edge: float | None
     edge_lcb: float | None
     features_hash: str
+    probability_ucb: float | None = None

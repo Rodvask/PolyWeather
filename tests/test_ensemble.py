@@ -1,6 +1,6 @@
 import pytest
 
-from polyweather.models.ensemble import average_probabilities
+from polyweather.models.ensemble import average_probabilities, combine_probability_bounds
 
 
 def test_average_probabilities_preserves_labels_and_normalizes() -> None:
@@ -21,3 +21,16 @@ def test_average_probabilities_rejects_partial_ladders() -> None:
 
 def test_average_probabilities_empty() -> None:
     assert average_probabilities([]) == {}
+
+
+def test_combine_probability_bounds_uses_conservative_tails() -> None:
+    blended = combine_probability_bounds(
+        [
+            {"low": (0.2, 0.1, 0.3), "high": (0.8, 0.7, 0.9)},
+            {"low": (0.4, 0.2, 0.6), "high": (0.6, 0.5, 0.7)},
+        ],
+    )
+    assert blended["low"][0] == pytest.approx(0.3)
+    assert blended["low"][1] == pytest.approx(0.1)
+    assert blended["low"][2] == pytest.approx(0.6)
+    assert blended["high"][2] == pytest.approx(0.9)

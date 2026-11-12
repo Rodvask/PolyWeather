@@ -24,6 +24,7 @@ from polyweather.models.calibrate import (
     IsotonicCalibrator,
     bracket_calibration_pairs,
     calibrate_probabilities,
+    calibration_window,
 )
 from polyweather.models.evaluation import local_ladder, outcome_label
 from polyweather.storage.postgres import PostgresStore
@@ -107,6 +108,12 @@ def main() -> int:
     parser.add_argument("--calibration-min-pairs", type=int, default=500)
     parser.add_argument("--calibration-refit-days", type=int, default=7)
     parser.add_argument(
+        "--calibration-window-days",
+        type=int,
+        default=0,
+        help="rolling calibration window in days; 0 keeps the expanding window",
+    )
+    parser.add_argument(
         "--label-pit",
         action="store_true",
         help="fit each target only with labels available by its cutoff",
@@ -131,6 +138,8 @@ def main() -> int:
         parser.error("--calibration-min-pairs must be positive")
     if args.calibration_refit_days < 1:
         parser.error("--calibration-refit-days must be positive")
+    if args.calibration_window_days < 0:
+        parser.error("--calibration-window-days must be non-negative")
     if not 0 <= args.label_settle_hour_utc <= 23:
         parser.error("--label-settle-hour-utc must be in 0..23")
     calibration_enabled = not args.label_pit
@@ -154,7 +163,7 @@ def main() -> int:
         "climatology": [],
     }
     skipped: dict[str, int] = defaultdict(int)
-    calibration_pairs: list[tuple[float, bool]] = []
+    calibration_pairs: list[tuple[date, float, bool]] = []
     calibrator: IsotonicCalibrator | None = None
     next_calibration_refit = args.start
     for target_date in dates:
@@ -180,17 +189,19 @@ def main() -> int:
                     ),
                 )
 
-        if (
-            calibration_enabled
-            and target_date >= next_calibration_refit
-            and len(calibration_pairs) >= args.calibration_min_pairs
-        ):
-            fitted = IsotonicCalibrator.fit(calibration_pairs)
-            if fitted is not None:
-                calibrator = fitted
-                next_calibration_refit = target_date + timedelta(
-                    days=args.calibration_refit_days,
-                )
+        if calibration_enabled and target_date >= next_calibration_refit:
+            window_pairs = calibration_window(
+                calibration_pairs,
+                target_date=target_date,
+                window_days=args.calibration_window_days,
+            )
+            if len(window_pairs) >= args.calibration_min_pairs:
+                fitted = IsotonicCalibrator.fit(window_pairs)
+                if fitted is not None:
+                    calibrator = fitted
+                    next_calibration_refit = target_date + timedelta(
+                        days=args.calibration_refit_days,
+                    )
 
         residual_model = fit_residuals(train, min_samples=args.min_samples)
         climatology = fit_climatology(train, min_samples=args.min_samples)
@@ -295,7 +306,10 @@ def main() -> int:
                 skipped["climatology"] += 1
 
         if calibration_enabled:
-            calibration_pairs.extend(date_calibration_pairs)
+            calibration_pairs.extend(
+                (target_date, probability, outcome)
+                for probability, outcome in date_calibration_pairs
+            )
         if not args.label_pit:
             train.extend(by_date[target_date])
 
@@ -304,6 +318,7 @@ def main() -> int:
         f"min_samples={args.min_samples} radius={args.radius} "
         f"calibration_min_pairs={args.calibration_min_pairs} "
         f"calibration_refit_days={args.calibration_refit_days} "
+        f"calibration_window_days={args.calibration_window_days} "
         f"label_pit={args.label_pit} "
         f"calibration={'enabled' if calibration_enabled else 'disabled_pit'}",
     )

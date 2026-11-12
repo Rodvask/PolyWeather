@@ -174,3 +174,22 @@ def test_point_forecast_uses_median_residual() -> None:
         month=1,
         forecast_f=Decimal("70"),
     ) == Decimal("70")
+
+
+def test_bracket_probabilities_with_bounds_enclose_point() -> None:
+    model = fit_residuals(_samples(), min_samples=3)
+    brackets = [
+        parse_bracket_label(label, default_unit=Unit.F) for label in ("68-69", "70-71", "72-73")
+    ]
+    estimates = model.bracket_probabilities_with_bounds(
+        station_id="polymarket_global:KLAX",
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        month=1,
+        forecast_f=Decimal("70"),
+        brackets=brackets,
+    )
+    assert sum(probability for probability, _, _ in estimates.values()) == pytest.approx(1.0)
+    for probability, lower, upper in estimates.values():
+        assert 0.0 <= lower <= probability <= upper <= 1.0

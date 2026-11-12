@@ -51,3 +51,32 @@ def combine_probability_estimates(
         )
         for label in labels
     }
+
+
+def combine_probability_bounds(
+    estimates: Iterable[Mapping[str, tuple[float, float, float]]],
+) -> dict[str, tuple[float, float, float]]:
+    """Blend probability/LCB/UCB triples.
+
+    The LCB is the conservative component minimum and the UCB the conservative
+    maximum; this keeps both tails at least as wide as any component.
+    """
+    items = tuple(estimates)
+    if not items:
+        return {}
+    labels = tuple(items[0])
+    expected = set(labels)
+    for estimate in items[1:]:
+        if set(estimate) != expected:
+            raise ValueError("probability ladders must have identical labels")
+    probabilities = average_probabilities(
+        [{label: value[0] for label, value in estimate.items()} for estimate in items],
+    )
+    return {
+        label: (
+            probabilities[label],
+            min(estimate[label][1] for estimate in items),
+            max(estimate[label][2] for estimate in items),
+        )
+        for label in labels
+    }

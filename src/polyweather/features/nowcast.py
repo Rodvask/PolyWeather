@@ -62,9 +62,14 @@ def observed_so_far_f(
                 source=source,
             ),
         )
+    # Enforce the point-in-time window in the feature layer as well as in the
+    # query. A store or cache that returns a later report must never leak the
+    # settlement outcome into the nowcast.
     reports = tuple(
         {
-            (observation.observed_at_utc, observation.raw): observation for observation in merged
+            (observation.observed_at_utc, observation.raw): observation
+            for observation in merged
+            if start <= observation.observed_at_utc < end
         }.values(),
     )
     if not reports:

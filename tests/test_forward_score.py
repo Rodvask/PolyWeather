@@ -93,3 +93,34 @@ def test_forward_status_requires_primary_aggregate_metrics() -> None:
 
     payload["aggregate"] = [{"role": "primary", "metrics": {"n": 0}}]
     assert _status(payload, required_target=date(2026, 11, 10)) == "degraded"
+
+
+def test_primary_run_ids_use_required_target_and_lock(monkeypatch, tmp_path) -> None:
+    lock = tmp_path / "lock.json"
+    lock.write_text('{"primary_model_version": "nowcast-test"}')
+
+    class _Result:
+        def fetchall(self) -> list[tuple[int]]:
+            return [(327,), (328,)]
+
+    class _Conn:
+        def execute(self, _sql: str, _params: tuple[object, ...]) -> _Result:
+            return _Result()
+
+    class _Store:
+        def __init__(self, _dsn: str) -> None:
+            self.conn = _Conn()
+
+        def __enter__(self) -> _Store:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(forward_score, "PostgresStore", _Store)
+    ids = forward_score._primary_run_ids_for_target(
+        "dsn",
+        date(2026, 11, 11),
+        lock,
+    )
+    assert ids == {327, 328}

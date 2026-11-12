@@ -18,7 +18,7 @@ from statistics import median
 
 from polyweather.domain.brackets import bracket_contains
 from polyweather.domain.models import Bracket, SettlementStatistic
-from polyweather.models.confidence import wilson_lower_bound
+from polyweather.models.confidence import wilson_lower_bound, wilson_upper_bound
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +161,42 @@ class EmpiricalResidualModel:
             label: (
                 count / total,
                 wilson_lower_bound(count, total, confidence=confidence),
+            )
+            for label, count in counts.items()
+        }
+
+    def bracket_probabilities_with_bounds(
+        self,
+        *,
+        station_id: str,
+        statistic: SettlementStatistic,
+        model: str,
+        lead_days: int,
+        month: int,
+        forecast_f: Decimal,
+        brackets: Iterable[Bracket],
+        confidence: float = 0.95,
+    ) -> dict[str, tuple[float, float, float]]:
+        """Return ``(probability, lower bound, upper bound)`` per bracket."""
+        if not 0.0 < confidence < 1.0:
+            raise ValueError("confidence must be in (0, 1)")
+        group = self.select(
+            station_id=station_id,
+            statistic=statistic,
+            model=model,
+            lead_days=lead_days,
+            month=month,
+        )
+        values = group.distribution(forecast_f)
+        counts = _counts_from_values(values, brackets)
+        total = len(values)
+        if total == 0:
+            return {}
+        return {
+            label: (
+                count / total,
+                wilson_lower_bound(count, total, confidence=confidence),
+                wilson_upper_bound(count, total, confidence=confidence),
             )
             for label, count in counts.items()
         }

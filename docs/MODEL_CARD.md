@@ -53,6 +53,18 @@ Evaluation rules:
 
 ## 3. Features and construction
 
+### Persistence baseline
+
+- Forecast for local day `D` is the METAR-derived observed extreme from
+  `D-1`; the row is stored as `model='persistence'`, `lead_days=1`.
+- Labels use the same `source='metar_routine'` / `input_source='iem_asos'`
+  selection and latest-revision ordering as `training_samples`.
+- Residual distribution is fitted with the same station/statistic/month
+  grouping as the other baselines.
+- It assumes the prior-day label is available at local midnight; official
+  CLI settlement can occur later. It is a reference baseline, not a
+  production model.
+
 ### Residual baseline
 
 - Deterministic forecast from the numerical model (GFS, ECMWF or ICON).
@@ -61,6 +73,18 @@ Evaluation rules:
 - Bracket distribution from the residual sample, with a configurable minimum
   number of samples (`60` by default).
 - No market features in the probability.
+
+### Student-t residual with EWMA bias
+
+- `observed = forecast + bias + scale · T(df)` on the deterministic forecast,
+  with `df=5` by default.
+- `bias` is an EWMA state with a 180-day half-life by default; `scale` uses
+  every prior residual in the group without recency weighting. Groups are
+  month-specific with a pooled fallback and require at least 60 samples.
+- The fit receives the target date as `as_of`, so samples on or after the
+  target are excluded. It does not use market prices.
+- EMOS is not implemented: the historical ensemble archive is only
+  2026-11-10→13, so there is no walk-forward sample to fit it.
 
 ### Equal-weight ensemble
 
@@ -104,6 +128,133 @@ Denver KBKF excluded), cutoff 15:00:
 There is no uniform edge: the nowcast wins Brier/top-1 and loses log loss; KDEN
 helps and KHOU loses. At 18:00 the market wins Brier and log loss.
 
+### Post-hoc robustness: expanded 270-event sample with KBKF (nested, not independent)
+
+The original 161-event benchmark above remains the G2 headline. This expansion
+is nested and post-hoc, not independent validation. The September backfill
+(95 events, 290,525 price points) was retained only after the settlement audit;
+KBKF was then registered and backfilled (26,888 METAR reports, 2,050 labels,
+40,876 forecast rows); its `resolutionSource` is Weather Underground, but its
+METAR labels matched all 38 KBKF market winners, and all 38 KBKF event dates
+have labels. The clean window now has **275/275 checked winner matches**,
+**0 station mismatches**, **270 eligible nowcast events** (38 KBKF baseline; 37
+pass the nowcast filter; 5 skipped: 4 stale and 1 without a 15:00 market ladder,
+KBKF 2026-09-17). Market prices are normalized last trades, so this is still
+not an executable comparison.
+
+| Metric | Nowcast | Market |
+|---|---:|---:|
+| Brier | **0.2349** | 0.2902 |
+| Log loss | 0.5223 | **0.5194** |
+| Top-1 | **85.2 %** | 77.4 % |
+| RPS | **0.1514** | 0.1602 |
+| ECE | 0.0185 | **0.0104** |
+
+The calibration slope is **1.4065**, outside `[0.85, 1.15]`; pooled log loss
+also loses. The market-entropy split (terciles `q1=0.3372`, `q2=0.8405`;
+date-cluster bootstrap) confirms the concentration:
+
+| Regime | n | Nowcast Brier / log loss / RPS | Market Brier / log loss / RPS | Brier Δ 95 % CI |
+|---|---:|---|---|---|
+| High | 89 | **0.4342** / 0.8803 / **0.2750** | 0.5055 / **0.8869** / 0.2803 | [−0.1581, +0.0199] |
+| Mid | 90 | **0.2348** / **0.5166** / **0.1491** | 0.3485 / 0.6142 / 0.1922 | [−0.2108, −0.0227] |
+| Low | 91 | 0.0402 / 0.1779 / 0.0327 | **0.0221** / **0.0661** / **0.0112** | [−0.0065, +0.0353] |
+
+Only the mid regime has a Brier interval excluding zero; high and low do not.
+In particular, low's 157-event interval `[+0.0192,+0.0275]` is not stable: the
+270-event low interval `[−0.0065,+0.0353]` includes zero.
+
+The pooled result is **not uniformly station-robust**. KBKF `n=37` now supports
+the nowcast (Brier 0.3302 vs 0.4414; log loss 0.6767 vs 0.7948), as do KDEN
+`n=17` (0.2103 vs 0.4592; 0.5580 vs 0.7989) and KMIA `n=55` (0.1140 vs 0.2187;
+0.3451 vs 0.4100). KLAX `n=54` loses log loss badly (0.2136 vs 0.1057; Brier
+0.0493 vs 0.0485), KSEA `n=54` loses log loss (0.9667 vs 0.8783; Brier 0.4968
+vs 0.5102), and KHOU `n=53` is mixed (Brier 0.2241 vs 0.2270; log loss 0.4488
+vs 0.4066). The mid-regime result is pooled and must not be read as a
+per-station edge.
+
+The August extension (225 events, 583,752 points) remains **rejected**: 14/439
+winner mismatches are independent of the station registry, so it is not used.
+This larger clean sample strengthens the mid-regime diagnostic but does not
+promote the model.
+
+### Temperature scaling diagnostic (post-hoc, not promotion)
+
+A single ladder temperature divides the logits before the softmax; it is fitted
+only on strictly prior events (minimum 30, grid 0.40–2.00, log-loss objective)
+and applied walk-forward. On the 270-event post-hoc sample it selects 0.70/0.75
+for 236 events and 1.00 for 34 (initial history):
+
+| Policy | Brier | Log loss | RPS | ECE | Slope | Top-1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Nowcast | 0.2349 | 0.5223 | 0.1514 | 0.0185 | 1.4065 | 85.2 % |
+| Temperature, walk-forward | **0.2277** | **0.4741** | **0.1426** | **0.0056** | **1.0115** | 85.2 % |
+| Temperature, in-sample T=0.75 | 0.2260 | 0.4656 | 0.1414 | 0.0038 | 1.0019 | 85.2 % |
+| Market | 0.2902 | 0.5194 | 0.1602 | 0.0104 | — | 77.4 % |
+
+The walk-forward result beats the market on log loss, RPS and ECE, and its
+slope enters the 0.85–1.15 gate. A paired date-cluster bootstrap (2,000
+resamples, temperature vs base) gives Brier delta **[-0.0154,+0.0010]**
+(includes zero), log loss **[-0.0763,-0.0176]**, and RPS
+**[-0.0150,-0.0020]**. The gain is therefore significant on log loss and RPS,
+but not on Brier.
+
+It is **not a promotion claim** and not station-uniform. KSEA worsens on every
+point metric (Brier 0.5152 vs 0.4968; log loss 0.9931 vs 0.9667; ECE 0.0248 vs
+0.0185; slope 0.791 vs 1.106). KLAX RPS and KHOU log-loss/RPS confidence
+intervals exclude zero; the other station intervals include zero. By
+market-entropy regime, the high tercile (n=89) worsens point estimates (Brier
+0.4458 vs 0.4342) while low/mid improve; the early date half improves
+Brier/log loss/RPS with intervals excluding zero, but the late half intervals
+include zero. Per-station T was tested and is worse pooled (Brier 0.2390, log
+loss 0.5129), so it is not adopted. The sample is post-hoc, the grid/objective
+were inspected on 2026, and forward A/B validation is required before adopting
+global temperature scaling.
+
+### Deterministic lead-1 baseline (same 161 events, cutoff 06:00)
+
+| Metric | Persistence | GFS emp | GFS t | NBM emp | NBM t | Market |
+|---|---:|---:|---:|---:|---:|---:|
+| Brier | 0.8778 | 0.7783 | 0.7670 | 0.7068 | 0.7244 | **0.5549** |
+| Log loss | 2.1405 | 1.7392 | 1.7005 | 1.5617 | 1.5953 | **1.0598** |
+| Top-1 | 19.3 % | 33.5 % | 34.8 % | 42.2 % | 36.7 % | **57.8 %** |
+| RPS | 1.0489 | 0.7106 | 0.7206 | 0.6348 | 0.6656 | **0.3654** |
+
+Persistence uses yesterday's METAR label as today's forecast (10,440 derived
+rows, 2024-01-02→2026-11-10) and assumes it is available at local midnight;
+official CLI settlement can be later. It is the weakest baseline. NBM
+previous-run lead1 was backfilled for 5 stations from 2024-10-08 (7,630 rows)
+and improves the deterministic baseline, but **does not beat the market**.
+Student-t uses df 5, a 180-day EWMA bias state, an unweighted scale over all
+prior residuals, and min 60 samples. On the full sample, GFS t improves
+Brier/log loss/top-1/ECE versus GFS empirical, and both slopes pass, but
+loses RPS; NBM t improves only ECE/slope and loses Brier/log loss/top-1/RPS.
+The configuration was selected on the first half (2026-10-04→10-20, 68
+events) by log loss under a 0.85–1.15 slope gate; GFS `df=5, halflife=90`
+was rejected with a first-half slope of 1.1611. The second half
+(2026-10-21→11-08, 93 events) is the **only blind result**:
+
+| Model | Brier | Log loss | Top-1 | RPS | ECE | Slope |
+|---|---:|---:|---:|---:|---:|---:|
+| GFS empirical | 0.7899 | 1.7985 | 32.3% | 0.7410 | 0.0183 | 0.9989 |
+| GFS Student-t | **0.7855** | **1.7883** | **35.5%** | 0.7671 | **0.0129** | 0.8344 |
+| NBM empirical | **0.7053** | **1.5568** | **45.2%** | **0.6230** | 0.0296 | 1.3468 |
+| NBM Student-t | 0.7393 | 1.6417 | 33.3% | 0.6616 | **0.0125** | **1.1291** |
+| Market | **0.5415** | **1.0563** | **59.1%** | **0.3692** | 0.0174 | — |
+
+GFS t vs GFS empirical: ΔBrier **−0.0044**, Δlog loss **−0.0102**, Δtop-1
+**+3.2 pp**, ΔRPS **+0.0261**, ΔECE **−0.0054**, Δslope **−0.1645**; the
+0.8344 slope fails the 0.85–1.15 gate. NBM t vs NBM empirical: ΔBrier
+**+0.0340**, Δlog loss **+0.0849**, Δtop-1 **−11.8 pp**, ΔRPS **+0.0386**,
+ΔECE **−0.0171**, Δslope **−0.2177**; the 1.1291 slope passes. The
+full-sample metrics above include the selection half, so they are not blind.
+Persistence ECE is 0.0103 and slope 0.7686; GFS empirical ECE is 0.0187 and
+slope 1.065; GFS Student-t ECE is 0.0134 and slope 0.9127; NBM empirical ECE
+is 0.0178 and slope 1.2531; NBM Student-t ECE is 0.0075 and slope 1.0188.
+GFS empirical, GFS t and NBM t pass the full-sample slope gate; GFS t's
+holdout slope 0.8344 does not. The table is a price benchmark, not an
+execution simulation.
+
 ### G2 (window 2026-10-04 → 2026-11-08)
 
 | Criterion | Result | Status |
@@ -114,7 +265,8 @@ helps and KHOU loses. At 18:00 the market wins Brier and log loss.
 | ECE nowcast | 0.0205 (limit 0.02) | At the limit |
 | Calibration slope | 1.443 (range 0.85–1.15) | **Does not pass** |
 | CRPS vs raw ensemble | Not measured | Pending |
-| Forward L2 | Not measured | Pending |
+| Forward L2 | 2026-11-10 highest: 55/55 books; 1 bracket with raw depth (KSEA 54-55°F, 234.84 shares), 0 deployable under 10–25%/1–2-tick policy; lowest stale | Partial |
+| Forward score | 2026-11-10: 110 brackets, Brier 0.0188, top-1 0.900; only 15 market brackets, model Brier 0.1153 vs market 0.0959, skill -0.2015 | One target; no edge |
 
 **Conclusion:** G2 **not approved**. The result is diagnostic, not an
 authorization to trade. The favorable Brier must not be presented as an economic
@@ -122,28 +274,92 @@ edge.
 
 ### Forward
 
-Targets from 2026-11-10 onward are reserved. As of 2026-11-11 there are no
-settled forward labels; any holdout metric would be premature. The scorer
-`scripts/evaluate_predictions.py --forward-lock ... --json` and the audit
-`scripts/audit_forward_predictions.py` are ready, but no score is reported until
-labels exist.
+The first reserved target, 2026-11-10, now has settled labels: 5 stations,
+110 brackets, 22 per station. The primary nowcast scores Brier **0.0188**,
+log loss **0.0694**, ECE **0.0190**, top-1 **0.900**. The market comparison is
+much smaller: only **15 brackets** have a timestamped cutoff book quote. On
+that subset the model Brier is **0.1153** versus market **0.0959**, for a Brier
+skill of **-0.2015** (the model is worse). The secondary ensemble refresh has
+Brier 0.0683 over 110 brackets, but on its 49 market brackets it is also worse
+(model 0.1251 vs market 0.0929, skill -0.3466). The baseline and the older
+ensemble have only 22 brackets and no market quote.
+
+This is one target and a small, non-random market subset. It does **not**
+demonstrate an edge and must not be presented as one. The scorer
+`scripts/forward_score.py` persisted `artifacts/forward/forward-score-2026-11-11.json`
+with status `ok`; `scripts/audit_forward_predictions.py` reports `ok` with no
+missing primary stations.
 
 ## 5. Known limitations
 
-1. **No historical L2:** the fill model was only validated on recent snapshots
-   and on 3 shadow decisions; there is no executable multi-day backtest.
-2. **Small sample:** 159–161 events, one season and five stations.
-3. **Denver KBKF:** 19 early events use another station and are left out.
+1. **No historical L2:** the fill model was only validated on recent snapshots,
+   on 3 shadow decisions and on one forward highest target (2026-11-10); there
+   is no executable multi-day backtest. The 2026-11-10 `lowest` books are stale
+   at cutoff; the collector loop now captures both kinds every 240 s, but cutoff
+   validation is pending. The only raw-depth forward bracket had a 228-tick
+   spread and **0 deployable capacity** under the 10–25%/1–2-tick policy; the
+   100-share fill is not a policy-compliant size.
+2. **Small sample:** 159–270 events (161 original, 270 in the post-hoc
+   expanded window with KBKF), one season and six stations (five shortlist +
+   KBKF).
+3. **Denver KBKF:** now registered and backfilled (26,888 METAR, 2,050 labels,
+   40,876 forecasts); 38 KBKF events enter the 270-event post-hoc sample and
+   37 pass the nowcast filter. The original 161-event benchmark still excludes
+   the 19 KBKF events in 2026-10-04→22, so its headline is unchanged.
 4. **No `lowest`:** the sample is insufficient and the market is better in the
    limited benchmark.
 5. **Calibration:** the nowcast is underconfident (slope > 1); the ensemble
-   isotonic is not adopted in production.
+   isotonic is not adopted in production. A 365-day rolling calibration window
+   did not materially improve the current-label ablation (Brier 0.7341 vs
+   0.7345 expanding), so the expanding window remains the default. The
+   post-hoc ladder temperature scaling (walk-forward slope 1.0115, log loss
+   0.4741) is a diagnostic only; KSEA degrades and forward A/B is missing.
 6. **Real fee:** the taker formula is validated offline, but not against a real
    fill; the weather fee in Gamma comes back empty.
 7. **Latency:** pure inference is < 1 ms, but the end-to-end path (DB, network,
    process, execution) was not measured.
 8. **Difficult market:** external evidence and the benchmark show that beating
    the price is not demonstrated.
+9. **Capacity gate is new:** `plan_buy_order` now caps size to 10% of visible
+   depth and depth within 2 ticks of mid, but no forward BUY has passed it; the
+   only raw-depth 2026-11-10 bracket would be rejected. Paper fills and more
+   targets must validate the policy.
+10. **Blend is research:** the logit nowcast-market blend improves Brier/log
+    loss/RPS on 157 closed events, including both halves of the temporal split
+    and a walk-forward selection (n=125; blend Brier 0.1811, log loss 0.3832,
+    RPS 0.1187 vs same-target nowcast 0.1982/0.4675/0.1417 and market
+    0.2576/0.4715/0.1530; weight chosen only from earlier dates; station-level
+    log loss/RPS wins 5/5 but Brier only 3/5). Market-entropy regime terciles
+    are **exploratory and post hoc** (`q1=0.2419`, `q2=0.7425`, thresholds
+    computed on all rows; date-cluster bootstrap, 2,000 resamples; 42/42/41
+    rows). High: blend 0.4141/0.7867/0.2717 vs nowcast 0.4462/0.9092/0.3104
+    and market 0.4900/0.8744/0.3001; the blend is lower on all three, but the
+    Brier delta CI includes zero vs market [-0.1480,+0.0010] and vs nowcast
+    [-0.0778,+0.0141]. Mid: blend 0.1313/0.3214/0.0855 vs nowcast
+    0.1298/0.3496/0.0946 and market 0.2874/0.5256/0.1616; it beats the market
+    on all three and the nowcast on log loss/RPS, while nowcast Brier is
+    slightly lower (0.1298 vs 0.1313; CI vs nowcast [-0.0282,+0.0296]
+    includes zero). Low: blend 0.0035/0.0512/0.0025 vs nowcast
+    0.0245/0.1542/0.0240 and market 0.0011/0.0240/0.0007; it beats nowcast but
+    loses to market (Brier delta CI vs market [+0.0016,+0.0031]). The market
+    input is L1 (normalized last trade), so the result is non-executable;
+    historical L2, fees/spread are missing, and the 2026 closed sample is not
+    blind. It is not adopted in production.
+11. **The production nowcast edge is regime-dependent:** on the same 157
+    closed events, market-entropy terciles are exploratory/post hoc
+    (`q1=0.2365`, `q2=0.7784`; n=53/52/52; date-cluster bootstrap). Mid:
+    nowcast Brier 0.1299 vs market 0.2906 (delta CI [-0.2541,-0.0657]) and
+    better log loss/RPS. High: Brier 0.4525 vs 0.4818 but the delta CI
+    includes zero [-0.1223,+0.0627], and log loss 0.9170 vs 0.8440 and RPS
+    0.3080 vs 0.2827 are worse. Low: 0.0241 vs 0.0010 (delta CI
+    [+0.0192,+0.0275]); the market wins. The pooled nowcast advantage is
+    therefore concentrated in mid entropy, not uniform, and this diagnostic
+    is not a promotion claim. In the post-hoc 270-event expansion
+    (with KBKF), mid remains `[−0.2108,−0.0227]`, but low's interval becomes
+    `[−0.0065,+0.0353]` (includes zero) and high remains non-significant.
+    Station-level log loss is worse at KLAX/KSEA with KHOU mixed; KBKF, KDEN
+    and KMIA support the nowcast. The result is not uniformly station-robust,
+    and the expansion is nested/post-hoc rather than independent.
 
 ## 6. Operational and change contract
 
@@ -163,6 +379,14 @@ labels exist.
 
 ```bash
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 \
+  --nowcast-cutoff 15 --max-price-age-min 30 \
+  --blend-weights 0,0.25,0.5,0.75,1 \
+  --blend-min-history 30 --blend-objective brier --blend-group station
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 \
+  --nowcast-cutoff 15 --max-price-age-min 30 \
+  --blend-weights 0,0.25,0.5,0.75,1 \
+  --blend-min-history 30 --blend-objective brier --blend-group regime
 .venv/bin/python scripts/evaluate_predictions.py \
   --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json \
   --aggregate --json
