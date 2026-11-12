@@ -82,61 +82,69 @@ async def main() -> int:
             for offset in range(args.days):
                 target = args.end - dt.timedelta(days=offset)
                 for kind, statistic in KINDS:
-                    slug = weather_event_slug(kind, city, target)
-                    event = await gamma.fetch_event_by_slug(slug)
-                    if event is None:
-                        skipped["no_event"] += 1
-                        continue
-                    market = _winner(event)
-                    if market is None:
-                        skipped["no_winner"] += 1
-                        continue
-                    resolution = str(market.raw.get("umaResolutionStatus") or "").lower()
-                    if not event.closed and resolution != "resolved":
-                        skipped["not_resolved"] += 1
-                        continue
-                    if not market.resolution_source:
-                        skipped["no_source"] += 1
-                        continue
-                    market_station = resolution_icao(market.resolution_source) or icao
-                    if market_station != icao:
-                        skipped["station_mismatch"] += 1
-                    try:
-                        raw = await _fetch_with_retry(metar, market.resolution_source)
-                        observations = observations_for_date(
-                            raw,
-                            station_icao=market_station,
-                            target_date=target,
-                            timezone=timezone,
-                        )
-                        spec = SettlementSpec(
-                            venue=Venue.POLYMARKET_GLOBAL,
-                            market_id=market.market_id,
-                            station_id=f"polymarket_global:{market_station}",
-                            date_local=target,
-                            timezone=timezone,
-                            source=SettlementSource.METAR_ROUTINE,
-                            statistic=statistic,
-                            unit=Unit.F,
-                            bracket_width=Decimal("2"),
-                            fallback_sources=(SettlementSource.WEATHER_UNDERGROUND,),
-                        )
-                        result = settlement_value(spec, observations, is_final=True)
-                        label = market.group_item_title or market.question
-                        bracket = parse_bracket_label(label, default_unit=Unit.F)
-                    except Exception as exc:
-                        skipped[f"error:{type(exc).__name__}"] += 1
-                        print(f"SKIP {slug}: {type(exc).__name__}: {exc}")
-                        continue
+                    for version in ("v1", "v2"):
+                        slug = weather_event_slug(kind, city, target, version=version)
+                        event = await gamma.fetch_event_by_slug(slug)
+                        if event is None:
+                            skipped["no_event"] += 1
+                            continue
+                        market = _winner(event)
+                        if market is None:
+                            skipped["no_winner"] += 1
+                            continue
+                        # V1 reports UMA status; V2 reports ``resolutionStatus``
+                        # (inactive/active/resolved). Accept either without
+                        # treating a V2 market as unresolved forever.
+                        resolution = str(
+                            market.raw.get("umaResolutionStatus")
+                            or market.resolution_status
+                            or ""
+                        ).lower()
+                        if not event.closed and resolution != "resolved":
+                            skipped["not_resolved"] += 1
+                            continue
+                        if not market.resolution_source:
+                            skipped["no_source"] += 1
+                            continue
+                        market_station = resolution_icao(market.resolution_source) or icao
+                        if market_station != icao:
+                            skipped["station_mismatch"] += 1
+                        try:
+                            raw = await _fetch_with_retry(metar, market.resolution_source)
+                            observations = observations_for_date(
+                                raw,
+                                station_icao=market_station,
+                                target_date=target,
+                                timezone=timezone,
+                            )
+                            spec = SettlementSpec(
+                                venue=Venue.POLYMARKET_GLOBAL,
+                                market_id=market.market_id,
+                                station_id=f"polymarket_global:{market_station}",
+                                date_local=target,
+                                timezone=timezone,
+                                source=SettlementSource.METAR_ROUTINE,
+                                statistic=statistic,
+                                unit=Unit.F,
+                                bracket_width=Decimal("2"),
+                                fallback_sources=(SettlementSource.WEATHER_UNDERGROUND,),
+                            )
+                            result = settlement_value(spec, observations, is_final=True)
+                            label = market.group_item_title or market.question
+                            bracket = parse_bracket_label(label, default_unit=Unit.F)
+                        except Exception as exc:
+                            skipped[f"error:{type(exc).__name__}"] += 1
+                            print(f"SKIP {slug}: {type(exc).__name__}: {exc}")
+                            continue
 
-                    checked += 1
-                    ok = bracket_contains(bracket, result.value)
-                    if not ok:
-                        mismatches.append((slug, label, str(result.value)))
-                        print(f"MISMATCH {slug}: value={result.value} winner={label}")
-                    else:
-                        print(f"OK {slug}: value={result.value} winner={label}")
-                    await asyncio.sleep(args.delay)
+                        checked += 1
+                        ok = bracket_contains(bracket, result.value)
+                        if not ok:
+                            mismatches.append((slug, label, str(result.value)))
+                            print(f"MISMATCH {slug}: value={result.value} winner={label}")
+                        else:
+                            print(f"OK {slug}: value={result.value} winner={label}")
+                        await asyncio.sleep(args.delay)
 
     print(f"SUMMARY checked={checked} mismatches={len(mismatches)} skipped={dict(skipped)}")
     return 1 if mismatches else 0

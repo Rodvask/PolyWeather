@@ -80,12 +80,23 @@ def select_trade(
 
 
 @dataclass(frozen=True, slots=True)
+class AskFillLevel:
+    """One executed ask level in a paper fill."""
+
+    price: float
+    shares: float
+    notional: float
+    fee: float
+
+
+@dataclass(frozen=True, slots=True)
 class PaperFill:
     shares: float
     notional: float
     fee: float
     average_price: float
     levels: int
+    fills: tuple[AskFillLevel, ...] = ()
 
     @property
     def cost(self) -> float:
@@ -122,7 +133,7 @@ def paper_fill_asks(
     remaining = max_shares
     notional = 0.0
     fee = 0.0
-    levels = 0
+    fills: list[AskFillLevel] = []
     for price, size in sorted(asks):
         if price <= 0.0 or size <= 0.0:
             continue
@@ -132,9 +143,18 @@ def paper_fill_asks(
         if take <= 0.0:
             continue
         remaining -= take
-        notional += price * take
-        fee += fee_rate * take * price * (1.0 - price)
-        levels += 1
+        level_notional = price * take
+        level_fee = fee_rate * take * price * (1.0 - price)
+        fills.append(
+            AskFillLevel(
+                price=price,
+                shares=take,
+                notional=level_notional,
+                fee=level_fee,
+            ),
+        )
+        notional += level_notional
+        fee += level_fee
         if remaining <= 1e-12:
             break
 
@@ -146,7 +166,8 @@ def paper_fill_asks(
         notional=notional,
         fee=fee,
         average_price=notional / shares,
-        levels=levels,
+        levels=len(fills),
+        fills=tuple(fills),
     )
 
 

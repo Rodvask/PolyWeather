@@ -360,7 +360,7 @@ def main() -> int:
                 return 2
 
         config: dict[str, object] = {
-            "logic_version": 4,
+            "logic_version": 5,
             "surface": "preflight",
             "max_book_age_seconds": args.max_book_age_seconds,
             "live_books": args.live_books,
@@ -391,6 +391,8 @@ def main() -> int:
             "share_decimals": 2,
             "min_edge": args.min_edge,
             "fee_rate": args.fee_rate,
+            "max_depth_fraction": policy.max_depth_fraction,
+            "max_impact_ticks": policy.max_impact_ticks,
             "statistics": sorted(statistics),
             "risk_limits": asdict(limits),
         }
@@ -493,6 +495,9 @@ def main() -> int:
                 tick_size=tick_size,
                 config_hash=config_hash,
                 created_at=observed_at,
+                best_bid=(
+                    None if book.best_bid is None else float(book.best_bid.price)
+                ),
             )
 
             row_policy, row_sizing = _sizing_for_drift(

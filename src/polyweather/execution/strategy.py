@@ -25,6 +25,8 @@ class OrderPolicy:
     min_edge: float
     fee_rate: float
     max_price: float = 0.999
+    max_depth_fraction: float = 0.10
+    max_impact_ticks: int = 2
 
     def __post_init__(self) -> None:
         if self.max_shares <= 0.0:
@@ -37,6 +39,10 @@ class OrderPolicy:
             raise ValueError("fee_rate must be non-negative")
         if not 0.0 < self.max_price <= 1.0:
             raise ValueError("max_price must be in (0, 1]")
+        if not 0.0 < self.max_depth_fraction <= 1.0:
+            raise ValueError("max_depth_fraction must be in (0, 1]")
+        if self.max_impact_ticks < 0:
+            raise ValueError("max_impact_ticks must be non-negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +61,12 @@ class OrderPlan:
     intent: OrderIntent
     expected_edge: float
     expected_fill: PaperFill
+    visible_depth_total: float
+    capacity_at_limit: float
+    capacity_policy: float
+    depth_within_impact: float
+    best_bid: float | None
+    mid: float | None
 
 
 def _floor_tick(value: float, tick_size: float) -> float:
@@ -80,19 +92,28 @@ def plan_buy_order(
     tick_size: float,
     config_hash: str,
     created_at: datetime,
+    best_bid: float | None = None,
 ) -> OrderPlan | None:
     """Build the candidate BUY order later approved or rejected by risk.
 
     Price is capped by ``probability_lcb`` and rounded down to the venue tick.
-    The visible book must contain at least ``min_order_size`` shares at or below
-    the limit. ``expected_edge`` is attached for the shared risk gate; this
-    function intentionally returns a candidate even when that edge is below
-    ``min_edge`` so shadow reporting can keep its ``NO_EDGE`` diagnostics.
-    Live execution MUST check ``expected_edge >= policy.min_edge`` before
-    submitting the intent.
+    Quantity is capped by the visible depth and by ``policy.max_depth_fraction``
+    of it, with a maximum price impact of ``policy.max_impact_ticks`` ticks from
+    mid. The visible book must contain at least ``min_order_size`` shares at or
+    below the limit after that cap. ``expected_edge`` is attached for the shared
+    risk gate; this function intentionally returns a candidate even when that
+    edge is below ``min_edge`` so shadow reporting can keep its ``NO_EDGE``
+    diagnostics. Live execution MUST check ``expected_edge >= policy.min_edge``
+    before submitting the intent.
+
+    ``best_bid`` is optional for synthetic/one-sided books; without it the
+    price-impact band is anchored at the best ask, which is a proxy rather than
+    a mid estimate.
     """
     if venue_min_order_size < 0.0:
         raise ValueError("venue_min_order_size must be non-negative")
+    if created_at.tzinfo is None:
+        raise ValueError("created_at must be timezone-aware")
     effective_min_order_size = max(policy.min_order_size, venue_min_order_size)
     limit_price = _floor_tick(
         min(policy.max_price, probability_lcb),
@@ -100,11 +121,38 @@ def plan_buy_order(
     )
     if limit_price <= 0.0 or probability_lcb <= policy.min_edge:
         return None
-    quantity = floor_shares(policy.max_shares)
+    asks_list = [
+        (float(price), float(size))
+        for price, size in asks
+        if price > 0.0 and size > 0.0
+    ]
+    if not asks_list:
+        return None
+    best_ask = min(price for price, _ in asks_list)
+    if best_ask > limit_price:
+        return None
+    visible_depth_total = sum(size for _, size in asks_list)
+    mid = best_ask if best_bid is None else (best_bid + best_ask) / 2.0
+    impact_ceiling = min(
+        limit_price,
+        mid + policy.max_impact_ticks * tick_size,
+    )
+    capacity_at_limit = sum(
+        size for price, size in asks_list if price <= limit_price + 1e-12
+    )
+    depth_within_impact = sum(
+        size for price, size in asks_list if price <= impact_ceiling + 1e-12
+    )
+    capacity_policy = min(
+        policy.max_depth_fraction * visible_depth_total,
+        capacity_at_limit,
+        depth_within_impact,
+    )
+    quantity = floor_shares(min(policy.max_shares, capacity_policy))
     if quantity < effective_min_order_size:
         return None
     fill = paper_fill_asks(
-        asks,
+        asks_list,
         max_shares=quantity,
         max_price=limit_price,
         fee_rate=policy.fee_rate,
@@ -144,4 +192,10 @@ def plan_buy_order(
         intent=intent,
         expected_edge=expected_edge,
         expected_fill=fill,
+        visible_depth_total=visible_depth_total,
+        capacity_at_limit=capacity_at_limit,
+        capacity_policy=capacity_policy,
+        depth_within_impact=depth_within_impact,
+        best_bid=best_bid,
+        mid=mid,
     )

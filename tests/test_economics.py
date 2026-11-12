@@ -78,6 +78,10 @@ def test_paper_fill_walks_asks_and_charges_fee() -> None:
     assert fill.average_price == pytest.approx(fill.notional / fill.shares)
     assert fill.fee == pytest.approx(0.05 * (10 * 0.51 * 0.49 + 5 * 0.52 * 0.48))
     assert fill.levels == 2
+    assert [level.price for level in fill.fills] == [0.51, 0.52]
+    assert [level.shares for level in fill.fills] == [10.0, 5.0]
+    assert sum(level.notional for level in fill.fills) == pytest.approx(fill.notional)
+    assert sum(level.fee for level in fill.fills) == pytest.approx(fill.fee)
     assert fill.cost == pytest.approx(fill.notional + fill.fee)
 
 

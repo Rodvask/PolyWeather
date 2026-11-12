@@ -59,6 +59,12 @@ def _plan(
             average_price=price,
             levels=1,
         ),
+        visible_depth_total=quantity,
+        capacity_at_limit=quantity,
+        capacity_policy=quantity,
+        depth_within_impact=quantity,
+        best_bid=price,
+        mid=price,
     )
 
 

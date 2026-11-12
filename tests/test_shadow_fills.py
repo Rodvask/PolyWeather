@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from scripts.shadow_fills import _select_event_winners
+from scripts.shadow_fills import _book_rejection_reason, _select_event_winners
 
 
 def test_select_event_winners_keeps_best_buy_per_event() -> None:
@@ -18,6 +18,79 @@ def test_select_event_winners_keeps_best_buy_per_event() -> None:
         "NO_EDGE",
         "BUY",
     ]
+
+
+def test_book_rejection_rejects_one_sided_and_non_accepting_books() -> None:
+    assert (
+        _book_rejection_reason(
+            best_bid=None,
+            best_bid_size=0.0,
+            best_ask=0.001,
+            best_ask_size=100.0,
+            accepting_orders=True,
+            closed=False,
+        )
+        == "one_sided_book"
+    )
+    assert (
+        _book_rejection_reason(
+            best_bid=0.98,
+            best_bid_size=0.0,
+            best_ask=0.99,
+            best_ask_size=100.0,
+            accepting_orders=True,
+            closed=False,
+        )
+        == "one_sided_book"
+    )
+    assert (
+        _book_rejection_reason(
+            best_bid=0.98,
+            best_bid_size=100.0,
+            best_ask=0.99,
+            best_ask_size=100.0,
+            accepting_orders=False,
+            closed=False,
+        )
+        == "market_not_accepting"
+    )
+    assert (
+        _book_rejection_reason(
+            best_bid=0.99,
+            best_bid_size=100.0,
+            best_ask=0.98,
+            best_ask_size=100.0,
+            accepting_orders=True,
+            closed=False,
+        )
+        == "crossed_book"
+    )
+
+
+def test_book_rejection_accepts_two_sided_uncrossed_book() -> None:
+    assert (
+        _book_rejection_reason(
+            best_bid=0.98,
+            best_bid_size=100.0,
+            best_ask=0.99,
+            best_ask_size=100.0,
+            accepting_orders=True,
+            closed=False,
+        )
+        is None
+    )
+    assert (
+        _book_rejection_reason(
+            best_bid=0.80,
+            best_bid_size=100.0,
+            best_ask=0.99,
+            best_ask_size=100.0,
+            accepting_orders=True,
+            closed=False,
+            max_spread_cents=10.0,
+        )
+        == "wide_spread"
+    )
 
 
 def test_select_event_winners_ignores_events_without_buy() -> None:

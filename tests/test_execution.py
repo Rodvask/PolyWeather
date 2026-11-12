@@ -30,6 +30,7 @@ def _plan(**overrides: object):
             min_order_size=5.0,
             min_edge=0.05,
             fee_rate=0.05,
+            max_depth_fraction=1.0,
         ),
         "tick_size": 0.01,
         "config_hash": "config-a",
@@ -86,6 +87,82 @@ def test_plan_rejects_insufficient_depth() -> None:
     assert _plan(asks=[(0.51, 4.0)]) is None
 
 
+def test_plan_caps_quantity_by_visible_depth_fraction() -> None:
+    plan = _plan(
+        asks=[(0.50, 1000.0)],
+        best_bid=0.49,
+        policy=OrderPolicy(
+            max_shares=1000.0,
+            min_order_size=5.0,
+            min_edge=0.05,
+            fee_rate=0.05,
+        ),
+        tick_size=0.01,
+    )
+
+    assert plan is not None
+    assert plan.intent.quantity == 100.0
+    assert plan.visible_depth_total == 1000.0
+    assert plan.capacity_at_limit == 1000.0
+    assert plan.capacity_policy == 100.0
+    assert plan.expected_fill.shares == 100.0
+
+
+def test_plan_caps_quantity_to_two_tick_depth() -> None:
+    plan = _plan(
+        asks=[(0.500, 40.0), (0.501, 100.0), (0.502, 50.0)],
+        best_bid=0.499,
+        policy=OrderPolicy(
+            max_shares=1000.0,
+            min_order_size=5.0,
+            min_edge=0.05,
+            fee_rate=0.05,
+            max_depth_fraction=1.0,
+        ),
+        tick_size=0.001,
+    )
+
+    assert plan is not None
+    assert plan.intent.quantity == 140.0
+    assert plan.depth_within_impact == 140.0
+    assert plan.capacity_policy == 140.0
+
+
+def test_plan_rejects_when_two_tick_mid_impact_has_no_depth() -> None:
+    plan = _plan(
+        asks=[(0.50, 100.0)],
+        best_bid=0.40,
+        policy=OrderPolicy(
+            max_shares=100.0,
+            min_order_size=5.0,
+            min_edge=0.05,
+            fee_rate=0.05,
+            max_depth_fraction=1.0,
+        ),
+        tick_size=0.01,
+    )
+    assert plan is None
+
+
+def test_order_policy_validates_capacity_controls() -> None:
+    with pytest.raises(ValueError, match="max_depth_fraction"):
+        OrderPolicy(
+            max_shares=10.0,
+            min_order_size=5.0,
+            min_edge=0.05,
+            fee_rate=0.05,
+            max_depth_fraction=0.0,
+        )
+    with pytest.raises(ValueError, match="max_impact_ticks"):
+        OrderPolicy(
+            max_shares=10.0,
+            min_order_size=5.0,
+            min_edge=0.05,
+            fee_rate=0.05,
+            max_impact_ticks=-1,
+        )
+
+
 def test_client_order_id_is_deterministic_per_config() -> None:
     first = _plan()
     second = _plan()
@@ -102,6 +179,7 @@ def test_plan_rounds_fill_and_intent_to_share_precision() -> None:
             min_order_size=5.0,
             min_edge=0.05,
             fee_rate=0.05,
+            max_depth_fraction=1.0,
         )
     )
     assert plan is not None
@@ -138,6 +216,8 @@ def test_shared_plan_matches_legacy_fill_decisions(
         min_order_size=5.0,
         min_edge=0.05,
         fee_rate=0.05,
+        max_depth_fraction=1.0,
+        max_impact_ticks=20,
     )
     legacy_limit = min(0.999, probability_lcb)
     legacy_fill = (

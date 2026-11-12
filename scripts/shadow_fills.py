@@ -55,11 +55,57 @@ def _select_event_winners(decisions: list[dict[str, object]]) -> int:
     return winners
 
 
+def _book_rejection_reason(
+    *,
+    best_bid: float | None,
+    best_bid_size: float,
+    best_ask: float | None,
+    best_ask_size: float,
+    accepting_orders: bool | None,
+    closed: bool | None,
+    max_spread_cents: float | None = None,
+) -> str | None:
+    """Return why a stored YES book is not executable, or ``None``.
+
+    A missing or zero-size bid is not a cheap ask: one-sided books can show a
+    floor-price ask with no counterparty and must not become paper BUYs.
+    Crossed books and markets that had stopped accepting orders at the snapshot
+    are equally unusable.
+    """
+    if accepting_orders is None or closed is None:
+        return "missing_metadata"
+    if closed or not accepting_orders:
+        return "market_not_accepting"
+    if (
+        best_bid is None
+        or best_bid <= 0.0
+        or best_bid_size <= 0.0
+        or best_ask is None
+        or best_ask <= 0.0
+        or best_ask_size <= 0.0
+    ):
+        return "one_sided_book"
+    if best_bid >= best_ask:
+        return "crossed_book"
+    if (
+        max_spread_cents is not None
+        and (best_ask - best_bid) * 100.0 > max_spread_cents
+    ):
+        return "wide_spread"
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
     parser.add_argument("--run-id", type=int, default=None)
     parser.add_argument("--max-book-age-seconds", type=float, default=300.0)
+    parser.add_argument(
+        "--max-spread-cents",
+        type=float,
+        default=None,
+        help="reject a book whose best_bid/best_ask spread exceeds this many cents",
+    )
     parser.add_argument("--max-shares", type=float, default=100.0)
     parser.add_argument("--min-order-size", type=float, default=5.0)
     parser.add_argument("--min-edge", type=float, default=0.05)
@@ -83,6 +129,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.max_book_age_seconds <= 0:
         parser.error("--max-book-age-seconds must be positive")
+    if args.max_spread_cents is not None and args.max_spread_cents < 0:
+        parser.error("--max-spread-cents must be non-negative")
     if args.max_shares <= 0:
         parser.error("--max-shares must be positive")
     if args.min_order_size < 0:
@@ -98,9 +146,16 @@ def main() -> int:
     if not statistics:
         parser.error("--statistics cannot be empty")
 
+    policy = OrderPolicy(
+        max_shares=args.max_shares,
+        min_order_size=args.min_order_size,
+        min_edge=args.min_edge,
+        fee_rate=args.fee_rate,
+    )
     config: dict[str, object] = {
-        "logic_version": 2,
+        "logic_version": 4,
         "max_book_age_seconds": args.max_book_age_seconds,
+        "max_spread_cents": args.max_spread_cents,
         "max_shares": args.max_shares,
         "min_order_size": args.min_order_size,
         "min_edge": args.min_edge,
@@ -110,14 +165,10 @@ def main() -> int:
         "min_order_size_source": "venue_book",
         "share_decimals": 2,
         "selection": "best_net_edge_per_event",
+        "max_depth_fraction": policy.max_depth_fraction,
+        "max_impact_ticks": policy.max_impact_ticks,
         "statistics": sorted(statistics),
     }
-    policy = OrderPolicy(
-        max_shares=args.max_shares,
-        min_order_size=args.min_order_size,
-        min_edge=args.min_edge,
-        fee_rate=args.fee_rate,
-    )
     config_hash = payload_hash(config)
 
     with PostgresStore(args.dsn) as store:
@@ -165,6 +216,13 @@ def main() -> int:
         stale_book = 0
         missing_metadata = 0
         no_fill = 0
+        executable_books = 0
+        rejected_books: dict[str, int] = {
+            "one_sided_book": 0,
+            "crossed_book": 0,
+            "market_not_accepting": 0,
+            "wide_spread": 0,
+        }
         for (
             prediction_id,
             station_id,
@@ -188,6 +246,43 @@ def main() -> int:
             if age_seconds > args.max_book_age_seconds:
                 stale_book += 1
                 continue
+            market_meta = store.conn.execute(
+                """
+                SELECT ms.accepting_orders, ms.closed
+                FROM market_snapshots ms
+                JOIN event_snapshots es ON es.snapshot_id = ms.event_snapshot_id
+                WHERE ms.market_id = %s AND es.observed_at <= %s
+                ORDER BY es.observed_at DESC, ms.snapshot_id DESC
+                LIMIT 1
+                """,
+                (book.market, observed_at),
+            ).fetchone()
+            accepting_orders, market_closed = (
+                (None, None) if market_meta is None else market_meta
+            )
+            rejection = _book_rejection_reason(
+                best_bid=(
+                    None if book.best_bid is None else float(book.best_bid.price)
+                ),
+                best_bid_size=(
+                    0.0 if book.best_bid is None else float(book.best_bid.size)
+                ),
+                best_ask=(
+                    None if book.best_ask is None else float(book.best_ask.price)
+                ),
+                best_ask_size=(
+                    0.0 if book.best_ask is None else float(book.best_ask.size)
+                ),
+                accepting_orders=accepting_orders,
+                closed=market_closed,
+                max_spread_cents=args.max_spread_cents,
+            )
+            if rejection is not None:
+                if rejection == "missing_metadata":
+                    missing_metadata += 1
+                else:
+                    rejected_books[rejection] += 1
+                continue
             asks = [(float(level.price), float(level.size)) for level in book.asks]
             if book.tick_size is None or book.min_order_size is None:
                 missing_metadata += 1
@@ -197,6 +292,7 @@ def main() -> int:
             if tick_size <= 0.0 or venue_min_order_size <= 0.0:
                 missing_metadata += 1
                 continue
+            executable_books += 1
             plan = plan_buy_order(
                 prediction_id=int(prediction_id),
                 event_id=None if event_id is None else str(event_id),
@@ -213,6 +309,9 @@ def main() -> int:
                 tick_size=tick_size,
                 config_hash=config_hash,
                 created_at=as_of,
+                best_bid=(
+                    None if book.best_bid is None else float(book.best_bid.price)
+                ),
             )
             if plan is None:
                 no_fill += 1
@@ -312,8 +411,13 @@ def main() -> int:
             )
 
     print(
-        f"summary rows={len(rows)} books={len(decisions)} no_book={no_book} "
+        f"summary rows={len(rows)} decisions={len(decisions)} "
+        f"executable_books={executable_books} no_book={no_book} "
         f"stale_book={stale_book} missing_metadata={missing_metadata} "
+        f"one_sided_book={rejected_books['one_sided_book']} "
+        f"crossed_book={rejected_books['crossed_book']} "
+        f"market_not_accepting={rejected_books['market_not_accepting']} "
+        f"wide_spread={rejected_books['wide_spread']} "
         f"no_fill={no_fill} buys={buys} "
         f"duplicate_brackets={duplicate_brackets} persisted={persisted} "
         f"notional={total_notional:.4f} fee={total_fee:.4f}",
@@ -331,6 +435,8 @@ def main() -> int:
                     "config": config,
                     "config_hash": config_hash,
                     "persisted": persisted,
+                    "executable_books": executable_books,
+                    "rejected_books": rejected_books,
                     "decisions": decisions,
                 },
                 indent=2,

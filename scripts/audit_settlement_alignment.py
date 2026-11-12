@@ -19,7 +19,11 @@ from collections import Counter
 from datetime import date
 
 from polyweather.domain.brackets import bracket_contains
-from polyweather.domain.catalog import EventCatalog, build_catalogs
+from polyweather.domain.catalog import (
+    EventCatalog,
+    build_catalogs,
+    select_preferred_catalogs,
+)
 from polyweather.domain.models import SettlementStatistic
 from polyweather.storage.postgres import PostgresStore
 
@@ -32,6 +36,57 @@ DEFAULT_CITIES = "los-angeles,houston,denver,seattle,miami"
 
 def _parse_date(value: str) -> date:
     return date.fromisoformat(value)
+
+
+def settlement_alignment_counts(
+    store: PostgresStore,
+    *,
+    start: date,
+    end: date,
+    cities: set[str],
+    kinds: set[str],
+) -> tuple[Counter[str], list[tuple[date, str, str, object, str | None]]]:
+    """Count winner/label agreement without printing the audit report."""
+    counts: Counter[str] = Counter()
+    examples: list[tuple[date, str, str, object, str | None]] = []
+    for catalog in select_preferred_catalogs(build_catalogs(store.latest_events(active=True))):
+        ref = catalog.ref
+        if (
+            not catalog.event.closed
+            or not start <= ref.date <= end
+            or ref.city_slug not in cities
+            or ref.kind not in kinds
+        ):
+            continue
+        if catalog.resolution_icao and catalog.resolution_icao != catalog.station.icao:
+            counts["station_mismatch"] += 1
+            continue
+        if catalog.errors:
+            counts["catalog_errors"] += 1
+            continue
+        outcome = _resolved_outcome(catalog)
+        if outcome is None:
+            counts["no_outcome"] += 1
+            continue
+        winner = next(
+            (item.bracket for item in catalog.markets if item.bracket.label == outcome),
+            None,
+        )
+        label = store.latest_label(
+            station_id=catalog.station.station_id,
+            date_local=ref.date,
+            statistic=SettlementStatistic(ref.kind),
+        )
+        if label is None or winner is None:
+            counts["missing_label"] += 1
+            continue
+        counts["checked"] += 1
+        if bracket_contains(winner, label[0]):
+            counts["match"] += 1
+        else:
+            counts["mismatch"] += 1
+            examples.append((ref.date, catalog.station.icao, outcome, label[0], winner.label))
+    return counts, examples
 
 
 def _resolved_outcome(catalog: EventCatalog) -> str | None:
@@ -61,46 +116,14 @@ def main() -> int:
     if invalid:
         parser.error(f"invalid kinds: {sorted(invalid)}")
 
-    counts: Counter[str] = Counter()
-    examples: list[tuple[date, str, str, object, str | None]] = []
     with PostgresStore(args.dsn) as store:
-        for catalog in build_catalogs(store.latest_events(active=True)):
-            ref = catalog.ref
-            if (
-                not catalog.event.closed
-                or not args.start <= ref.date <= args.end
-                or ref.city_slug not in cities
-                or ref.kind not in kinds
-            ):
-                continue
-            if catalog.resolution_icao and catalog.resolution_icao != catalog.station.icao:
-                counts["station_mismatch"] += 1
-                continue
-            if catalog.errors:
-                counts["catalog_errors"] += 1
-                continue
-            outcome = _resolved_outcome(catalog)
-            if outcome is None:
-                counts["no_outcome"] += 1
-                continue
-            winner = next(
-                (item.bracket for item in catalog.markets if item.bracket.label == outcome),
-                None,
-            )
-            label = store.latest_label(
-                station_id=catalog.station.station_id,
-                date_local=ref.date,
-                statistic=SettlementStatistic(ref.kind),
-            )
-            if label is None or winner is None:
-                counts["missing_label"] += 1
-                continue
-            counts["checked"] += 1
-            if bracket_contains(winner, label[0]):
-                counts["match"] += 1
-            else:
-                counts["mismatch"] += 1
-                examples.append((ref.date, catalog.station.icao, outcome, label[0], winner.label))
+        counts, examples = settlement_alignment_counts(
+            store,
+            start=args.start,
+            end=args.end,
+            cities=cities,
+            kinds=kinds,
+        )
 
     print(
         " ".join(f"{key}={counts[key]}" for key in sorted(counts))

@@ -137,6 +137,7 @@ def test_run_plan_backtest_uses_the_shared_intent_unchanged() -> None:
             min_order_size=5.0,
             min_edge=0.05,
             fee_rate=0.05,
+            max_depth_fraction=1.0,
         ),
         tick_size=0.01,
         config_hash="config-a",

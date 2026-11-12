@@ -157,6 +157,9 @@ def replay_counterfactual(
                 tick_size=tick_size,
                 config_hash="counterfactual",
                 created_at=row.run_as_of,
+                best_bid=(
+                    None if book.best_bid is None else float(book.best_bid.price)
+                ),
             )
             if plan is None:
                 continue

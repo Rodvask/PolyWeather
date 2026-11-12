@@ -57,6 +57,12 @@ def _plan(
         intent=intent,
         expected_edge=expected_edge,
         expected_fill=fill,
+        visible_depth_total=quantity,
+        capacity_at_limit=quantity,
+        capacity_policy=quantity,
+        depth_within_impact=quantity,
+        best_bid=limit_price,
+        mid=limit_price,
     )
 
 
