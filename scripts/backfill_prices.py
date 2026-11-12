@@ -61,6 +61,11 @@ async def _fetch_one(
         return market_id, token_id, points
 
 
+def _price_health_status(*, has_data: bool, failures: int) -> str:
+    """Return ``ok`` only when at least one price point was observed cleanly."""
+    return "ok" if has_data and failures == 0 else "degraded"
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -118,10 +123,11 @@ async def main() -> int:
             for market_id, token_id, points, fidelity in rows
         )
         lag_s = int((datetime.now(UTC) - last_ts).total_seconds()) if last_ts else None
+        has_data = last_ts is not None
         store.record_health(
             "prices",
             last_ts=last_ts,
-            status="ok" if rows else "degraded",
+            status=_price_health_status(has_data=has_data, failures=failures),
             lag_s=lag_s,
         )
         store.commit()
@@ -131,7 +137,7 @@ async def main() -> int:
     print(f"rows={total_points} points={sum(len(points) for _, _, points, _ in rows)}")
     print(f"last_ts={last_ts} lag_s={lag_s}")
     print(f"db_counts={counts}")
-    return 0 if rows else 1
+    return 0 if has_data else 1
 
 
 if __name__ == "__main__":
