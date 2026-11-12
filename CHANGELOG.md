@@ -13,9 +13,11 @@ changes the forward lock.
 ### Added
 
 - `preflight_orders.py` reports `drift_paused_by_reason` in stdout and JSON.
-  The production `nowcast@15` model has no drift scope yet (10 run rows across
-  two dates, below the five-date window), so drift fails closed for nowcast; no
-  base-model proxy is used.
+  This is diagnostic only: the production `nowcast@15` model still has no drift
+  scope (10 runs over two dates, so every station/lead scope is below
+  `min_samples=5`). A nowcast run passed to preflight with drift enabled fails
+  closed with `drift_scope_missing`; `nowcast_intraday` writes shadow fills
+  directly and does not call preflight today. No base-model proxy is used.
 - Explicit market-blend inference. `predict_brackets.py --market-blend-weight W`
   blends the calibrated ladder with a complete fresh normalized last-price ladder
   (`latest_price`) in logit space and renormalizes; it requires every bracket price, respects
