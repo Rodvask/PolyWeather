@@ -55,12 +55,39 @@ def main() -> int:
     with PostgresStore(args.dsn) as store:
         rows = store.conn.execute(
             f"""
-            SELECT d.run_id, r.target_date, d.station_id, d.decision,
-                   d.outcome, d.fill_notional, d.fill_fee, d.pnl, d.net_edge
-            FROM shadow_decisions d
-            JOIN prediction_runs r ON r.run_id = d.run_id
-            WHERE {date_filter}
-            ORDER BY r.target_date, d.station_id, d.run_id, d.decision_id
+            WITH candidates AS (
+                SELECT d.decision_id, d.run_id, r.target_date, d.station_id,
+                       d.decision, d.outcome, d.fill_notional, d.fill_fee,
+                       d.pnl, d.net_edge,
+                       coalesce(
+                           d.event_id,
+                           d.station_id || '|' || d.statistic || '|' || r.target_date::text
+                       ) AS event_key,
+                       CASE
+                           WHEN d.settled_at IS NOT NULL
+                            AND d.pnl IS NOT NULL
+                           THEN 1 ELSE 0
+                       END AS realized
+                FROM shadow_decisions d
+                JOIN prediction_runs r ON r.run_id = d.run_id
+                WHERE {date_filter}
+            ),
+            chosen AS (
+                SELECT DISTINCT ON (event_key)
+                    *
+                FROM candidates
+                WHERE decision = 'BUY'
+                ORDER BY event_key, realized DESC, decision_id
+            )
+            SELECT run_id, target_date, station_id, decision,
+                   outcome, fill_notional, fill_fee, pnl, net_edge
+            FROM chosen
+            UNION ALL
+            SELECT run_id, target_date, station_id, decision,
+                   outcome, fill_notional, fill_fee, pnl, net_edge
+            FROM candidates
+            WHERE decision <> 'BUY'
+            ORDER BY target_date, station_id, run_id
             """,
             params,
         ).fetchall()

@@ -5,8 +5,8 @@ This does not place orders. It walks the stored ask ladder for each bracket,
 applies the documented taker fee, and reports whether the lower-bound edge
 survives the executable fill. Only the best executable bracket per event is
 kept as ``BUY``; correlated alternatives are marked ``DUPLICATE_EVENT``. A BUY
-already held by the same model/target in another run is also suppressed unless
-``--allow-existing-buys`` is given for independent research. Run
+already held for the same event/target in any run or model is also suppressed
+unless ``--allow-existing-buys`` is given for independent research. Run
 ``collect.py`` and ``predict_brackets.py --persist`` first; this script only
 evaluates the persisted run.
 
@@ -79,15 +79,14 @@ def _prior_buy_event_keys(
     store: PostgresStore,
     *,
     target_date: date,
-    model: str,
     run_id: int,
     config_hash: str,
 ) -> set[str]:
-    """Return event keys already held by this model for the target date.
+    """Return event keys already held for the target date.
 
     Identical rows from the same run/config are excluded: those are idempotent
-    reruns, not a second exposure. Other runs, or a different config in this
-    run, must not open the same event twice.
+    reruns, not a second exposure. Other runs, models, or a different config
+    must not open the same event twice.
     """
     rows = store.conn.execute(
         """
@@ -99,10 +98,9 @@ def _prior_buy_event_keys(
         JOIN prediction_runs r ON r.run_id = d.run_id
         WHERE d.decision = 'BUY'
           AND r.target_date = %s
-          AND r.model = %s
           AND (d.run_id <> %s OR d.config_hash <> %s)
         """,
-        (target_date, model, run_id, config_hash),
+        (target_date, run_id, config_hash),
     ).fetchall()
     return {str(row[0]) for row in rows}
 
@@ -176,7 +174,7 @@ def main() -> int:
         "--allow-existing-buys",
         action="store_true",
         help=(
-            "do not suppress a BUY already held by the same model/target; "
+            "do not suppress a BUY already held for the target; "
             "use for independent A/B research, not for the paper portfolio"
         ),
     )
@@ -422,7 +420,6 @@ def main() -> int:
             else _prior_buy_event_keys(
                 store,
                 target_date=target_date,
-                model=model,
                 run_id=run_id,
                 config_hash=config_hash,
             )

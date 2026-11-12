@@ -33,6 +33,52 @@ CORE_TABLES = (
     "model_versions",
 )
 
+# One BUY per event: a realized decision wins over an open duplicate, then the
+# earliest decision. Keep this aligned with PostgresStore.shadow_portfolio().
+_SHADOW_CHOSEN_CTE = """
+    WITH candidates AS (
+        SELECT
+            d.decision_id,
+            r.target_date,
+            r.model,
+            r.model_version,
+            d.station_id,
+            d.statistic,
+            d.event_id,
+            d.bracket_label,
+            d.outcome,
+            d.fill_shares,
+            d.fill_average_price,
+            d.fill_notional,
+            d.fill_fee,
+            d.pnl,
+            d.best_ask,
+            d.probability_lcb,
+            d.net_edge,
+            d.book_observed_at,
+            d.created_at,
+            d.settled_at,
+            coalesce(
+                d.event_id,
+                d.station_id || '|' || d.statistic || '|' || r.target_date::text
+            ) AS event_key,
+            CASE
+                WHEN d.settled_at IS NOT NULL
+                 AND d.pnl IS NOT NULL
+                THEN 1 ELSE 0
+            END AS realized
+        FROM shadow_decisions d
+        JOIN prediction_runs r ON r.run_id = d.run_id
+        WHERE d.decision = 'BUY'
+    ),
+    chosen AS (
+        SELECT DISTINCT ON (event_key)
+            *
+        FROM candidates
+        ORDER BY event_key, realized DESC, decision_id
+    )
+"""
+
 
 def _utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -245,22 +291,23 @@ class AdminStore:
     def paper_summary(self) -> dict[str, Any]:
         row = (
             self._one(
-                """
+                _SHADOW_CHOSEN_CTE
+                + """
             SELECT
-              count(*) AS total,
-              count(*) FILTER (WHERE decision = 'BUY') AS buys,
-              count(*) FILTER (WHERE decision = 'BUY' AND outcome IS NULL) AS open_buys,
-              count(*) FILTER (WHERE decision = 'BUY' AND outcome IS NOT NULL) AS settled_buys,
-              count(*) FILTER (WHERE decision = 'BUY' AND outcome IS TRUE) AS wins,
-              count(*) FILTER (WHERE decision = 'BUY' AND outcome IS FALSE) AS losses,
-              coalesce(sum(fill_notional) FILTER (WHERE decision = 'BUY'), 0) AS cost,
-              coalesce(sum(fill_fee) FILTER (WHERE decision = 'BUY'), 0) AS fees,
-              coalesce(sum(pnl) FILTER (WHERE decision = 'BUY'), 0) AS pnl,
+              (SELECT count(*) FROM shadow_decisions) AS total,
+              count(*) AS buys,
+              count(*) FILTER (WHERE outcome IS NULL) AS open_buys,
+              count(*) FILTER (WHERE outcome IS NOT NULL) AS settled_buys,
+              count(*) FILTER (WHERE outcome IS TRUE) AS wins,
+              count(*) FILTER (WHERE outcome IS FALSE) AS losses,
+              coalesce(sum(fill_notional), 0) AS cost,
+              coalesce(sum(fill_fee), 0) AS fees,
+              coalesce(sum(pnl), 0) AS pnl,
               coalesce(
-                sum(fill_notional) FILTER (WHERE decision = 'BUY' AND outcome IS NULL),
+                sum(fill_notional) FILTER (WHERE outcome IS NULL),
                 0
               ) AS open_notional
-            FROM shadow_decisions
+            FROM chosen
             """,
             )
             or {}
@@ -272,25 +319,26 @@ class AdminStore:
 
     def open_positions(self) -> list[dict[str, Any]]:
         return self._rows(
-            """
-            SELECT d.decision_id, d.station_id, d.statistic, d.bracket_label,
-                   d.fill_shares, d.fill_average_price, d.fill_notional,
-                   d.net_edge, d.book_observed_at,
-                   r.target_date, r.model_version
-            FROM shadow_decisions d
-            JOIN prediction_runs r ON r.run_id = d.run_id
-            WHERE d.decision = 'BUY' AND d.outcome IS NULL
-            ORDER BY r.target_date, d.station_id, d.statistic
+            _SHADOW_CHOSEN_CTE
+            + """
+            SELECT decision_id, station_id, statistic, bracket_label,
+                   fill_shares, fill_average_price, fill_notional,
+                   net_edge, book_observed_at,
+                   target_date, model_version
+            FROM chosen
+            WHERE realized = 0 AND outcome IS NULL
+            ORDER BY target_date, station_id, statistic
             LIMIT 60
             """,
         )
 
     def daily_pnl(self, limit: int = 14) -> dict[str, Any]:
         rows = self._rows(
-            """
+            _SHADOW_CHOSEN_CTE
+            + """
             SELECT date_trunc('day', settled_at) AS day, sum(pnl) AS pnl, count(*) AS n
-            FROM shadow_decisions
-            WHERE decision = 'BUY' AND pnl IS NOT NULL AND settled_at IS NOT NULL
+            FROM chosen
+            WHERE realized = 1 AND pnl IS NOT NULL AND settled_at IS NOT NULL
             GROUP BY 1
             ORDER BY 1 DESC
             LIMIT %s
@@ -303,13 +351,13 @@ class AdminStore:
 
     def paper_by_station(self) -> list[dict[str, Any]]:
         return self._rows(
-            """
+            _SHADOW_CHOSEN_CTE
+            + """
             SELECT station_id, count(*) AS buys,
                    count(*) FILTER (WHERE outcome IS NOT NULL) AS settled,
                    count(*) FILTER (WHERE outcome IS TRUE) AS wins,
                    coalesce(sum(pnl), 0) AS pnl
-            FROM shadow_decisions
-            WHERE decision = 'BUY'
+            FROM chosen
             GROUP BY station_id
             ORDER BY pnl DESC, station_id
             """,
