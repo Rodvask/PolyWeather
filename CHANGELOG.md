@@ -325,6 +325,9 @@ changes the forward lock.
 
 ### Fixed
 
+- Clean-checkout release verification: pytest now adds the repository root to
+  `sys.path`, so `uv run pytest` resolves the `scripts.*` modules used by the
+  test suite instead of relying on `python -m pytest` from the checkout.
 - During the v1→v2 overlap, `select_preferred_catalogs` now keeps exactly one
   ladder per station/date/statistic. V1 remains the fallback until V2 covers at
   least 25% of its markets with open two-sided Gamma books (minimum two); then
