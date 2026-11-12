@@ -807,37 +807,67 @@ class PostgresStore:
         contribute realized P&L. ``run_id`` is an optional filter for tests and
         single-run diagnostics; ``exclude_run_id`` omits the run being
         preflighted so its own hypothetical fills are not double-counted. Open
-        positions use the fill notional (not fee) to match the risk gate.
+        positions use the fill notional (not fee) to match the risk gate. The
+        portfolio keeps at most one decision per event: a realized decision
+        wins over an open duplicate, then the earliest decision.
         """
         if as_of.tzinfo is None:
             raise ValueError("as_of must be timezone-aware")
+        chosen = """
+            WITH candidates AS (
+                SELECT
+                    d.decision_id,
+                    r.target_date,
+                    d.station_id,
+                    d.statistic,
+                    d.event_id,
+                    d.fill_notional,
+                    d.settled_at,
+                    d.pnl,
+                    coalesce(
+                        d.event_id,
+                        d.station_id || '|' || d.statistic || '|' || r.target_date::text
+                    ) AS event_key
+                FROM shadow_decisions d
+                JOIN prediction_runs r ON r.run_id = d.run_id
+                WHERE d.decision = 'BUY'
+                  AND d.book_observed_at <= %s
+                  AND (%s::bigint IS NULL OR d.run_id = %s)
+                  AND (%s::bigint IS NULL OR d.run_id <> %s)
+            ),
+            chosen AS (
+                SELECT DISTINCT ON (event_key)
+                    *,
+                    CASE
+                        WHEN settled_at IS NOT NULL
+                         AND pnl IS NOT NULL
+                         AND settled_at <= %s
+                        THEN 1 ELSE 0
+                    END AS realized
+                FROM candidates
+                ORDER BY event_key, realized DESC, decision_id
+            )
+        """
         positions = self.conn.execute(
-            """
-            SELECT r.target_date, d.station_id, d.statistic, d.event_id, d.fill_notional
-            FROM shadow_decisions d
-            JOIN prediction_runs r ON r.run_id = d.run_id
-            WHERE d.decision = 'BUY'
-              AND d.book_observed_at <= %s
-              AND (d.settled_at IS NULL OR d.settled_at > %s)
-              AND (%s::bigint IS NULL OR d.run_id = %s)
-              AND (%s::bigint IS NULL OR d.run_id <> %s)
-            ORDER BY r.target_date, d.station_id, d.statistic,
-                     d.event_id NULLS LAST, d.decision_id
+            chosen
+            + """
+            SELECT target_date, station_id, statistic, event_id, fill_notional
+            FROM chosen
+            WHERE realized = 0
+            ORDER BY target_date, station_id, statistic,
+                     event_id NULLS LAST, decision_id
             """,
-            (as_of, as_of, run_id, run_id, exclude_run_id, exclude_run_id),
+            (as_of, run_id, run_id, exclude_run_id, exclude_run_id, as_of),
         ).fetchall()
         settled = self.conn.execute(
-            """
+            chosen
+            + """
             SELECT settled_at, pnl
-            FROM shadow_decisions
-            WHERE decision = 'BUY'
-              AND pnl IS NOT NULL
-              AND settled_at IS NOT NULL
-              AND settled_at <= %s
-              AND (%s::bigint IS NULL OR run_id = %s)
+            FROM chosen
+            WHERE realized = 1
             ORDER BY settled_at, decision_id
             """,
-            (as_of, run_id, run_id),
+            (as_of, run_id, run_id, exclude_run_id, exclude_run_id, as_of),
         ).fetchall()
         return (
             [

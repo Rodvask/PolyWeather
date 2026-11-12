@@ -604,6 +604,46 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             assert positions == []
             assert len(pnls) == 1
             assert pnls[0].pnl == pytest.approx(46.859)
+
+            duplicate_config = {**config, "variant": "duplicate"}
+            duplicate_run = replace(
+                run,
+                model_version="shadow-test-duplicate",
+                config_hash=payload_hash(duplicate_config),
+                config=duplicate_config,
+            )
+            duplicate_prediction = replace(
+                prediction,
+                market_id="market-shadow-duplicate",
+                yes_token="yes-shadow-duplicate",
+            )
+            duplicate_run_id = store.record_prediction_run(
+                duplicate_run,
+                [duplicate_prediction],
+            )
+            duplicate_prediction_id = store.conn.execute(
+                """
+                SELECT prediction_id FROM bracket_predictions
+                WHERE run_id = %s AND market_id = 'market-shadow-duplicate'
+                """,
+                (duplicate_run_id,),
+            ).fetchone()[0]
+            duplicate_decision = replace(
+                decision,
+                run_id=duplicate_run_id,
+                prediction_id=int(duplicate_prediction_id),
+                config_hash=payload_hash(duplicate_config),
+                config=duplicate_config,
+                market_id="market-shadow-duplicate",
+                yes_token="yes-shadow-duplicate",
+            )
+            assert store.record_shadow_decisions([duplicate_decision]) == 1
+            positions, pnls = store.shadow_portfolio(
+                as_of=datetime(2031, 1, 4, 12, tzinfo=UTC),
+            )
+            assert positions == []
+            assert len(pnls) == 1
+            assert pnls[0].pnl == pytest.approx(46.859)
         finally:
             store.conn.rollback()
 

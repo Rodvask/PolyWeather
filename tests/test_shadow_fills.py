@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from scripts.shadow_fills import _book_rejection_reason, _select_event_winners
+from scripts.shadow_fills import _book_rejection_reason, _select_event_winners, _suppress_prior_buys
 
 
 def test_select_event_winners_keeps_best_buy_per_event() -> None:
@@ -101,3 +101,18 @@ def test_select_event_winners_ignores_events_without_buy() -> None:
 
     assert _select_event_winners(decisions) == 0
     assert all(record["decision"] == "NO_EDGE" for record in decisions)
+
+
+def test_suppress_prior_buys_blocks_only_already_held_events() -> None:
+    decisions: list[dict[str, object]] = [
+        {"event_key": "held", "decision": "BUY"},
+        {"event_key": "new", "decision": "BUY"},
+        {"event_key": "held", "decision": "NO_EDGE"},
+    ]
+
+    assert _suppress_prior_buys(decisions, {"held"}) == 1
+    assert [record["decision"] for record in decisions] == [
+        "DUPLICATE_EVENT",
+        "BUY",
+        "NO_EDGE",
+    ]

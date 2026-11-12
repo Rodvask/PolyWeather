@@ -4,7 +4,9 @@
 This does not place orders. It walks the stored ask ladder for each bracket,
 applies the documented taker fee, and reports whether the lower-bound edge
 survives the executable fill. Only the best executable bracket per event is
-kept as ``BUY``; correlated alternatives are marked ``DUPLICATE_EVENT``. Run
+kept as ``BUY``; correlated alternatives are marked ``DUPLICATE_EVENT``. A BUY
+already held by the same model/target in another run is also suppressed unless
+``--allow-existing-buys`` is given for independent research. Run
 ``collect.py`` and ``predict_brackets.py --persist`` first; this script only
 evaluates the persisted run.
 
@@ -18,7 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from polyweather.domain.shadow import ShadowDecision
@@ -53,6 +55,56 @@ def _select_event_winners(decisions: list[dict[str, object]]) -> int:
                 record["decision"] = "DUPLICATE_EVENT"
         winners += 1
     return winners
+
+
+def _suppress_prior_buys(
+    decisions: list[dict[str, object]],
+    prior_event_keys: set[str],
+) -> int:
+    """Mark new BUYs for already-held events as duplicates.
+
+    The one-YES-per-event rule must hold across repeated cycles, not only
+    inside one run. A forced refresh for the same target/model must not add a
+    second exposure for an event that already has a BUY.
+    """
+    suppressed = 0
+    for record in decisions:
+        if record["decision"] == "BUY" and record["event_key"] in prior_event_keys:
+            record["decision"] = "DUPLICATE_EVENT"
+            suppressed += 1
+    return suppressed
+
+
+def _prior_buy_event_keys(
+    store: PostgresStore,
+    *,
+    target_date: date,
+    model: str,
+    run_id: int,
+    config_hash: str,
+) -> set[str]:
+    """Return event keys already held by this model for the target date.
+
+    Identical rows from the same run/config are excluded: those are idempotent
+    reruns, not a second exposure. Other runs, or a different config in this
+    run, must not open the same event twice.
+    """
+    rows = store.conn.execute(
+        """
+        SELECT DISTINCT coalesce(
+            d.event_id,
+            d.station_id || '|' || d.statistic || '|' || r.target_date::text
+        )
+        FROM shadow_decisions d
+        JOIN prediction_runs r ON r.run_id = d.run_id
+        WHERE d.decision = 'BUY'
+          AND r.target_date = %s
+          AND r.model = %s
+          AND (d.run_id <> %s OR d.config_hash <> %s)
+        """,
+        (target_date, model, run_id, config_hash),
+    ).fetchall()
+    return {str(row[0]) for row in rows}
 
 
 def _book_rejection_reason(
@@ -121,6 +173,14 @@ def main() -> int:
         help="append decisions to shadow_decisions (idempotent per run/config)",
     )
     parser.add_argument(
+        "--allow-existing-buys",
+        action="store_true",
+        help=(
+            "do not suppress a BUY already held by the same model/target; "
+            "use for independent A/B research, not for the paper portfolio"
+        ),
+    )
+    parser.add_argument(
         "--json-out",
         type=Path,
         default=None,
@@ -168,6 +228,7 @@ def main() -> int:
         "max_depth_fraction": policy.max_depth_fraction,
         "max_impact_ticks": policy.max_impact_ticks,
         "statistics": sorted(statistics),
+        "allow_existing_buys": args.allow_existing_buys,
     }
     config_hash = payload_hash(config)
 
@@ -355,6 +416,19 @@ def main() -> int:
             decisions.append(record)
 
         buys = _select_event_winners(decisions)
+        prior_buy_events = (
+            set()
+            if args.allow_existing_buys
+            else _prior_buy_event_keys(
+                store,
+                target_date=target_date,
+                model=model,
+                run_id=run_id,
+                config_hash=config_hash,
+            )
+        )
+        cross_run_duplicates = _suppress_prior_buys(decisions, prior_buy_events)
+        buys -= cross_run_duplicates
         duplicate_brackets = sum(
             1 for record in decisions if record["decision"] == "DUPLICATE_EVENT"
         )
@@ -419,7 +493,8 @@ def main() -> int:
         f"market_not_accepting={rejected_books['market_not_accepting']} "
         f"wide_spread={rejected_books['wide_spread']} "
         f"no_fill={no_fill} buys={buys} "
-        f"duplicate_brackets={duplicate_brackets} persisted={persisted} "
+        f"duplicate_brackets={duplicate_brackets} "
+        f"cross_run_duplicates={cross_run_duplicates} persisted={persisted} "
         f"notional={total_notional:.4f} fee={total_fee:.4f}",
     )
     if args.json_out is not None:
@@ -437,6 +512,7 @@ def main() -> int:
                     "persisted": persisted,
                     "executable_books": executable_books,
                     "rejected_books": rejected_books,
+                    "cross_run_duplicates": cross_run_duplicates,
                     "decisions": decisions,
                 },
                 indent=2,
