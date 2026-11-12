@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Added
 
+- Admin console delivery: HTTP responses over 1 KiB are gzip-compressed, and the
+  five dashboard routes are lazy-loaded into separate chunks. The initial JS is
+  now 370 KB (115 KB gzip); Overview, Models, Paper, Data and Ops load on demand.
+  Verified at a 390 px viewport with no horizontal page overflow.
 - Admin integration tests now execute `AdminStore` against Postgres and hit every
   read endpoint through FastAPI, so SQL and JSON contracts are covered in CI rather
   than only the fake-store unit tests.

@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 
 from polyweather.admin.config import AdminConfig
 from polyweather.admin.security import AdminAuth
@@ -81,6 +82,7 @@ def create_app(
     )
     app.state.config = config
     app.state.auth = auth
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.state.started_at = datetime.now(UTC)
     app.state.login_failures: dict[str, list[float]] = {}
 

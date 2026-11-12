@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
+import { LoadingPage } from "@/components/ui";
 
 const nav = [
   { href: "/", label: "Overview", id: "overview" },
@@ -259,7 +260,9 @@ export function AppShell() {
             </div>
           </header>
           <main className="content">
-            <Outlet />
+            <Suspense fallback={<LoadingPage cards={4} />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
       </div>

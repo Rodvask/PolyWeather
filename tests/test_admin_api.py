@@ -239,3 +239,19 @@ def test_readyz_reports_database_failure(
     response = client.get("/readyz")
     assert response.status_code == 503
     assert response.json()["status"] == "unavailable"
+
+
+def test_spa_assets_are_gzipped(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    app_config: AdminConfig,
+) -> None:
+    index = tmp_path / "index.html"
+    index.write_text("<html>" + ("spa " * 1000) + "</html>")
+    monkeypatch.setattr(admin_app, "WEB_DIST", tmp_path)
+    app = create_app(app_config, store_factory=FakeStore)
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/login", json={"password": "test-password"})
+        response = client.get("/models", headers={"Accept-Encoding": "gzip"})
+        assert response.status_code == 200
+        assert response.headers["content-encoding"] == "gzip"

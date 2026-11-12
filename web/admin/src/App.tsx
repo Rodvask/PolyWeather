@@ -1,3 +1,4 @@
+import { lazy } from "react";
 import {
   createBrowserRouter,
   isRouteErrorResponse,
@@ -5,12 +6,23 @@ import {
   useRouteError,
 } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
-import { DataPage } from "@/pages/DataPage";
 import { LoginPage } from "@/pages/Login";
-import { ModelsPage } from "@/pages/Models";
-import { OpsPage } from "@/pages/Ops";
-import { OverviewPage } from "@/pages/Overview";
-import { PaperPage } from "@/pages/Paper";
+
+const OverviewPage = lazy(() =>
+  import("@/pages/Overview").then((module) => ({ default: module.OverviewPage })),
+);
+const ModelsPage = lazy(() =>
+  import("@/pages/Models").then((module) => ({ default: module.ModelsPage })),
+);
+const PaperPage = lazy(() =>
+  import("@/pages/Paper").then((module) => ({ default: module.PaperPage })),
+);
+const DataPage = lazy(() =>
+  import("@/pages/DataPage").then((module) => ({ default: module.DataPage })),
+);
+const OpsPage = lazy(() =>
+  import("@/pages/Ops").then((module) => ({ default: module.OpsPage })),
+);
 
 function RouteErrorPage() {
   const error = useRouteError();
