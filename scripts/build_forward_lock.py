@@ -16,7 +16,7 @@ import os
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from polyweather.models.artifacts import NOWCAST_MODEL_FAMILY
+from polyweather.models.artifacts import NOWCAST_MODEL_FAMILY, resolve_artifact_path
 from polyweather.models.evaluation import FORWARD_TEST_START
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
@@ -90,7 +90,7 @@ def main() -> int:
                 f"data_cutoff={data_cutoff} >= start={args.start}",
             )
             return 1
-        path = Path(str(artifact_path))
+        path = resolve_artifact_path(artifact_path)
         if not path.is_file():
             print(f"artifact missing for {model_version}: {path}")
             return 1

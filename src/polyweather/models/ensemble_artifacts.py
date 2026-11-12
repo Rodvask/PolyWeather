@@ -14,7 +14,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from polyweather.models.artifacts import ModelArtifact, load_model_artifact
+from polyweather.models.artifacts import (
+    ModelArtifact,
+    load_model_artifact,
+    resolve_artifact_path,
+)
 
 ENSEMBLE_ARTIFACT_SCHEMA = 1
 ENSEMBLE_MODEL_FAMILY = "equal_weight_residual_ensemble"
@@ -152,7 +156,7 @@ def load_ensemble_artifact(path: str | Path) -> EnsembleArtifact:
         raise ValueError("ensemble config data_cutoff does not match the bundle")
     components: list[ComponentArtifact] = []
     for item in payload.get("components", []):
-        component_path = Path(str(item["artifact_path"]))
+        component_path = resolve_artifact_path(item["artifact_path"])
         if not component_path.is_absolute():
             component_path = source.parent / component_path
         artifact = load_model_artifact(component_path)

@@ -1,0 +1,33 @@
+# PolyWeather one-shot jobs. Long-running work lives in supervisord.conf.
+# Times are UTC; the container also sets TZ=UTC.
+CRON_TZ=UTC
+PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin
+
+# Intraday nowcast, every 10 minutes (systemd: OnBootSec=5min + 10min).
+*/10 * * * * cd /app && /app/.venv/bin/python scripts/nowcast_intraday.py --once
+
+# Operations dashboard and freshness checks.
+*/15 * * * * cd /app && /app/.venv/bin/python scripts/ops_dashboard.py --hours 24
+*/5  * * * * cd /app && /app/.venv/bin/python scripts/healthcheck.py
+*/15 * * * * cd /app && /app/.venv/bin/python scripts/audit_forward_predictions.py --record-health
+
+# IEM + settlement labels: early runs are provisional; 09:15/09:45 are retries.
+15 6  * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
+15 7  * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
+15 8  * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
+45 8  * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
+15 9  * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
+45 9  * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
+10 13 * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
+
+# Forward scoring: refresh METAR first; failure is non-fatal, like ExecStartPre=-.
+0  9  * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
+30 9  * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
+0  10 * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
+40 13 * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
+40 14 * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
+
+# Price history, drift snapshot and weekly challenger evaluation.
+20 9,21 * * * cd /app && /app/.venv/bin/python scripts/backfill_prices.py
+0  14 * * * cd /app && /app/.venv/bin/python scripts/drift_report.py --start 2025-01-01 --json-out /app/artifacts/drift/latest.json --persist
+0  16 * * 1 cd /app && /app/.venv/bin/python scripts/challenger_weekly.py

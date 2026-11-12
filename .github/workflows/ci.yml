@@ -49,3 +49,21 @@ jobs:
 
       - name: Test
         run: .venv/bin/python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build runtime image
+        run: docker build -t polyweather:ci .
+
+      - name: Import smoke test
+        run: >-
+          docker run --rm --entrypoint python polyweather:ci
+          -c "import polyweather, nautilus_trader; print(polyweather.__file__, nautilus_trader.__version__)"
+
+      - name: Validate scheduler crontab
+        run: docker run --rm --entrypoint supercronic polyweather:ci -test /etc/polyweather/crontab

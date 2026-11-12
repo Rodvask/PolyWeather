@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -23,6 +24,42 @@ ARTIFACT_SCHEMA = 1
 MODEL_FAMILY = "empirical_residual_baseline"
 NOWCAST_MODEL_FAMILY = "metar_nowcast_empirical_residual"
 MODEL_FAMILIES = frozenset({MODEL_FAMILY, NOWCAST_MODEL_FAMILY})
+
+
+def resolve_artifact_path(value: str | Path) -> Path:
+    """Resolve a registry path that may have been created in another root.
+
+    Artifacts registered by a host install store absolute paths such as
+    ``/home/user/PolyWeather/artifacts/models/x.json``. In a container the
+    same file lives under ``/app/artifacts``. If the stored path is missing,
+    preserve the suffix after ``artifacts`` (or the basename as a last resort)
+    under ``ARTIFACTS_DIR``. A future path is returned unchanged so the caller
+    can report the actual missing location.
+    """
+    path = Path(value)
+    if path.is_file():
+        return path
+    root = Path(os.environ.get("ARTIFACTS_DIR", "artifacts"))
+    if path.is_absolute():
+        parts = path.parts
+        if "artifacts" in parts:
+            index = len(parts) - 1 - parts[::-1].index("artifacts")
+            candidate = root.joinpath(*parts[index + 1 :])
+            if candidate.is_file():
+                return candidate
+    else:
+        parts = path.parts
+        candidate = (
+            root.joinpath(*parts[1:])
+            if parts and parts[0] == "artifacts"
+            else root / path
+        )
+        if candidate.is_file():
+            return candidate
+    candidate = root / path.name
+    if candidate.is_file():
+        return candidate
+    return path
 
 
 @dataclass(frozen=True, slots=True)

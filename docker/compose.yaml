@@ -3,19 +3,57 @@ services:
     image: postgres:16-alpine
     container_name: polyweather-db
     environment:
-      POSTGRES_USER: polyweather
-      POSTGRES_PASSWORD: polyweather
-      POSTGRES_DB: polyweather
+      POSTGRES_USER: ${POSTGRES_USER:-polyweather}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-polyweather}
+      POSTGRES_DB: ${POSTGRES_DB:-polyweather}
     ports:
-      - "5433:5432"
+      # Local tools/systemd use 5433; do not expose the database publicly.
+      - "127.0.0.1:5433:5432"
     volumes:
       - polyweather_pg:/var/lib/postgresql/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U polyweather -d polyweather"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 2s
       timeout: 3s
       retries: 20
+      start_period: 10s
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: polyweather:local
+    container_name: polyweather-app
+    env_file:
+      - ../.env
+    environment:
+      # The app always talks to the compose database unless DOCKER_DATABASE_URL
+      # explicitly points at an external Postgres.
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://polyweather:polyweather@db:5432/polyweather}
+      ARTIFACTS_DIR: /app/artifacts
+      TZ: UTC
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - polyweather_artifacts:/app/artifacts
+      - polyweather_runtime:/app/.runtime
+    restart: unless-stopped
+    stop_grace_period: 90s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "--no-alert", "--json"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 5m
 
 volumes:
   polyweather_pg:
+  polyweather_artifacts:
+  polyweather_runtime:

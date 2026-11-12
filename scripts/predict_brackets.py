@@ -19,6 +19,7 @@ from polyweather.models.artifacts import (
     NOWCAST_MODEL_FAMILY,
     ModelArtifact,
     load_model_artifact,
+    resolve_artifact_path,
 )
 from polyweather.models.baseline import EmpiricalResidualModel, NoResidualsError, fit_residuals
 from polyweather.models.ensemble import combine_probability_bounds
@@ -105,7 +106,7 @@ def _champion_for(
             f"multiple champions for lead={lead}: {versions}; pass --champion-family",
         )
     version, model_family, artifact_path, config = rows[0]
-    return str(version), str(model_family), Path(str(artifact_path)), dict(config)
+    return str(version), str(model_family), resolve_artifact_path(artifact_path), dict(config)
 
 
 def main() -> int:

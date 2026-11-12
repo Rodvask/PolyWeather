@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from polyweather.domain.stations import StationSpec, initial_stations
+from polyweather.models.artifacts import resolve_artifact_path
 from polyweather.models.evaluation import local_decision_cutoff
 from polyweather.storage.postgres import PostgresStore
 
@@ -135,7 +136,7 @@ def _latest_artifact(
     if not row:
         return None
     model_version, artifact_path, config = row
-    path = Path(str(artifact_path))
+    path = resolve_artifact_path(artifact_path)
     if not path.is_file():
         log.error("registered nowcast artifact is missing: %s", path)
         return None

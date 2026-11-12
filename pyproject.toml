@@ -18,6 +18,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Process supervisor for the single-container Docker app image. It is not
+# needed for local/systemd deployments.
+docker = ["supervisor>=4.3"]
 dev = [
   "pytest>=8",
   "pytest-asyncio>=0.24",

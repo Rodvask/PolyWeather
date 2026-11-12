@@ -1,19 +1,22 @@
 SHELL := /bin/bash
 PY := .venv/bin/python
-COMPOSE := docker compose -f docker/compose.yaml
+COMPOSE := docker compose --env-file .env -f docker/compose.yaml
 LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative health services status stop restart verify-units test lint format check logs down docker-logs
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative markouts health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate
 
 help:
 	@printf '%s\n' \
 	  'PolyWeather targets:' \
 	  '  make setup      Install dependencies, start Postgres, apply migrations' \
 	  '  make start      Linux: setup + install/enable systemd automation' \
-	  '  make db         Start the local Postgres container' \
-	  '  make up         Start Postgres and print the next step' \
+	  '  make docker-up  Build and start the complete Docker app + Postgres stack' \
+	  '  make docker-logs Follow app and database logs' \
+	  '  make docker-health Check app freshness inside the container' \
+	  '  make db         Start only the local Postgres container (development)' \
+	  '  make up         Start Postgres and print the next step (development)' \
 	  '  make migrate    Apply pending database migrations' \
 	  '  make run        Run all public-data collectors in the foreground' \
 	  '  make collect    Run one collector cycle and exit' \
@@ -24,6 +27,7 @@ help:
 	  '  make gate       Evaluate all Gate G1 criteria' \
 	  '  make dashboard  Render the static operations dashboard' \
 	  '  make relative   Rank YES_k + NO_j pairs for RUN_ID=<id>' \
+	  '  make markouts   Report 1/5/60m post-fill markouts (ARGS for options)' \
 	  '  make health     Check freshness (after the first collection cycle)' \
 	  '  make services   Install and enable the Linux systemd automation target' \
 	  '  make status     Show the automation target, timers and health' \
@@ -35,7 +39,7 @@ help:
 	  '  make format     Format the code with ruff' \
 	  '  make check      Run lint and tests' \
 	  '  make logs       Follow the main systemd services' \
-	  '  make down       Stop the local Postgres container'
+	  '  make down       Stop the Docker app + Postgres stack (volumes are kept)' \
 
 setup:
 	./scripts/setup.sh
@@ -44,6 +48,24 @@ install: setup
 
 start: setup services
 	@printf '%s\n' 'PolyWeather is running under systemd. Check `make health` after the first collector/scheduler cycle.'
+
+docker-up:
+	$(COMPOSE) up -d --build
+
+docker-build:
+	$(COMPOSE) build
+
+docker-down:
+	$(COMPOSE) down
+
+docker-health:
+	$(COMPOSE) exec app python scripts/healthcheck.py --no-alert
+
+docker-shell:
+	$(COMPOSE) exec app sh
+
+docker-migrate:
+	$(COMPOSE) exec app python scripts/migrate.py
 
 db:
 	$(COMPOSE) up -d db
@@ -123,4 +145,4 @@ down:
 	$(COMPOSE) down
 
 docker-logs:
-	$(COMPOSE) logs -f db
+	$(COMPOSE) logs -f app db

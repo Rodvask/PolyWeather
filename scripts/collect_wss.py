@@ -6,7 +6,7 @@ normalizes its ticks and a background writer batches them into Postgres so the
 market-data callbacks never block on database I/O.
 
 Example:
-    docker compose -f docker/compose.yaml up -d
+    docker compose --env-file .env -f docker/compose.yaml up -d
     .venv/bin/python scripts/collect_wss.py --seconds 30
 """
 

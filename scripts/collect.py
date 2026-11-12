@@ -2,7 +2,7 @@
 """Collect a point-in-time Gamma catalog and shortlist CLOB books.
 
 Example:
-    docker compose -f docker/compose.yaml up -d
+    docker compose --env-file .env -f docker/compose.yaml up -d
     .venv/bin/python scripts/collect.py
 """
 

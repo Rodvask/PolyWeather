@@ -25,6 +25,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from polyweather.models.artifacts import resolve_artifact_path
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,7 +82,7 @@ def _registered_version(
     model_version, status, family, lead_days, artifact_path, artifact_sha256 = row
     if lead_days is None:
         raise PromotionError(f"{model_version} has no config lead_days")
-    path = Path(str(artifact_path))
+    path = resolve_artifact_path(artifact_path)
     if not path.is_file():
         raise PromotionError(f"artifact is missing for {model_version}: {path}")
     actual = _artifact_sha256(path)
