@@ -6,35 +6,62 @@ Research and execution bot for Polymarket daily temperature markets, built on Na
 
 ## Quick start
 
-Requirements: Git, Docker with Compose, Python 3.13-3.14 and, optionally, [`uv`](https://docs.astral.sh/uv/). The setup uses `venv` + `pip` if `uv` is not installed. Timer automation uses user systemd on Linux; it requires neither `sudo` nor trading keys.
+Requirements: Git and Docker with Compose for the recommended deployment. Python 3.13-3.14 is only needed for local development or user-systemd timers; the container includes its own Python and dependencies.
 
 ```bash
 git clone https://github.com/Rodvask/PolyWeather.git
 cd PolyWeather
 cp .env.example .env
 
-# Linux: installation + Postgres + systemd timers
-make start
+# Recommended: build and start the complete stack (app + Postgres)
+make docker-up
+# Equivalent without make:
+# docker compose --env-file .env -f docker/compose.yaml up -d --build
 
 # Let the first collectors and schedulers cycle run (a few minutes);
 # then check freshness:
-make health
+make docker-health
+```
 
-# macOS / without systemd: installation and manual run
-# make setup
-# make run
+`make docker-up` builds the image and starts only two containers: `polyweather-app` and `polyweather-db`. The `app` container applies migrations, then supervises the collector, WSS, shadow scheduler and the cron jobs. No Python, `uv`, systemd or Rust toolchain is installed on the host. Follow logs with `make docker-logs`; stop with `make docker-down`.
+
+The artifact volume starts empty. If you are moving an existing local database into Docker, after the stack is up copy its registered artifacts into the running app container:
+
+```bash
+docker compose --env-file .env -f docker/compose.yaml cp ./artifacts/. app:/app/artifacts/
+# `cp` runs as root; make the copied tree writable by the runtime user once.
+docker compose --env-file .env -f docker/compose.yaml run --rm --user root --cap-add CHOWN \
+  --entrypoint chown app -R polyweather:polyweather /app/artifacts /app/.runtime
+```
+
+Artifact paths written by a host install are resolved under the container's `ARTIFACTS_DIR` (`/app/artifacts`), so the registry does not need rewriting. A fresh named volume is created with the runtime user's ownership by the image; the `chown` step is only for imported artifacts.
+
+```bash
+# Local Python and manual collectors (development/optional)
+make setup
+make run
+
+# Linux: local Python + Postgres + user-systemd timers (alternative)
+make start
 ```
 
 `make setup` is idempotent: it creates `.env` if missing, starts Postgres on `127.0.0.1:5433`, installs dependencies and applies migrations. It does not overwrite an existing `.env` or place live orders. `uv.lock` is versioned so that installation with `uv` is reproducible. `make services` is only needed on Linux; without systemd, use `make run` and the operation commands in this README. On Linux, `make start` is equivalent to `make setup` + `make services`.
 
+`make markouts` is read-only. For each persisted shadow BUY it takes the latest quote after entry that is no more than five minutes before entry + 1/5/60 minutes, reports the gross mid move, the net executable-bid move after the recorded entry fee (exit fee not modeled), and the quote lag. A positive value means the YES price rose after the fill; a negative value is adverse selection. Missing quotes are counted per horizon, not imputed.
+
 | Command | Use |
 |---|---|
-| `make setup` | Full local installation |
+| `make docker-up` | Build and start the complete Docker app + Postgres stack |
+| `make docker-logs` | Follow app and database logs |
+| `make docker-health` | Check freshness inside the running app container |
+| `make docker-down` | Stop the Docker stack (volumes are kept) |
+| `make setup` | Full local Python installation |
 | `make services` | Installs and enables Postgres and the systemd timers |
 | `make health` | Checks freshness once the collectors/schedulers have run |
 | `make dashboard` | Renders the static operations dashboard (HTML + JSON) |
 | `make gate` | Evaluates every Gate G1 criterion from persisted data |
 | `make relative RUN_ID=<id>` | Ranks read-only `YES_k + NO_j` relative-value pairs at the station cutoff |
+| `make markouts ARGS="--start 2026-11-10"` | Reports 1/5/60-minute post-fill markouts for shadow BUYs |
 | `make run` | Collectors in the foreground |
 | `make nowcast` / `make shadow` | One manual tick of nowcast/shadow cycle |
 | `make status` | Automation target, timers and current data health |
@@ -113,7 +140,8 @@ The golden rule: **if the model does not beat the market out of sample, it does 
 | Alerts | `healthcheck.py` sends to `ALERT_WEBHOOK_URL` a JSON with `text` (Slack) and `content` (Discord); it dedupes by `source:severity`, reminds every 900 s and sends one recovery notification. If reading Postgres fails it generates a synthetic critical alert `database:critical` before exiting 2. State in `.runtime/health_alert.json`; `--webhook-url`, `--alert-cooldown`, `--alert-state`, `--no-alert`. If the webhook fails with healthy health, it exits 2; if there are already criticals, it keeps 1. It does not contact venues. |
 | Ensemble forecasts | Open-Meteo ensemble: 10 runs (5 stations × GFS/ECMWF), 29,520 hourly values; GFS 31 members, ECMWF 51; `run_time=NULL` (the endpoint does not expose the cycle), `fetched_at` (reception time) as conservative vintage; dedupe by content hash (an identical run inserts 0; a forecast update inserts a new run); `scripts/collect_forecasts.py` |
 | Previous runs | 263,616 valid rows: 245,296 GFS/ECMWF/ICON (5 shortlist × leads 1-7 × highest/lowest 204,420 + KBKF 40,876, 2024-01-19→2026-11-16), **NBM** 7,880 (7,630 lead1 history rows from 2024-10-08→2026-11-09 plus 250 forward rows for leads 1-7 from `collect_previous.py`), and **persistence** 10,440 derived rows (5 shortlist × 2 statistics × 1,044 target days, 2024-01-02→2026-11-10); 77 future rows with a non-elapsed issue-date removed; aggregated to local maximum/minimum, the time of day is not stored; `scripts/backfill_previous.py`, `scripts/collect_previous.py` and `scripts/build_persistence_baseline.py` |
-| Shadow report | `scripts/shadow_report.py` aggregates `shadow_decisions` per decision/station/date: BUY, `NO_EDGE`, `DUPLICATE_EVENT`, cost, fees, P&L, ROI only on settled BUY, win rate and average net edge; it separates unresolved BUY. Current smoke: 6 decisions target 2026-11-10 (1 BUY KMIA, 5 `NO_EDGE`), 0 settled. `--json`, `--start/--end`; it does not place orders. |
+| Shadow report | `scripts/shadow_report.py` aggregates `shadow_decisions` per decision/station/date: BUY, `NO_EDGE`, `DUPLICATE_EVENT`, cost, fees, P&L, ROI only on settled BUY, win rate and average net edge; it separates unresolved BUY. Current smoke 2026-11-10→12: **15 decisions** (6 BUY, 8 `NO_EDGE`, 1 `DUPLICATE_EVENT`), 7 settled (2 settled BUYs), 8 unresolved, 0 wins; settled cost 71.7071 and P&L -71.7071 (ROI -100%), fees 2.3965. `--json`, `--start/--end`; it does not place orders. |
+| Markout report | `scripts/markout_report.py` (`make markouts`) reads each persisted shadow BUY and the latest quote near entry + 1/5/60 min, then reports gross mid, net executable bid after the recorded entry fee (exit fee not modeled), return bps, win rate and quote lag; missing quotes are counted per horizon, never imputed. Live 2026-11-10→12 smoke: 6 BUYs, 2 with markouts, 4 quote rows; 1 m/5 m have 1 observation each and 60 m has 2, so these values are descriptive, not a selection-adverse conclusion. `--json`, `--horizons`, `--max-quote-gap-seconds`. |
 | Per-bracket prediction | Empirical residual baseline (bias + distribution by station/statistic/model/lead/month) emitted to live ladders: 10,260 GFS lead1 samples as of 2026-11-10, 130 groups; `scripts/predict_brackets.py`; by default it refits the baseline, and `--artifact` loads a registered JSON artifact; KLAX highest normalizes to 1 (the 3-decimal display can add up to 0.998) and uses the book mid only if it is <=900s (`--max-book-age-seconds`); an older book is persisted as `book_stale` without `edge`; the Gamma fallback has no timestamp and is persisted only as a price reference, without `edge`; Gamma prices with sum 2.56 in lowest are marked stale and generate no edge; `p_lcb`/`p_ucb` one-sided Wilson 95% bounds and conservative `edge_lcb` per bracket (they are not a joint interval) |
 | Inference persistence | `prediction_runs` + `bracket_predictions` (migrations 0008/0009/0011; 0011 requires a timestamp for `book`/`book_stale` in new rows and remains `NOT VALID` because of 8 legacy `book` rows without a timestamp, which the evaluator excludes); `scripts/predict_brackets.py --persist`; KLAX highest/lowest smoke target 2026-11-10: run_id=17, 22 rows, `data_cutoff=2026-11-09`, `model_version=residual-baseline-2026-11-09`, `artifact_sha256` in `features_hash` and `config`, probability sum 1.0 per ladder, 22 `features_hash`; 11 prices: 8 `book_stale` with timestamp and 0 edges, 3 `gamma` without timestamp and 0 edges, 11 without price; `max_book_age_seconds=900`; `as_of >=` all book timestamps; retry with the same `as_of` is idempotent; ensemble run 27 (KLAX target 2026-11-10, 22 rows) uses `model=ensemble`, 3 components in `config`, `features_hash` with `components`, and the same price rules; runs 28-32 cover target 2026-11-11 (110 rows) |
 | Model registry | `model_versions` (migration 0010) + canonical JSON artifact with `artifact_sha256`; `scripts/build_baseline_artifact.py --model-version residual-baseline-2026-11-09 --end 2026-11-09` registered 10,260 samples, 130 groups and sha `e1c8006d8bac…`; inference with `--artifact` verifies version, model, lead, cutoff `< target` and sha against the registry; the artifact stays in `artifacts/models/` (gitignored); `scripts/build_ensemble_artifact.py` registers bundles with the same schema: a single SHA covers the JSON that references the component SHAs; `predict_brackets --champion` consumes the champion by `(family, lead)` and dispatches to the corresponding loader; `daily_refresh` uses the ensemble champion per lead and falls back to the fresh bundle if it does not exist; forward evaluations are persisted in `model_evaluations` (migration 0016) |
@@ -180,8 +208,9 @@ The implemented base lives in `src/polyweather/`:
 - `domain/`: models, METAR parser, settlement, brackets, stations, slugs, event catalog and daily labels.
 - `data/`: Gamma/CLOB clients, METAR client (AWC), IEM ASOS archive, official NWS CLI client/parser, historical previous-runs, and ensemble forecast client/parser (Open-Meteo).
 - `models/`: empirical residual baseline corrected by bias, climatology, isotonic calibration, probability ensemble (average and conservative `p_lcb`/`p_ucb` combiner), reproducible JSON baseline artifacts and ensemble bundles, calibration metrics, one-sided Wilson intervals for `p_lcb`/`p_ucb`, evaluation helpers and scoring of persisted predictions.
+- `ops/`: read-only operations reports and health helpers, including shadow P&L and post-fill markouts.
 - `storage/`: migrations and append-only Postgres store (`event_snapshots`, `market_snapshots`, `book_snapshots`, `quote_ticks`, `trade_ticks`, `metar_reports`, `price_history`, `forecast_runs`, `forecast_values`, `previous_daily_forecasts`, `settlement_labels`, `prediction_runs`, `bracket_predictions`, `model_versions`, `model_evaluations`, `data_health`).
-- `scripts/`: smoke tests for discovery, Nautilus, WSS, forward WSS collector, settlement, PIT collectors, forecasts, official NWS CLI collector, IEM/labels/previous/prices backfill, baseline evaluation, walk-forward, multi-model ensemble, baseline/ensemble artifact build, orchestrated daily refresh, per-bracket prediction (baseline or ensemble), forward evaluation, challenger scorecard and gaps/liveness report.
+- `scripts/`: smoke tests for discovery, Nautilus, WSS, forward WSS collector, settlement, PIT collectors, forecasts, official NWS CLI collector, IEM/labels/previous/prices backfill, baseline evaluation, walk-forward, multi-model ensemble, baseline/ensemble artifact build, orchestrated daily refresh, per-bracket prediction (baseline or ensemble), forward evaluation, challenger scorecard and gaps/liveness report, markout report.
 
 Commands:
 
@@ -189,7 +218,7 @@ Commands:
 uv sync --extra dev
 .venv/bin/python -m pytest -q
 .venv/bin/python -m ruff check .
-docker compose -f docker/compose.yaml up -d
+docker compose --env-file .env -f docker/compose.yaml up -d
 .venv/bin/python scripts/collect.py
 .venv/bin/python scripts/collect_metar.py
 .venv/bin/python scripts/collect_forecasts.py
@@ -231,6 +260,7 @@ docker compose -f docker/compose.yaml up -d
 .venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-10
 .venv/bin/python scripts/shadow_report.py
 .venv/bin/python scripts/shadow_report.py --json
+.venv/bin/python scripts/markout_report.py --start 2026-11-10 --end 2026-11-12 --horizons 1,5,60
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --dry-run
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2
 .venv/bin/python scripts/shadow_scheduler.py --once --dry-run
@@ -301,6 +331,55 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
 ```
 
 The local DB listens on `127.0.0.1:5433` (`polyweather/polyweather`); `scripts/collect.py` uses `DATABASE_URL` or that DSN by default. The storage integration tests only run if `TEST_DATABASE_URL` is defined; without it they are skipped.
+
+### Deployment with Docker
+
+The Compose file defines two containers: `app` and `db`. The `app` container runs migrations on startup and then supervises four processes:
+
+| Process | Command |
+|---|---|
+| collector | `scripts/collector_loop.py --cli-interval 3600` |
+| WSS | `scripts/collect_wss.py` (restarted every 6 h) |
+| shadow | `scripts/shadow_scheduler.py` |
+| scheduler | `supercronic` with the jobs below |
+
+| Cron job (UTC) | Command |
+|---|---|
+| every 10 min | `nowcast_intraday.py --once` |
+| every 15 min | `ops_dashboard.py --hours 24`, `audit_forward_predictions.py --record-health` |
+| every 5 min | `healthcheck.py` |
+| 06:15, 07:15, 08:15, 08:45, 09:15, 09:45, 13:10 | `backfill_iem.py --recent-days 3` + `backfill_labels.py --recent-days 3` |
+| 09:00, 09:30, 10:00, 13:40, 14:40 | `collect_metar.py` (non-fatal) + `forward_score.py` |
+| 09:20, 21:20 | `backfill_prices.py` |
+| 14:00 | `drift_report.py --persist` |
+| Monday 16:00 | `challenger_weekly.py` |
+
+```bash
+# Start/update everything
+docker compose --env-file .env -f docker/compose.yaml up -d --build
+
+# Status, logs, health, shell
+docker compose --env-file .env -f docker/compose.yaml ps
+docker compose --env-file .env -f docker/compose.yaml logs -f app db
+docker compose --env-file .env -f docker/compose.yaml exec app python scripts/healthcheck.py --no-alert
+docker compose --env-file .env -f docker/compose.yaml exec app sh
+
+# Stop; volumes (database and artifacts) are preserved
+docker compose --env-file .env -f docker/compose.yaml down
+# Delete the database and artifacts too (destructive)
+docker compose --env-file .env -f docker/compose.yaml down -v
+```
+
+The app uses `DOCKER_DATABASE_URL`; the host/systemd value `DATABASE_URL` is ignored by Compose. The default database credentials are `polyweather`/`polyweather`; change `POSTGRES_PASSWORD` and `DOCKER_DATABASE_URL` together. Postgres is published only on `127.0.0.1:5433` for local tools. Compose keeps data in the `polyweather_pg`, `polyweather_artifacts` and `polyweather_runtime` volumes (Docker prefixes them with the Compose project name).
+
+Backup the database with:
+
+```bash
+docker compose --env-file .env -f docker/compose.yaml exec -T db \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > polyweather.sql
+```
+
+Unlike systemd timers, the in-container scheduler does not replay missed jobs after downtime. The scripts are idempotent and the label/score jobs run several times per day; a missed one-shot waits for its next window. Use user systemd below if exact `Persistent=true` catch-up is required.
 
 ### Deployment with systemd (user)
 

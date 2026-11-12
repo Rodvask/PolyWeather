@@ -12,6 +12,21 @@ changes the forward lock.
 
 ### Added
 
+- One-command Docker Compose deployment: a single supervised `app` container
+  (collector, WSS, shadow scheduler and an in-container `supercronic` timer)
+  plus Postgres. The entrypoint applies migrations before starting supervisord,
+  so `docker compose --env-file .env -f docker/compose.yaml up -d --build` is
+  the only startup command. The runtime image contains no Rust or build toolchain; `supervisor`
+  is a `docker` extra in `pyproject.toml`. Compose is invoked with
+  `--env-file .env`, so the root `POSTGRES_*` and `DOCKER_DATABASE_URL` values
+  are honored during interpolation. Registry artifact paths are resolved
+  under `ARTIFACTS_DIR`, so a host database can be migrated by copying
+  `artifacts/` into the container volume without rewriting `model_versions`.
+- `scripts/markout_report.py` and `src/polyweather/ops/markouts.py` add
+  read-only 1/5/60-minute post-fill markouts for shadow BUYs. The report uses
+  the latest quote near each horizon and separates the gross mid move from the
+  net executable-bid move after the recorded entry fee (exit fee not modeled);
+  missing quotes are counted, not imputed. `make markouts` wraps the report.
 - Capital-path cost sensitivity for Gate G3: `--economic-stress` now includes
   `fee_plus_50` and `fill_minus_30`. The fee scenario increases each selected
   trade's fee by 50% and reduces P&L by the extra fee; the fill scenario

@@ -55,6 +55,22 @@ docker compose -f docker/compose.yaml exec db \
 - **Tests:** add focused tests for behavior, boundaries, and error paths. Do not
   pin incidental wording or duplicate existing coverage.
 
+## Commits
+
+Treat the commit as part of the change, not an afterthought. Before handing
+off:
+
+```bash
+make check
+git diff --check
+git status --short
+```
+
+Stage only files that belong to the change, use Conventional Commits
+(`feat(scope): ...`, `fix(scope): ...`, `docs: ...`), and leave the tree clean.
+If unrelated files were already dirty, do not include them; report them
+separately.
+
 ## Secrets
 
 Never commit `.env`, API keys, private keys, `artifacts/`, or `.runtime/`.
