@@ -1,0 +1,130 @@
+# Command reference
+
+All commands assume the repository root. Docker is the recommended runtime;
+the Python examples use the local `.venv` created by `make setup`.
+
+```bash
+uv sync --extra dev
+.venv/bin/python -m pytest -q
+.venv/bin/python -m ruff check .
+docker compose --env-file .env -f docker/compose.yaml up -d
+.venv/bin/python scripts/collect.py
+.venv/bin/python scripts/collect_metar.py
+.venv/bin/python scripts/collect_forecasts.py
+.venv/bin/python scripts/collect_previous.py
+.venv/bin/python scripts/backfill_iem.py --start 2024-01-01 --end 2026-11-10
+.venv/bin/python scripts/backfill_labels.py --start 2025-01-01
+.venv/bin/python scripts/backfill_iem.py --recent-days 3
+.venv/bin/python scripts/backfill_labels.py --recent-days 3
+.venv/bin/python scripts/backfill_previous.py --start 2024-01-01
+.venv/bin/python scripts/backfill_previous.py --models ncep_nbm_conus --leads 1 --start 2024-10-08 --end 2026-11-09
+.venv/bin/python scripts/build_persistence_baseline.py
+.venv/bin/python scripts/train_baseline.py --model gfs_seamless --lead 1
+.venv/bin/python scripts/build_baseline_artifact.py --model-version residual-baseline-2026-11-09 --end 2026-11-09
+.venv/bin/python scripts/build_ensemble_artifact.py --components artifacts/models/residual-baseline-2026-11-09.json artifacts/models/residual-ecmwf-2026-11-09.json artifacts/models/residual-icon-2026-11-09.json --model-version ensemble-equal-weight-2026-11-09
+.venv/bin/python scripts/walk_forward.py --model gfs_seamless --lead 1
+.venv/bin/python scripts/walk_forward.py --model gfs_seamless --lead 1 --label-pit --label-settle-hour-utc 14
+.venv/bin/python scripts/walk_forward_ensemble.py --models gfs_seamless ecmwf_ifs025 icon_seamless --lead 1
+.venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --model gfs_seamless --station KLAX
+.venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --model gfs_seamless --station KLAX --artifact artifacts/models/residual-baseline-2026-11-09.json --persist
+.venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --station KLAX --ensemble-artifact artifacts/models/ensemble-equal-weight-2026-11-09.json --persist
+.venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --station KLAX --nowcast-artifact artifacts/models/nowcast-gfs-15h-2026-11-09.json --nowcast-sources aviationweather,iem_asos --as-of 2026-11-10T23:30:00Z
+.venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --lead 1 --as-of 2026-11-10T23:30:00Z --station KLAX --nowcast-artifact artifacts/models/nowcast-gfs-15h-2026-11-09.json --nowcast-sources aviationweather,iem_asos --calibration-artifact artifacts/models/calibration-beta-nowcast-market-2026-11-08-highest-s050.json --market-blend-weight 0.5
+.venv/bin/python scripts/backfill_closed_events.py --start 2026-11-02 --end 2026-11-08 --cities los-angeles,houston,denver,seattle,miami --kinds highest --fidelity 15
+.venv/bin/python scripts/backfill_closed_events.py --discover --start 2025-01-01 --end 2025-12-31 --kinds highest --fidelity 15
+.venv/bin/python scripts/data_quality_report.py --start 2025-01-01 --end 2025-12-31 --json
+.venv/bin/python scripts/benchmark_closed.py --start 2026-11-02 --end 2026-11-08 --cutoff-hour 6
+.venv/bin/python scripts/benchmark_closed.py --start 2026-11-02 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --max-price-age-min 30 --nowcast-group regime
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --max-price-age-min 30 --nowcast-calibration-walk-forward --calibration-method beta --calibration-shrinkage 0 0.25 0.5 0.75 1
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --max-price-age-min 30 --nowcast-calibration-walk-forward --calibration-method beta --calibration-shrinkage 0 0.25 0.5 0.75 1 --calibration-shrinkage-select --calibration-shrinkage-min-events 30 --calibration-shrinkage-objective brier
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --max-price-age-min 30 --kinds highest --calibration-artifact-out artifacts/models/calibration-beta-nowcast-market-2026-11-08-highest-s050.json --calibration-model-version calibration-beta-nowcast-market-2026-11-08-highest-s050 --calibration-method beta --calibration-shrinkage 0.5
+.venv/bin/python scripts/benchmark_closed.py --start 2026-09-15 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --max-price-age-min 30 --nowcast-group regime --by-station
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --distribution student_t
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --model ncep_nbm_conus --distribution student_t
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --max-price-age-min 30 --blend-weights 0,0.25,0.5,0.75,1 --blend-min-history 30 --blend-objective brier --blend-group regime
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --economic --max-price-age-min 30 --spread-cents 5 --price-lag-sec 900
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --kinds lowest --max-price-age-min 30 --price-lag-sec 900
+.venv/bin/python scripts/benchmark_latency.py
+.venv/bin/python scripts/benchmark_latency.py --json
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --economic-sweep --max-price-age-min 30 --price-lag-sec 900 --sweep-spread-cents 2,5,10 --sweep-fee-rates 0.05 --sweep-min-edges 0.02,0.05,0.10
+.venv/bin/python scripts/audit_settlement_alignment.py --start 2026-10-04 --end 2026-11-08 --kinds highest
+.venv/bin/python scripts/shadow_fills.py --run-id 27 --max-book-age-seconds 300 --statistics highest --persist
+.venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-10
+.venv/bin/python scripts/shadow_report.py
+.venv/bin/python scripts/shadow_report.py --json
+.venv/bin/python scripts/markout_report.py --start 2026-11-10 --end 2026-11-12 --horizons 1,5,60
+.venv/bin/python scripts/execution_style_report.py --start 2026-11-10 --end 2026-11-11 --shares 5 --horizons 1,5,60
+.venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --dry-run
+.venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2
+.venv/bin/python scripts/shadow_scheduler.py --once --dry-run
+.venv/bin/python scripts/shadow_scheduler.py --once
+.venv/bin/python scripts/shadow_scheduler.py --at 12:00
+.venv/bin/python scripts/nowcast_intraday.py --dry-run --as-of 2026-11-10T20:05:00Z
+.venv/bin/python scripts/nowcast_intraday.py --once
+.venv/bin/python scripts/healthcheck.py
+.venv/bin/python scripts/healthcheck.py --json
+.venv/bin/python scripts/healthcheck.py --strict
+ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/healthcheck.py
+.venv/bin/python scripts/healthcheck.py --webhook-url https://discord.com/api/webhooks/...
+.venv/bin/python scripts/healthcheck.py --no-alert --json
+.venv/bin/python scripts/collector_loop.py --dry-run
+.venv/bin/python scripts/collector_loop.py --once
+.venv/bin/python scripts/collector_loop.py
+.venv/bin/python scripts/collect_cli.py --dry-run
+.venv/bin/python scripts/collect_cli.py
+.venv/bin/python scripts/daily_refresh.py --build-only
+.venv/bin/python scripts/daily_refresh.py --dry-run
+.venv/bin/python scripts/daily_refresh.py --force
+.venv/bin/python scripts/daily_refresh.py --force --ignore-champion
+.venv/bin/python scripts/build_forward_lock.py
+.venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json --aggregate
+.venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json --aggregate --reliability
+.venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json --aggregate --json
+.venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --no-decision-cutoff --all-runs
+.venv/bin/python scripts/forward_coverage.py --end 2026-11-12
+.venv/bin/python scripts/forward_coverage.py --end 2026-11-12 --json
+.venv/bin/python scripts/audit_forward_predictions.py
+.venv/bin/python scripts/audit_forward_predictions.py --record-health
+.venv/bin/python scripts/audit_forward_predictions.py --json
+.venv/bin/python scripts/forward_microstructure.py --target-date 2026-11-10 --details --json-out artifacts/forward/microstructure-2026-11-10.json
+.venv/bin/python scripts/forward_microstructure.py --target-date 2026-11-10 --statistics highest,lowest
+.venv/bin/python scripts/predict_brackets.py --champion --champion-family equal_weight_residual_ensemble --target 2026-11-10 --lead 1
+.venv/bin/python scripts/drift_report.py --start 2026-09-01 --end 2026-11-09 --json --json-out artifacts/drift.json
+.venv/bin/python scripts/drift_backtest.py --start 2026-08-01 --end 2026-11-02 --horizon 7 --label-mode retrospective
+.venv/bin/python scripts/preflight_orders.py --run-id <run_id> --drift-json artifacts/drift.json
+.venv/bin/python scripts/preflight_orders.py --run-id <run_id> --drift-latest
+.venv/bin/python scripts/promote_model.py --version <model_version>
+.venv/bin/python scripts/promote_model.py --version <model_version> --apply --confirm-version <model_version> --reason "..."
+.venv/bin/python scripts/promote_model.py --rollback --family <family> --lead <lead>
+.venv/bin/python scripts/promote_model.py --rollback --family <family> --lead <lead> --apply --confirm-version <previous_version> --reason "..."
+.venv/bin/python scripts/backfill_prices.py
+.venv/bin/python scripts/smoke_polymarket.py
+.venv/bin/python scripts/smoke_nautilus.py
+.venv/bin/python scripts/backtest_nautilus.py --token-id TEST --market-id m \
+  --quote 1700000000000000000,0.49,0.50,100,100 --quantity 10 --limit 0.50 --settlement yes
+.venv/bin/python scripts/replay_quotes_nautilus.py --token-id TOKEN --market-id MARKET \
+  --start 2026-11-10T17:00:00Z --end 2026-11-10T18:00:00Z --quantity 10 --limit 0.68
+.venv/bin/python scripts/replay_l2_nautilus.py --token-id TOKEN --market-id MARKET \
+  --start 2026-11-10T14:45:00Z --end 2026-11-10T15:00:00Z \
+  --entry-at 2026-11-10T14:51:35Z --quantity 100 --limit 0.999 --compare-shadow
+.venv/bin/python scripts/benchmark_closed.py --start 2026-11-02 --end 2026-11-08 \
+  --cutoff-hour 6 --nowcast-cutoff 15 --economic --max-price-age-min 30 \
+  --spread-cents 5 --price-lag-sec 900 --nautilus
+.venv/bin/python scripts/reconcile_shadow_l2.py --all
+.venv/bin/python scripts/data_gap_report.py --hours 2 --warmup-minutes 10
+.venv/bin/python scripts/smoke_wss.py --seconds 20
+.venv/bin/python scripts/collect_wss.py --seconds 30
+.venv/bin/python scripts/collect_wss.py
+.venv/bin/python scripts/volume_report.py --days 30
+.venv/bin/python scripts/spread_report.py
+.venv/bin/python scripts/market_metadata.py
+.venv/bin/python scripts/sweep_settlements.py --days 8
+.venv/bin/python scripts/smoke_settlement.py \
+  highest-temperature-in-los-angeles-on-november-8-2026 \
+  --icao KLAX --timezone America/Los_Angeles --unit F --kind highest
+```
+
+The local DB listens on `127.0.0.1:5433` (`polyweather/polyweather`);
+`scripts/collect.py` uses `DATABASE_URL` or that DSN by default. Storage
+integration tests run only when `TEST_DATABASE_URL` is defined.

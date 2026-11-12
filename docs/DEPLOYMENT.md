@@ -1,0 +1,74 @@
+# Deployment
+
+Two supported runtimes: Docker Compose (recommended) and Linux user systemd.
+Both run the same paper/shadow automation; neither places live orders.
+
+## Docker
+
+The Compose file defines two containers: `app` and `db`. The `app` container runs migrations on startup and then supervises four processes:
+
+| Process | Command |
+|---|---|
+| collector | `scripts/collector_loop.py --cli-interval 3600` |
+| WSS | `scripts/collect_wss.py` (restarted every 6 h) |
+| shadow | `scripts/shadow_scheduler.py` |
+| scheduler | `supercronic` with the jobs below |
+
+| Cron job (UTC) | Command |
+|---|---|
+| every 10 min | `nowcast_intraday.py --once` |
+| every 15 min | `ops_dashboard.py --hours 24`, `audit_forward_predictions.py --record-health` |
+| every 5 min | `healthcheck.py` |
+| 06:15, 07:15, 08:15, 08:45, 09:15, 09:45, 13:10 | `backfill_iem.py --recent-days 3` + `backfill_labels.py --recent-days 3` |
+| 09:00, 09:30, 10:00, 13:40, 14:40 | `collect_metar.py` (non-fatal) + `forward_score.py` |
+| 09:20, 21:20 | `backfill_prices.py` |
+| 14:00 | `drift_report.py --persist` |
+| Monday 16:00 | `challenger_weekly.py` |
+
+```bash
+# Start/update everything
+docker compose --env-file .env -f docker/compose.yaml up -d --build
+
+# Status, logs, health, shell
+docker compose --env-file .env -f docker/compose.yaml ps
+docker compose --env-file .env -f docker/compose.yaml logs -f app db
+docker compose --env-file .env -f docker/compose.yaml exec app python scripts/healthcheck.py --no-alert
+docker compose --env-file .env -f docker/compose.yaml exec app sh
+
+# Stop; volumes (database and artifacts) are preserved
+docker compose --env-file .env -f docker/compose.yaml down
+# Delete the database and artifacts too (destructive)
+docker compose --env-file .env -f docker/compose.yaml down -v
+```
+
+The app uses `DOCKER_DATABASE_URL`; the host/systemd value `DATABASE_URL` is ignored by Compose. The default database credentials are `polyweather`/`polyweather`; change `POSTGRES_PASSWORD` and `DOCKER_DATABASE_URL` together. Postgres is published only on `127.0.0.1:5433` for local tools. Compose keeps data in the `polyweather_pg`, `polyweather_artifacts` and `polyweather_runtime` volumes (Docker prefixes them with the Compose project name).
+
+Backup the database with:
+
+```bash
+docker compose --env-file .env -f docker/compose.yaml exec -T db \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > polyweather.sql
+```
+
+Unlike systemd timers, the in-container scheduler does not replay missed jobs after downtime. The scripts are idempotent and the label/score jobs run several times per day; a missed one-shot waits for its next window. Use user systemd below if exact `Persistent=true` catch-up is required.
+
+## systemd (user)
+
+Units in `deploy/systemd/`: `polyweather.target` groups the complete paper/shadow automation; `polyweather-db.service` (Postgres at boot), `polyweather-collector.service`, `polyweather-wss.service`, `polyweather-shadow-scheduler.service`, `polyweather-nowcast.timer` (every 10 min), `polyweather-forward-audit.timer` (every 15 min), `polyweather-labels.timer` (06:15, 07:15, 08:15, 08:45, 09:15, 09:45 and 13:10 UTC; IEM + labels; early runs are provisional, and 09:15/09:45 are IEM-lag retries), `polyweather-forward-score.timer` (09:00, 09:30, 10:00, 13:40 and 14:40 UTC; each run refreshes AWC first, so 09:00 can use the ~08:53 post-close report; 09:30/10:00 retry IEM/labels; persists `artifacts/forward/latest.json` + `data_health.forward_score`), `polyweather-prices.timer` (09:20 and 21:20 UTC; refreshes `price_history`), `polyweather-dashboard.timer` (every 15 min; writes `artifacts/dashboard/latest.html` + `.json`), `polyweather-challenger.timer` (weekly, Monday 16:00 UTC), `polyweather-drift.timer` (daily, 14:00 UTC; persists snapshot, writes `artifacts/drift/latest.json` and updates `data_health.drift_snapshot`, warning after 36 h) and `polyweather-health.timer` (every 5 min). The weekly job runs 4 h after the 12:00 UTC daily refresh so as not to score stale labels; its healthcheck is optional until the first run so as not to alert on a clean deploy. The installer replaces `@PROJECT_DIR@` with the real checkout and writes to `~/.config/systemd/user`:
+
+```bash
+cp .env.example .env   # fill in DATABASE_URL and ALERT_WEBHOOK_URL; .env is not versioned
+./deploy/install-systemd.sh
+systemctl --user daemon-reload
+systemctl --user enable polyweather.target
+systemctl --user restart polyweather.target
+systemctl --user status polyweather.target
+systemctl --user list-timers 'polyweather-*' --all
+journalctl --user -u polyweather-wss.service -n 50
+journalctl --user -u polyweather-challenger.service -n 50
+journalctl --user -u polyweather-health.service -n 50
+```
+
+`make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`; `make verify-units` renders the units to a temporary XDG root and runs `systemd-analyze --user verify` without enabling anything. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
+
+`deploy/install-systemd.sh --enable` installs the units, disables legacy per-unit boot symlinks, enables the target and restarts it so changed unit files apply; it tries `loginctl enable-linger "$USER"` so it survives logout/reboot. With no webhook configured the healthcheck sends nothing; with a webhook, repeated alerts are grouped for 900 s and recovery is notified once. The target runs paper/shadow only; there are no live orders.
