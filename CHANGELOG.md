@@ -25,7 +25,10 @@ changes the forward lock.
   SHA `b53e109c973a…`; metrics 2025-03→2026-11-09 n=7,360: Brier **0.7449→0.7398**,
   log loss **1.6084→1.5613**, ECE **0.0175→0.0023**, top-1 0.357→0.358.
   Historical/inspected data, not a blind or promotion result. A 2-model
-  artifact is rejected against the 3-model bundle.
+  artifact is rejected against the 3-model bundle. Artifacts written by this path record
+  `bracket_source=synthetic_local_ladder`, `ladder_radius` and `ladder_width`;
+  it is fitted on 2 °F synthetic bands, so applying it to live market
+  `catalog.brackets` is unvalidated extrapolation.
 - Forward scoring now reports **probability calibration slope** and **10-bin
   reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py
   --aggregate` includes the bins in `--json`; `--reliability` prints the table
