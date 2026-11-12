@@ -17,18 +17,29 @@ from polyweather.data.gamma import GammaClient
 from polyweather.domain.slugs import parse_weather_event_slug
 
 
-async def find_market_slug() -> tuple[str, str]:
+async def find_market_slug() -> tuple[str, str, str, str]:
+    """Return market slug, label, protocol version, and selected outcome ID.
+
+    Prefer a current V2 market so the smoke exercises the migration path; fall
+    back to v1 when no V2 weather market is listed.
+    """
     today = datetime.now(UTC).date()
     async with GammaClient() as gamma:
         events = await gamma.fetch_weather_events(limit=100)
-    for event in events:
-        ref = parse_weather_event_slug(event.slug)
-        if ref is None or ref.date < today:
-            continue
-        for market in event.markets:
-            if market.version == "v1" and market.slug and market.clob_token_ids:
-                return market.slug, market.label
-    raise RuntimeError("no current v1 weather market with a slug/token id found")
+    for wanted in ("v2", "v1"):
+        for event in events:
+            ref = parse_weather_event_slug(event.slug)
+            if ref is None or ref.date < today:
+                continue
+            for market in event.markets:
+                if (
+                    market.version == wanted
+                    and market.slug
+                    and market.token_ids
+                    and market.yes_token is not None
+                ):
+                    return market.slug, market.label, wanted, market.yes_token
+    raise RuntimeError("no current v1/v2 weather market with a slug/token id found")
 
 
 async def main() -> None:
@@ -43,10 +54,19 @@ async def main() -> None:
     print(f"data config: {type(data_config).__name__}")
     print(f"exec config: {type(exec_config).__name__}")
 
-    slug, label = await find_market_slug()
-    print(f"\nloading market: {slug}")
+    slug, label, expected_version, expected_token = await find_market_slug()
+    print(f"\nloading market: {slug} (expected version {expected_version})")
     loader = await PolymarketDataLoader.from_market_slug(slug)
     instrument = loader.instrument
+    actual_version = str(instrument.info.get("market_version"))
+    if actual_version != expected_version:
+        raise RuntimeError(
+            f"loader version mismatch: expected {expected_version}, got {actual_version}"
+        )
+    if expected_token not in str(instrument.id):
+        raise RuntimeError(
+            f"loader selected the wrong outcome ID: {instrument.id} lacks {expected_token}"
+        )
     print(f"instrument type: {type(instrument).__name__}")
     print(f"instrument id: {instrument.id}")
     print(f"raw symbol: {instrument.raw_symbol}")

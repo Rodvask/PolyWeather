@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 """Audit current/future weather market metadata from Gamma.
 
-Checks the gate invariants: CTF v1, min order size, tick set, neg-risk, fee
-flags, and `acceptingOrders`.
+Checks the gate invariants for both CTF v1 and Protocol v2: min order size,
+tick set, neg-risk, fee flags, and `acceptingOrders`. V2 markets must also
+expose binary position IDs and a fee schedule.
 """
 
 from __future__ import annotations
@@ -55,10 +56,16 @@ async def main() -> int:
             counts[f"fees_enabled:{market.raw.get('feesEnabled')}"] += 1
             counts[f"maker_base_fee:{market.raw.get('makerBaseFee')}"] += 1
             counts[f"taker_base_fee:{market.raw.get('takerBaseFee')}"] += 1
+            counts[f"position_ids:{len(market.position_ids)}"] += 1
+            counts[f"fee_schedule:{bool(market.fee_schedule)}"] += 1
 
             label = f"{event.slug}:{market.slug}"
-            if market.version != "v1":
+            if market.version not in {"v1", "v2"}:
                 anomalies.append(f"{label} version={market.version}")
+            if market.version == "v2" and len(market.position_ids) < 2:
+                anomalies.append(f"{label} missing positionIds")
+            if market.version == "v2" and not market.fee_schedule:
+                anomalies.append(f"{label} missing feeSchedule")
             if market.min_order_size != EXPECTED_MIN_SIZE:
                 anomalies.append(f"{label} min_order_size={market.min_order_size}")
             if market.tick_size not in EXPECTED_TICKS:
@@ -75,7 +82,16 @@ async def main() -> int:
                 anomalies.append(f"{label} acceptingOrders=false")
 
     print(f"events={counts['events']} markets={counts['markets']}")
-    for key in ("version", "tick", "min", "accepting", "neg_risk", "fees_enabled"):
+    for key in (
+        "version",
+        "tick",
+        "min",
+        "accepting",
+        "neg_risk",
+        "fees_enabled",
+        "position_ids",
+        "fee_schedule",
+    ):
         print(f"{key}={_values(counts, key)}")
     print(
         f"base_fees=maker={_values(counts, 'maker_base_fee')} "

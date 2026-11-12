@@ -14,7 +14,7 @@ dependencies = [
   "pydantic>=2.8",
   "psycopg[binary]>=3.2",
   "python-dateutil>=2.9",
-  "nautilus_trader==2.0.0rc8",
+  "nautilus_trader==2.0.0rc9",
 ]
 
 [project.optional-dependencies]

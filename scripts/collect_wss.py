@@ -22,7 +22,7 @@ import signal
 import threading
 import time
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import FrameType
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -63,33 +63,68 @@ LOG = logging.getLogger("polyweather.wss")
 QueueItem = tuple[str, QuoteTickRecord | TradeTickRecord] | None
 
 
+def _version_rank(event: GammaEvent) -> int:
+    ref = parse_weather_event_slug(event.slug)
+    return 0 if ref is not None and ref.version == "v2" else 1
+
+
+def _has_tradable_market(event: GammaEvent) -> bool:
+    return any(
+        market.version in {"v1", "v2"}
+        and market.condition_id
+        and market.yes_token is not None
+        for market in event.markets
+    )
+
+
 def _tracked_events(
     events: tuple[GammaEvent, ...],
     *,
     now: datetime | None = None,
 ) -> tuple[GammaEvent, ...]:
-    """Select the current and next open event by each city's local date."""
+    """Select the current and next open event by each city's local date.
+
+    During the v1→v2 migration a city/date can exist in both protocols. Keep
+    both tradable versions for the current and next date of each city/kind;
+    they have distinct outcome tokens and books.
+    """
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     local_today = {
         city: now.astimezone(timezone).date() for city, timezone in SHORTLIST_TIMEZONES.items()
     }
-    candidates: dict[tuple[str, str], list[GammaEvent]] = defaultdict(list)
+    by_date: dict[tuple[str, str, date], list[GammaEvent]] = defaultdict(list)
     for event in events:
         ref = parse_weather_event_slug(event.slug)
-        if ref is None or ref.city_slug not in SHORTLIST or ref.date < local_today[ref.city_slug]:
+        if (
+            ref is None
+            or ref.city_slug not in SHORTLIST
+            or ref.date < local_today[ref.city_slug]
+            or not _has_tradable_market(event)
+        ):
             continue
-        candidates[(ref.city_slug, ref.kind)].append(event)
+        by_date[(ref.city_slug, ref.kind, ref.date)].append(event)
+
+    candidates: dict[tuple[str, str], dict[date, list[GammaEvent]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for (city, kind, target_date), rows in by_date.items():
+        candidates[(city, kind)][target_date].extend(rows)
+
     selected: list[GammaEvent] = []
-    for rows in candidates.values():
-        rows.sort(
-            key=lambda event: (
-                parse_weather_event_slug(event.slug).date,
-                event.event_id or event.slug or "",
+    for rows_by_date in candidates.values():
+        # Both protocol versions can trade on the same date; keep both for the
+        # current and next dates rather than silently dropping v1 liquidity.
+        for target_date in sorted(rows_by_date)[:2]:
+            rows = sorted(
+                rows_by_date[target_date],
+                key=lambda event: (
+                    _version_rank(event),
+                    event.event_id or event.slug or "",
+                ),
             )
-        )
-        selected.extend(rows[:2])
+            selected.extend(rows)
     return tuple(selected)
 
 
@@ -103,7 +138,7 @@ def _subscriptions(
         if event.slug:
             event_slugs.add(event.slug)
         for market in event.markets:
-            if market.version != "v1" or not market.condition_id:
+            if market.version not in {"v1", "v2"} or not market.condition_id:
                 continue
             token_id = market.yes_token
             if token_id is None:
@@ -384,7 +419,7 @@ async def main() -> int:
 
     event_slugs, token_by_instrument, market_by_token = await _discover()
     if not token_by_instrument:
-        LOG.error("no active shortlisted v1 markets found")
+        LOG.error("no active shortlisted v1/v2 markets found")
         return 1
     LOG.info(
         "discovered events=%s instruments=%s markets=%s",

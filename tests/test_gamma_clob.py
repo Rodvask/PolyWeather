@@ -44,6 +44,33 @@ def test_parse_gamma_market_json_fields() -> None:
     assert market.neg_risk is True
 
 
+def test_parse_gamma_market_v2_uses_position_ids_and_fee_schedule() -> None:
+    market = parse_gamma_market(
+        _market(
+            version="v2",
+            marketProtocol="polygon",
+            positionIds='["position-yes", "position-no"]',
+            clobTokenIds='["clob-yes", "clob-no"]',
+            feeSchedule=(
+                '{"rate": 0.05, "exponent": 1, "takerOnly": true, "rebateRate": 0.15}'
+            ),
+            resolutionStatus="resolved",
+        )
+    )
+    assert market.token_ids == ("position-yes", "position-no")
+    assert market.yes_token == "position-yes"
+    assert market.no_token == "position-no"
+    assert market.fee_schedule["rate"] == 0.05
+    assert market.resolution_status == "resolved"
+
+
+def test_parse_gamma_market_unknown_version_has_no_tokens() -> None:
+    market = parse_gamma_market(_market(version="v3"))
+    assert market.token_ids == ()
+    assert market.yes_token is None
+    assert market.no_token is None
+
+
 def test_parse_gamma_event_filters_weather() -> None:
     event = parse_gamma_event(
         {

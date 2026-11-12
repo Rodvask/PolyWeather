@@ -6,6 +6,7 @@ from polyweather.domain.models import SettlementSource, Unit, Venue
 from polyweather.domain.stations import (
     all_stations,
     get_station,
+    get_station_by_slug_city,
     initial_stations,
     require_station,
 )
@@ -19,6 +20,14 @@ def test_registry_contains_initial_stations() -> None:
     assert all(
         station.latitude is not None and station.longitude is not None for station in stations
     )
+
+
+def test_denver_has_distinct_settlement_station() -> None:
+    assert get_station_by_slug_city("denver").icao == "KDEN"  # type: ignore[union-attr]
+    station = require_station(Venue.POLYMARKET_GLOBAL, "KBKF")
+    assert station.timezone == "America/Denver"
+    assert station.unit is Unit.F
+    assert station.source is SettlementSource.METAR_ROUTINE
 
 
 def test_international_station_uses_celsius() -> None:

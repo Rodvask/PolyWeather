@@ -19,7 +19,7 @@
 
 ## 2. Polymarket.com — METAR stations
 
-The public guide lists ~48 METAR stations plus Hong Kong Observatory. The registry has **51 global stations** (50 METAR + HKO). The current/future probe of 2026-11-10 found **188 events across 49 city slugs**: 11 US + 37 international METAR + HKO. Jinan and Zhengzhou had no current/future event and remain `active=False`; the rest are validated against Gamma.
+The public guide lists ~48 METAR stations plus Hong Kong Observatory. The registry has **52 global stations** (51 METAR + HKO). The current/future probe of 2026-11-10 found **188 events across 49 city slugs**: 11 US + 37 international METAR + HKO. Jinan and Zhengzhou had no current/future event and remain `active=False`; the rest are validated against Gamma.
 
 ### 2.1 United States (°F, 2 °F brackets)
 
@@ -29,7 +29,8 @@ The public guide lists ~48 METAR stations plus Hong Kong Observatory. The regist
 | Austin | KAUS | America/Chicago | °F | 2 | Austin-Bergstrom |
 | Chicago | KORD | America/Chicago | °F | 2 | **O'Hare**, not Midway |
 | Dallas | KDAL | America/Chicago | °F | 2 | **Love Field**, not DFW |
-| Denver | KDEN | America/Denver | °F | 2 | **KDEN**, but the highest events of 2026-10-04→22 resolved at **KBKF** (Buckley SFB, NOAA timeseries); validate `resolutionSource` per event |
+| Denver | KDEN | America/Denver | °F | 2 | Default Denver station; normal events resolve here |
+| Denver (Buckley SFB) | KBKF | America/Denver | °F | 2 | Settlement station for events whose `resolutionSource` is KBKF (e.g. highest 2026-10-04→22); registered/backfilled for research, not in the 5-station production shortlist |
 | Houston | KHOU | America/Chicago | °F | 2 | **Hobby**, not IAH |
 | Los Angeles | KLAX | America/Los_Angeles | °F | 2 | LAX |
 | Miami | KMIA | America/New_York | °F | 2 | MIA |
@@ -115,7 +116,7 @@ The public guide lists ~48 METAR stations plus Hong Kong Observatory. The regist
 
 ## 4. Initial shortlist (v1)
 
-Probe 2026-11-10: 188 current/future events and 2,068 brackets across 49 city slugs (11 US + 37 international + HKO); the registry has 51 global stations. The 24 h volume is noisy and not comparable across venues.
+Probe 2026-11-10: 188 current/future events and 2,068 brackets across 49 city slugs (11 US + 37 international + HKO); the registry has 52 global stations (KBKF added for the Denver settlement exception). The 24 h volume is noisy and not comparable across venues.
 
 ### 4.1 Volume evidence
 
@@ -233,6 +234,10 @@ METAR KLGA 091151Z ... 15/09 ...
 
 - CLMMAXT CSV: daily maximum with 0.1 °C; apply half-up if the contract is an integer.
 - Do not use METAR VHHH for the HKO contract.
+- `scripts/backfill_hko.py` fetches finalized monthly `CLMMAXT`/`CLMMINT`
+  (`completeness=C` only) and writes `source=hko` labels. The current month is
+  unpublished (headers only), so this is historical backfill; 2026-09 yielded
+  60 labels and reran with 0 inserts.
 
 ## 8. Registry schema
 

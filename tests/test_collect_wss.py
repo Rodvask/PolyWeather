@@ -8,22 +8,42 @@ from decimal import Decimal
 
 import pytest
 
-from polyweather.data.gamma import GammaEvent
+from polyweather.data.gamma import GammaEvent, parse_gamma_event
 from polyweather.domain.models import QuoteTickRecord
 from scripts import collect_wss
 from scripts.collect_wss import _tracked_events
 
 
-def _event(slug: str) -> GammaEvent:
-    return GammaEvent(
-        event_id=slug,
-        slug=slug,
-        title=slug,
-        active=True,
-        closed=False,
-        neg_risk=False,
-        markets=(),
-        raw={},
+def _event(slug: str, *, version: str = "v1") -> GammaEvent:
+    market: dict[str, object] = {
+        "id": f"{slug}-market",
+        "question": "Will the highest temperature be 15°C or below?",
+        "groupItemTitle": "15°C or below",
+        "slug": f"{slug}-market",
+        "conditionId": f"0x{slug}",
+        "clobTokenIds": ["yes-token", "no-token"],
+        "positionIds": ["position-yes", "position-no"],
+        "outcomes": ["Yes", "No"],
+        "outcomePrices": ["0.5", "0.5"],
+        "version": version,
+        "fees": {},
+        "orderMinSize": "5",
+        "orderPriceMinTickSize": "0.001",
+        "negRisk": True,
+        "acceptingOrders": True,
+        "closed": False,
+        "description": "Routine METAR observations.",
+    }
+    return parse_gamma_event(
+        {
+            "id": slug,
+            "slug": slug,
+            "title": slug,
+            "active": True,
+            "closed": False,
+            "negRisk": True,
+            "markets": [market],
+        }
     )
 
 
@@ -52,6 +72,24 @@ def test_discovery_uses_city_local_date_after_utc_midnight() -> None:
     )
     assert [event.slug for event in selected] == [
         "highest-temperature-in-los-angeles-on-november-11-2026"
+    ]
+
+
+def test_discovery_tracks_both_protocols_for_same_city_kind_date() -> None:
+    events = (
+        _event("highest-temperature-in-los-angeles-on-november-10-2026"),
+        _event(
+            "polyv2-highest-temperature-in-los-angeles-on-november-10-2026",
+            version="v2",
+        ),
+    )
+    selected = _tracked_events(
+        events,
+        now=datetime(2026, 11, 10, 12, 0, tzinfo=UTC),
+    )
+    assert [event.slug for event in selected] == [
+        "polyv2-highest-temperature-in-los-angeles-on-november-10-2026",
+        "highest-temperature-in-los-angeles-on-november-10-2026",
     ]
 
 

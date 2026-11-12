@@ -108,7 +108,7 @@ async def test_fetch_event_by_slug_exact_match() -> None:
     assert event.slug == slug
 
 
-async def test_probe_weather_events_builds_canonical_slugs() -> None:
+async def test_probe_weather_events_builds_canonical_v1_and_v2_slugs() -> None:
     seen_slugs: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -118,11 +118,46 @@ async def test_probe_weather_events_builds_canonical_slugs() -> None:
 
     client = _client(handler)
     events = await client.probe_weather_events(["nyc"], [date(2026, 11, 10)])
-    assert len(events) == 2
+    assert len(events) == 4
     assert set(seen_slugs) == {
         "highest-temperature-in-nyc-on-november-10-2026",
         "lowest-temperature-in-nyc-on-november-10-2026",
+        "polyv2-highest-temperature-in-nyc-on-november-10-2026",
+        "polyv2-lowest-temperature-in-nyc-on-november-10-2026",
     }
+
+
+async def test_fetch_weather_events_queries_both_versions_and_dedupes() -> None:
+    seen_versions: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        version = request.url.params.get("version")
+        seen_versions.append(version)
+        slug = (
+            "polyv2-highest-temperature-in-london-on-november-10-2026"
+            if version == "v2"
+            else "highest-temperature-in-london-on-november-10-2026"
+        )
+        return httpx.Response(200, json=[_event(f"{version}-event", slug)])
+
+    client = _client(handler)
+    events = await client.fetch_weather_events(limit=100)
+    assert seen_versions == ["v1", "v2"]
+    assert [event.event_id for event in events] == ["v1-event", "v2-event"]
+
+
+async def test_fetch_v2_event_by_slug_sends_version_filter() -> None:
+    slug = "polyv2-highest-temperature-in-london-on-november-10-2026"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["slug"] == slug
+        assert request.url.params["version"] == "v2"
+        return httpx.Response(200, json=[_event("v2-event", slug)])
+
+    client = _client(handler)
+    event = await client.fetch_event_by_slug(slug)
+    assert event is not None
+    assert event.event_id == "v2-event"
 
 
 async def test_fetch_event_by_slug_returns_none_when_missing() -> None:
@@ -140,3 +175,23 @@ async def test_non_list_payload_raises() -> None:
     client = _client(handler)
     with pytest.raises(Exception, match="unexpected /events payload"):
         await client.fetch_events()
+
+
+async def test_fetch_all_events_passes_date_window_and_optional_active() -> None:
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        return httpx.Response(200, json=[])
+
+    client = _client(handler)
+    await client.fetch_all_events(
+        active=None,
+        closed=True,
+        start_date_min=date(2024, 12, 30),
+        start_date_max=date(2025, 1, 31),
+    )
+    assert seen["closed"] == "true"
+    assert seen["start_date_min"] == "2024-12-30"
+    assert seen["start_date_max"] == "2025-01-31"
+    assert "active" not in seen

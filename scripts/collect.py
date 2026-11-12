@@ -35,12 +35,23 @@ def _current_events(events: tuple[GammaEvent, ...]) -> tuple[GammaEvent, ...]:
     )
 
 
+def _version_rank(event: GammaEvent) -> int:
+    ref = parse_weather_event_slug(event.slug)
+    return 0 if ref is not None and ref.version == "v2" else 1
+
+
 def _select_events(
     events: tuple[GammaEvent, ...],
     *,
     target_date: date | None,
     kinds: set[str],
-) -> dict[tuple[str, str], GammaEvent]:
+) -> dict[tuple[str, str], list[GammaEvent]]:
+    """Select events for the nearest date, keeping both protocol versions.
+
+    A city/kind can have a v1 and a v2 event on the same date during the
+    migration. Both have distinct outcome tokens and books, so book collection
+    must not collapse them to one.
+    """
     today = datetime.now(UTC).date()
     candidates: dict[tuple[str, str], list[GammaEvent]] = defaultdict(list)
     for event in events:
@@ -53,35 +64,46 @@ def _select_events(
         elif ref.date < today:
             continue
         candidates[(ref.city_slug, ref.kind)].append(event)
-    return {
-        key: min(
+
+    selected: dict[tuple[str, str], list[GammaEvent]] = {}
+    for key, rows in candidates.items():
+        if target_date is None:
+            nearest = min(parse_weather_event_slug(event.slug).date for event in rows)
+            rows = [
+                event
+                for event in rows
+                if parse_weather_event_slug(event.slug).date == nearest
+            ]
+        selected[key] = sorted(
             rows,
             key=lambda event: (
-                parse_weather_event_slug(event.slug).date,
+                _version_rank(event),
                 event.event_id or event.slug or "",
             ),
         )
-        for key, rows in candidates.items()
-    }
+    return selected
 
 
 async def _fetch_books(
-    events: dict[tuple[str, str], GammaEvent],
+    events: dict[tuple[str, str], list[GammaEvent]],
 ) -> tuple[list[tuple[str, datetime, OrderBook]], int]:
     rows: list[tuple[str, datetime, OrderBook]] = []
     failures = 0
     async with ClobClient() as clob:
-        for event in events.values():
-            for market in event.markets:
-                token_id = market.yes_token
-                if token_id is None:
-                    continue
-                try:
-                    book = await clob.get_book(token_id)
-                except Exception:
-                    failures += 1
-                    continue
-                rows.append((market.market_id, datetime.now(UTC), book))
+        for event_rows in events.values():
+            for event in event_rows:
+                for market in event.markets:
+                    # ``endDate`` is not a trading cutoff: daily highest/lowest
+                    # markets share 12:00 UTC and may remain open afterwards.
+                    token_id = market.yes_token
+                    if token_id is None:
+                        continue
+                    try:
+                        book = await clob.get_book(token_id)
+                    except Exception:
+                        failures += 1
+                        continue
+                    rows.append((market.market_id, datetime.now(UTC), book))
     return rows, failures
 
 

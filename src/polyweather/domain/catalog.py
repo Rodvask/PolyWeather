@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
-from decimal import Decimal
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 
 from polyweather.data.gamma import GammaEvent, GammaMarket
 from polyweather.domain.brackets import parse_bracket_label
@@ -18,7 +20,7 @@ from polyweather.domain.models import (
     Venue,
 )
 from polyweather.domain.slugs import WeatherEventRef, parse_weather_event_slug
-from polyweather.domain.stations import StationSpec, get_station_by_slug_city
+from polyweather.domain.stations import StationSpec, get_station, get_station_by_slug_city
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,8 +55,18 @@ class EventCatalog:
         return resolution_icao(self.event.raw.get("resolutionSource"))
 
 
+_NON_BRACKET_LABELS = {
+    "official temperature unavailable",
+    "temperature unavailable",
+}
+
+
 def _rule_hash(description: str) -> str:
     return hashlib.sha256(description.encode("utf-8")).hexdigest()
+
+
+def _is_non_bracket_label(label: str) -> bool:
+    return label.strip().lower() in _NON_BRACKET_LABELS
 
 
 def resolution_icao(source: object) -> str | None:
@@ -108,8 +120,21 @@ def validate_ladder(
     return tuple(errors)
 
 
+def _event_reference_date(event: GammaEvent) -> date | None:
+    raw = event.raw.get("endDate")
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(UTC).date()
+    except ValueError:
+        return None
+
+
 def build_event_catalog(event: GammaEvent) -> EventCatalog | None:
-    ref = parse_weather_event_slug(event.slug)
+    ref = parse_weather_event_slug(
+        event.slug,
+        reference_date=_event_reference_date(event),
+    )
     if ref is None:
         return None
     station = get_station_by_slug_city(ref.city_slug, Venue.POLYMARKET_GLOBAL)
@@ -118,14 +143,29 @@ def build_event_catalog(event: GammaEvent) -> EventCatalog | None:
 
     errors: list[str] = []
     settlement_station = resolution_icao(event.raw.get("resolutionSource"))
-    if settlement_station and settlement_station != station.icao:
-        errors.append(f"resolution station {settlement_station} != catalog station {station.icao}")
+    if settlement_station:
+        resolved = get_station(Venue.POLYMARKET_GLOBAL, settlement_station)
+        if resolved is not None and resolved.slug_city == ref.city_slug:
+            station = resolved
+        elif settlement_station != station.icao:
+            errors.append(
+                f"resolution station {settlement_station} != catalog station {station.icao}"
+            )
     markets: list[CatalogMarket] = []
     fallbacks: tuple[SettlementSource, ...] = ()
     if station.source is SettlementSource.METAR_ROUTINE:
         fallbacks = (SettlementSource.WEATHER_UNDERGROUND,)
 
     for market in event.markets:
+        if _is_non_bracket_label(market.label):
+            # V2 weather events include a separate "Official temperature
+            # unavailable" outcome. It is a valid market but not part of the
+            # temperature ladder; excluding it keeps the ladder contiguous.
+            continue
+        if market.version not in {"v1", "v2"}:
+            label = market.slug or market.market_id
+            errors.append(f"{label}: unsupported version {market.version!r}")
+            continue
         try:
             bracket = parse_bracket_label(market.label, default_unit=station.unit)
         except ValueError as exc:
@@ -179,3 +219,73 @@ def build_catalogs(events: tuple[GammaEvent, ...]) -> tuple[EventCatalog, ...]:
         if catalog is not None:
             catalogs.append(catalog)
     return tuple(catalogs)
+
+
+def _decimal_or_none(value: object) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _protocol_preference(catalog: EventCatalog) -> tuple[int, Decimal]:
+    """Rank one protocol by open two-sided markets and aggregate liquidity."""
+    executable = 0
+    liquidity = Decimal(0)
+    for item in catalog.markets:
+        market = item.market
+        if market.closed or not market.accepting_orders:
+            continue
+        bid = _decimal_or_none(market.raw.get("bestBid"))
+        ask = _decimal_or_none(market.raw.get("bestAsk"))
+        if bid is None or ask is None or bid >= ask:
+            continue
+        executable += 1
+        liquidity += _decimal_or_none(market.raw.get("liquidityNum")) or Decimal(0)
+    return (executable, liquidity)
+
+
+def _v2_ready(catalog: EventCatalog) -> bool:
+    """Require meaningful coverage before abandoning a liquid v1 ladder.
+
+    During seeding V2 may expose one two-sided bracket while the rest of the
+    ladder is empty. Switching on that signal would lose the v1 book, so V2
+    must cover at least 25% of its markets (minimum two) before it can win.
+    """
+    executable, _ = _protocol_preference(catalog)
+    required = max(2, (len(catalog.markets) + 3) // 4)
+    return executable >= required
+
+
+def select_preferred_catalogs(
+    catalogs: Iterable[EventCatalog],
+) -> tuple[EventCatalog, ...]:
+    """Keep one protocol per station/date/statistic.
+
+    During the migration Gamma can list the same ladder under both CTF v1 and
+    Protocol v2. Predicting both would duplicate every bracket and corrupt
+    run-level scores, so choose one protocol. V1 remains the fallback until V2
+    has enough two-sided coverage; a V2-only ladder is always accepted.
+    """
+    groups: dict[tuple[str, object, str], list[EventCatalog]] = {}
+    for catalog in catalogs:
+        key = (catalog.station.station_id, catalog.ref.date, catalog.ref.kind)
+        groups.setdefault(key, []).append(catalog)
+
+    selected: dict[tuple[str, object, str], EventCatalog] = {}
+    for key, group in groups.items():
+        if len(group) == 1:
+            selected[key] = group[0]
+            continue
+        v1 = next((catalog for catalog in group if catalog.ref.version == "v1"), None)
+        v2 = next((catalog for catalog in group if catalog.ref.version == "v2"), None)
+        if v1 is not None and v2 is not None:
+            if _v2_ready(v2) and _protocol_preference(v2) >= _protocol_preference(v1):
+                selected[key] = v2
+            else:
+                selected[key] = v1
+            continue
+        selected[key] = max(group, key=_protocol_preference)
+    return tuple(selected.values())

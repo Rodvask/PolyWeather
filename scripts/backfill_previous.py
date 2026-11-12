@@ -15,7 +15,8 @@ from polyweather.data.previous import (
     PreviousForecastError,
     valid_previous_forecasts,
 )
-from polyweather.domain.stations import initial_stations
+from polyweather.domain.models import Venue
+from polyweather.domain.stations import get_station, initial_stations
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -86,7 +87,11 @@ async def main() -> int:
     args = parser.parse_args()
 
     requested = {value.strip().upper() for value in args.stations.split(",") if value.strip()}
-    stations = [station for station in initial_stations() if station.icao in requested]
+    stations = [
+        station
+        for icao in sorted(requested)
+        if (station := get_station(Venue.POLYMARKET_GLOBAL, icao)) is not None
+    ]
     if not stations:
         parser.error("no known stations selected")
     models = [value.strip() for value in args.models.split(",") if value.strip()]

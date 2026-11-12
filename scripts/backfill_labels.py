@@ -9,9 +9,14 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
 from polyweather.domain.labels import label_from_reports
-from polyweather.domain.models import MetarObservation, ReportType, SettlementStatistic
+from polyweather.domain.models import (
+    MetarObservation,
+    ReportType,
+    SettlementStatistic,
+    Venue,
+)
 from polyweather.domain.settlement import day_bounds_utc
-from polyweather.domain.stations import initial_stations
+from polyweather.domain.stations import get_station, initial_stations
 from polyweather.storage.postgres import PostgresStore
 
 COMPLETENESS_MARGIN = timedelta(hours=1)
@@ -93,7 +98,11 @@ def main() -> int:
         args.start = args.end - timedelta(days=args.recent_days - 1)
 
     requested = set(_parse_station_ids(args.stations))
-    stations = [station for station in initial_stations() if station.icao in requested]
+    stations = [
+        station
+        for icao in sorted(requested)
+        if (station := get_station(Venue.POLYMARKET_GLOBAL, icao)) is not None
+    ]
     if not stations:
         parser.error("no known stations selected")
     statistics = tuple(

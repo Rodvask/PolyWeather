@@ -17,6 +17,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from polyweather.data.clob import BookLevel, OrderBook, PricePoint
+from polyweather.data.data_api import DataApiActivity, DataApiTrade
 from polyweather.data.forecasts import ForecastRun
 from polyweather.data.gamma import GammaEvent, GammaMarket, parse_gamma_event
 from polyweather.data.metar import MetarReport
@@ -138,7 +139,7 @@ class PostgresStore:
 
     def record_market(self, event_snapshot_id: int, market: GammaMarket) -> int:
         market_id = market.market_id or market.slug or ""
-        tokens = market.clob_token_ids
+        tokens = market.token_ids
         row = self.conn.execute(
             """
             INSERT INTO market_snapshots (
@@ -288,6 +289,76 @@ class PostgresStore:
                     aggressor_side, exchange_trade_id, observed_at, received_at, source
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT DO NOTHING
+                """,
+                rows,
+            )
+            return cursor.rowcount
+
+    def record_data_api_trades(self, records: Iterable[DataApiTrade]) -> int:
+        rows = [
+            (
+                record.row_hash,
+                record.condition_id,
+                record.token_id,
+                record.proxy_wallet,
+                record.side,
+                record.price,
+                record.size,
+                record.observed_at,
+                record.transaction_hash,
+                record.outcome_index,
+                Jsonb(record.raw),
+                datetime.now(UTC),
+            )
+            for record in records
+        ]
+        if not rows:
+            return 0
+        with self.conn.cursor() as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO data_api_trades (
+                    row_hash, condition_id, token_id, proxy_wallet, side,
+                    price, size, observed_at, transaction_hash, outcome_index,
+                    raw, fetched_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (row_hash) DO NOTHING
+                """,
+                rows,
+            )
+            return cursor.rowcount
+
+    def record_data_api_activity(self, records: Iterable[DataApiActivity]) -> int:
+        rows = [
+            (
+                record.row_hash,
+                record.proxy_wallet,
+                record.condition_id,
+                record.token_id,
+                record.activity_type,
+                record.side,
+                record.price,
+                record.size,
+                record.usdc_size,
+                record.observed_at,
+                record.transaction_hash,
+                record.outcome_index,
+                Jsonb(record.raw),
+                datetime.now(UTC),
+            )
+            for record in records
+        ]
+        if not rows:
+            return 0
+        with self.conn.cursor() as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO data_api_activity (
+                    row_hash, proxy_wallet, condition_id, token_id, activity_type,
+                    side, price, size, usdc_size, observed_at, transaction_hash,
+                    outcome_index, raw, fetched_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (row_hash) DO NOTHING
                 """,
                 rows,
             )
@@ -611,12 +682,12 @@ class PostgresStore:
                         run_id, station_id, statistic, event_id, event_slug,
                         market_id, condition_id, yes_token, bracket_label,
                         bracket_kind, bracket_low, bracket_high, bracket_unit,
-                        forecast_f, probability, probability_lcb, market_price,
-                        market_price_source, market_price_observed_at, edge,
-                        edge_lcb, features_hash
+                        forecast_f, probability, probability_lcb, probability_ucb,
+                        market_price, market_price_source, market_price_observed_at,
+                        edge, edge_lcb, features_hash
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (
                         run_id, station_id, statistic, market_id, bracket_label
@@ -640,6 +711,7 @@ class PostgresStore:
                             prediction.forecast_f,
                             prediction.probability,
                             prediction.probability_lcb,
+                            prediction.probability_ucb,
                             prediction.market_price,
                             prediction.market_price_source,
                             prediction.market_price_observed_at,
@@ -1629,6 +1701,8 @@ class PostgresStore:
             "settlement_labels",
             "quote_ticks",
             "trade_ticks",
+            "data_api_trades",
+            "data_api_activity",
             "shadow_decisions",
         )
         return {

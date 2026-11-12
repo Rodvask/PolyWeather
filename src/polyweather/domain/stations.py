@@ -32,6 +32,7 @@ _US = [
     ("KORD", "Chicago O'Hare", "Chicago", "America/Chicago"),
     ("KDAL", "Dallas Love Field", "Dallas", "America/Chicago"),
     ("KDEN", "Denver International", "Denver", "America/Denver"),
+    ("KBKF", "Buckley Space Force Base", "Denver", "America/Denver"),
     ("KHOU", "Houston Hobby", "Houston", "America/Chicago"),
     ("KLAX", "Los Angeles International", "Los Angeles", "America/Los_Angeles"),
     ("KMIA", "Miami International", "Miami", "America/New_York"),
@@ -97,6 +98,7 @@ _COORDINATES = {
     "KLAX": (33.9425, -118.4081),
     "KHOU": (29.6454, -95.2789),
     "KDEN": (39.8561, -104.6737),
+    "KBKF": (39.7017, -104.7513),
     "KSEA": (47.4502, -122.3088),
     "KMIA": (25.7959, -80.2870),
 }
@@ -219,6 +221,11 @@ def get_station_by_slug_city(
     venue: Venue = Venue.POLYMARKET_GLOBAL,
 ) -> StationSpec | None:
     normalized = city_slug.lower()
+    # Prefer the Phase 0/1 shortlist when a city has more than one station
+    # (Denver has KDEN and KBKF); resolutionSource overrides this default.
+    for station in initial_stations():
+        if station.venue is venue and station.slug_city == normalized:
+            return station
     for station in _BY_ID.values():
         if station.venue is venue and station.slug_city == normalized:
             return station

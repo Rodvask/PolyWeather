@@ -84,11 +84,14 @@ class GammaMarket:
     slug: str | None
     condition_id: str | None
     clob_token_ids: tuple[str, ...]
+    position_ids: tuple[str, ...]
     outcomes: tuple[str, ...]
     outcome_prices: tuple[Decimal, ...]
     version: str | None
     market_protocol: str | None
     fees: dict[str, Any]
+    fee_schedule: dict[str, Any]
+    resolution_status: str | None
     min_order_size: Decimal | None
     tick_size: Decimal | None
     neg_risk: bool
@@ -103,6 +106,22 @@ class GammaMarket:
     def label(self) -> str:
         return self.group_item_title or self.question
 
+    @property
+    def token_ids(self) -> tuple[str, ...]:
+        """Return the outcome token IDs selected by the market's version.
+
+        V2 exposes ``positionIds`` as the tradable outcome identifiers. Gamma
+        also returns ``clobTokenIds`` during the transition; those are only
+        valid for v1 and must not be used as a v2 fallback.
+        """
+        if self.version == "v2":
+            return self.position_ids
+        if self.version == "v1":
+            return self.clob_token_ids
+        # Missing/unknown protocol: the adapter skips these markets. Never
+        # fall back to the other ID family and risk trading the wrong asset.
+        return ()
+
     def _outcome_token(self, outcome: str) -> str | None:
         """Return the token for a binary Yes/No outcome, never guess by index.
 
@@ -110,7 +129,8 @@ class GammaMarket:
         silently point the collector at the opposite token. Weather markets are
         binary; reject ambiguous outcome lists instead of falling back.
         """
-        if len(self.outcomes) != 2 or len(self.clob_token_ids) < 2:
+        tokens = self.token_ids
+        if len(self.outcomes) != 2 or len(tokens) < 2:
             return None
         normalized = tuple(value.strip().lower() for value in self.outcomes)
         if set(normalized) != {"yes", "no"}:
@@ -119,9 +139,9 @@ class GammaMarket:
             index = normalized.index(outcome.strip().lower())
         except ValueError:
             return None
-        if index >= len(self.clob_token_ids):
+        if index >= len(tokens):
             return None
-        return self.clob_token_ids[index]
+        return tokens[index]
 
     @property
     def yes_token(self) -> str | None:
@@ -156,6 +176,7 @@ def parse_gamma_market(market: dict[str, Any], event: dict[str, Any] | None = No
         slug=market.get("slug"),
         condition_id=market.get("conditionId"),
         clob_token_ids=tuple(str(token) for token in _as_list(market.get("clobTokenIds"))),
+        position_ids=tuple(str(token) for token in _as_list(market.get("positionIds"))),
         outcomes=tuple(str(item) for item in _as_list(market.get("outcomes"))),
         outcome_prices=tuple(
             price
@@ -165,6 +186,8 @@ def parse_gamma_market(market: dict[str, Any], event: dict[str, Any] | None = No
         version=market.get("version"),
         market_protocol=market.get("marketProtocol"),
         fees=_as_dict(market.get("fees")),
+        fee_schedule=_as_dict(market.get("feeSchedule")),
+        resolution_status=market.get("resolutionStatus"),
         min_order_size=_as_decimal(market.get("orderMinSize")),
         tick_size=_as_decimal(market.get("orderPriceMinTickSize")),
         neg_risk=_as_bool(market.get("negRisk")),
@@ -234,23 +257,33 @@ class GammaClient:
         *,
         tag_slug: str | None = "weather",
         slug: str | None = None,
-        active: bool = True,
+        active: bool | None = True,
         closed: bool = False,
         limit: int = 100,
         offset: int = 0,
+        version: str | None = None,
+        start_date_min: date | None = None,
+        start_date_max: date | None = None,
     ) -> tuple[GammaEvent, ...]:
         # Gamma caps /events at 100 records per response even when limit > 100.
         page_size = max(1, min(limit, 100))
         params: dict[str, Any] = {
-            "active": str(active).lower(),
             "closed": str(closed).lower(),
             "limit": page_size,
             "offset": offset,
         }
+        if active is not None:
+            params["active"] = str(active).lower()
+        if start_date_min is not None:
+            params["start_date_min"] = start_date_min.isoformat()
+        if start_date_max is not None:
+            params["start_date_max"] = start_date_max.isoformat()
         if tag_slug:
             params["tag_slug"] = tag_slug
         if slug:
             params["slug"] = slug
+        if version:
+            params["version"] = version
         data = await self._get("/events", params)
         if not isinstance(data, list):
             raise GammaError(f"unexpected /events payload: {type(data).__name__}")
@@ -260,17 +293,22 @@ class GammaClient:
         self,
         *,
         tag_slug: str | None = "weather",
-        active: bool = True,
+        active: bool | None = True,
         closed: bool = False,
         page_size: int = 100,
         max_pages: int = 30,
+        version: str | None = None,
+        start_date_min: date | None = None,
+        start_date_max: date | None = None,
     ) -> tuple[GammaEvent, ...]:
         """Fetch every page of a Gamma event listing.
 
         ``tag_slug=weather`` does not reliably include all daily temperature
         events (Nov 10/11 can be absent while Nov 9 is present), so pagination
-        alone is not sufficient. Callers that need completeness must also probe
-        canonical slugs for the target city/date pairs.
+        alone is not sufficient. Callers that need completeness for recent
+        dates must also probe canonical slugs. Historical backfills instead
+        use the ``start_date_min``/``start_date_max`` window because legacy
+        slugs are not canonical.
         """
         page_size = max(1, min(page_size, 100))
         events: list[GammaEvent] = []
@@ -283,6 +321,9 @@ class GammaClient:
                 closed=closed,
                 limit=page_size,
                 offset=offset,
+                version=version,
+                start_date_min=start_date_min,
+                start_date_max=start_date_max,
             )
             if not page:
                 break
@@ -298,8 +339,21 @@ class GammaClient:
             offset += len(page)
         return tuple(events)
 
-    async def fetch_event_by_slug(self, slug: str) -> GammaEvent | None:
-        data = await self._get("/events", {"slug": slug, "limit": 1})
+    async def fetch_event_by_slug(
+        self,
+        slug: str,
+        *,
+        version: str | None = None,
+    ) -> GammaEvent | None:
+        # Gamma's slug index is protocol-scoped: a V2 event is only returned
+        # when ``version=v2`` is supplied. Infer it from the canonical prefix so
+        # every caller (probes, backfills, settlement lookup) works unchanged.
+        if version is None and slug.startswith("polyv2-"):
+            version = "v2"
+        params: dict[str, Any] = {"slug": slug, "limit": 1}
+        if version:
+            params["version"] = version
+        data = await self._get("/events", params)
         if not isinstance(data, list):
             raise GammaError(f"unexpected /events payload: {type(data).__name__}")
         for item in data:
@@ -330,14 +384,17 @@ class GammaClient:
         dates: Iterable[date],
         *,
         kinds: Iterable[WeatherKind] = ("highest", "lowest"),
+        versions: Iterable[str] = ("v1", "v2"),
         max_concurrency: int = 5,
     ) -> tuple[GammaEvent, ...]:
         """Probe canonical event slugs for explicit city/date pairs.
 
         This is the completeness path: tag listings can omit valid events.
+        V2 slugs use the ``polyv2-`` prefix and are probed alongside v1.
         """
         slugs = [
-            weather_event_slug(kind, city_slug, target_date)
+            weather_event_slug(kind, city_slug, target_date, version=version)
+            for version in dict.fromkeys(versions)
             for city_slug in city_slugs
             for target_date in dates
             for kind in kinds
@@ -357,19 +414,42 @@ class GammaClient:
         offset: int = 0,
         paginate: bool = True,
         max_pages: int = 30,
+        versions: Iterable[str] = ("v1", "v2"),
     ) -> tuple[GammaEvent, ...]:
-        if paginate and offset == 0:
-            events = await self.fetch_all_events(
-                active=active,
-                closed=closed,
-                page_size=limit,
-                max_pages=max_pages,
-            )
-        else:
-            events = await self.fetch_events(
-                active=active,
-                closed=closed,
-                limit=limit,
-                offset=offset,
-            )
-        return tuple(event for event in events if is_weather_event(event))
+        """Fetch active weather events across both protocol versions.
+
+        The default is dual-read: during the v1→v2 migration the same city/date
+        can exist in either protocol, and a v1-only query silently loses the
+        new markets. Callers that need a specific protocol can pass
+        ``versions=("v1",)`` or ``versions=("v2",)``.
+        """
+        events: list[GammaEvent] = []
+        for version in dict.fromkeys(versions):
+            if paginate and offset == 0:
+                page = await self.fetch_all_events(
+                    active=active,
+                    closed=closed,
+                    page_size=limit,
+                    max_pages=max_pages,
+                    version=version,
+                )
+            else:
+                page = await self.fetch_events(
+                    active=active,
+                    closed=closed,
+                    limit=limit,
+                    offset=offset,
+                    version=version,
+                )
+            events.extend(page)
+
+        deduped: list[GammaEvent] = []
+        seen: set[str] = set()
+        for event in events:
+            key = event.event_id or event.slug or ""
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            deduped.append(event)
+        return tuple(event for event in deduped if is_weather_event(event))

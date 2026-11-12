@@ -62,6 +62,11 @@ async def main() -> None:
 
     bracket_failures: list[tuple[str, str]] = []
     for market in markets:
+        if market.label.strip().lower() in {
+            "official temperature unavailable",
+            "temperature unavailable",
+        }:
+            continue
         try:
             parse_bracket_label(market.label, default_unit=Unit.C)
         except ValueError as exc:
@@ -83,12 +88,14 @@ async def main() -> None:
         (
             market
             for market in markets
-            if market.version == "v1" and market.clob_token_ids and market.accepting_orders
+            if market.version in {"v1", "v2"}
+            and market.token_ids
+            and market.accepting_orders
         ),
         None,
     )
     if candidate is None:
-        print("\nno v1 market with token ids and accepting orders")
+        print("\nno v1/v2 market with token ids and accepting orders")
         return
 
     print("\nbook candidate:")
@@ -97,7 +104,8 @@ async def main() -> None:
     print(f"  label: {candidate.label}")
     print(f"  conditionId: {candidate.condition_id}")
     print(f"  version={candidate.version!r} protocol={candidate.market_protocol!r}")
-    print(f"  fees={candidate.fees}")
+    print(f"  fees={candidate.fees} feeSchedule={candidate.fee_schedule}")
+    print(f"  positionIds={len(candidate.position_ids)}")
     print(f"  min_order_size={candidate.min_order_size} tick={candidate.tick_size}")
 
     token_id = candidate.yes_token

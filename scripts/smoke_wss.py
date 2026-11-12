@@ -41,7 +41,7 @@ async def find_event() -> tuple[str, str]:
             best: tuple[float, str] | None = None
             for market in event.markets[:12]:
                 token_id = market.yes_token
-                if market.version != "v1" or not market.slug or token_id is None:
+                if market.version not in {"v1", "v2"} or not market.slug or token_id is None:
                     continue
                 try:
                     book = await clob.get_book(token_id)
@@ -55,7 +55,7 @@ async def find_event() -> tuple[str, str]:
                     best = (score, market.slug)
             if best is not None:
                 return event.slug, best[1]
-    raise RuntimeError("no current two-sided v1 weather market found")
+    raise RuntimeError("no current two-sided v1/v2 weather market found")
 
 
 async def main() -> int:
