@@ -12,6 +12,9 @@ changes the forward lock.
 
 ### Added
 
+- Admin integration tests now execute `AdminStore` against Postgres and hit every
+  read endpoint through FastAPI, so SQL and JSON contracts are covered in CI rather
+  than only the fake-store unit tests.
 - Admin ops hardening: `/readyz` checks Postgres, API responses are `Cache-Control:
   no-store`, secure deployments emit HSTS, login throttling returns `Retry-After`,
   and the SPA has a manual refresh action plus a route-level error boundary. CI now
