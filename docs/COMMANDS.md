@@ -72,6 +72,9 @@ cd web/admin && npm ci && npm run build && cd ../..
 ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/healthcheck.py
 .venv/bin/python scripts/healthcheck.py --webhook-url https://discord.com/api/webhooks/...
 .venv/bin/python scripts/healthcheck.py --no-alert --json
+# probes admin /healthz automatically when ADMIN_PASSWORD is set
+.venv/bin/python scripts/healthcheck.py --admin-url http://127.0.0.1:8080/healthz
+.venv/bin/python scripts/healthcheck.py --no-admin-check
 .venv/bin/python scripts/collector_loop.py --dry-run
 .venv/bin/python scripts/collector_loop.py --once
 .venv/bin/python scripts/collector_loop.py

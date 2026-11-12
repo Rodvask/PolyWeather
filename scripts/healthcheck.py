@@ -15,6 +15,8 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import urlopen
 
 from polyweather.ops.alerts import maybe_send_alert
 from polyweather.ops.health import (
@@ -60,6 +62,38 @@ def _issue_dict(issue: HealthIssue) -> dict[str, object]:
         "message": issue.message,
         "age_s": issue.age_s,
     }
+
+
+def _default_admin_url() -> str:
+    """Return the admin liveness URL when the console is configured to run."""
+    if not os.getenv("ADMIN_PASSWORD"):
+        return ""
+    raw_port = os.getenv("ADMIN_PORT", "8080")
+    try:
+        port = int(raw_port)
+    except ValueError:
+        return ""
+    if not 1 <= port <= 65535:
+        return ""
+    return f"http://127.0.0.1:{port}/healthz"
+
+
+def _check_admin(url: str, timeout: float) -> HealthIssue | None:
+    """Probe the admin liveness endpoint without leaking its URL or body."""
+    try:
+        with urlopen(url, timeout=timeout) as response:
+            status = response.status
+    except HTTPError as exc:
+        return HealthIssue("admin", "critical", f"health endpoint returned HTTP {exc.code}")
+    except (URLError, OSError, ValueError) as exc:
+        return HealthIssue(
+            "admin",
+            "critical",
+            f"health endpoint unreachable ({type(exc).__name__})",
+        )
+    if status != 200:
+        return HealthIssue("admin", "critical", f"health endpoint returned HTTP {status}")
+    return None
 
 
 def _emit_alert(
@@ -120,10 +154,32 @@ def main() -> int:
         default=900.0,
         help="repeat the same unresolved alert at most this often (seconds)",
     )
+    parser.add_argument(
+        "--admin-url",
+        default=os.getenv("ADMIN_HEALTH_URL") or None,
+        help=(
+            "admin liveness URL; defaults to http://127.0.0.1:$ADMIN_PORT/healthz "
+            "when ADMIN_PASSWORD is set (env ADMIN_HEALTH_URL)"
+        ),
+    )
+    parser.add_argument(
+        "--admin-timeout",
+        type=float,
+        default=3.0,
+        help="admin liveness timeout in seconds (default: 3)",
+    )
+    parser.add_argument(
+        "--no-admin-check",
+        action="store_true",
+        help="skip the admin liveness probe",
+    )
     parser.add_argument("--no-alert", action="store_true", help="never send a webhook")
     args = parser.parse_args()
     if args.alert_cooldown < 0:
         print("healthcheck: --alert-cooldown must be non-negative", file=sys.stderr)
+        return 2
+    if args.admin_timeout <= 0:
+        print("healthcheck: --admin-timeout must be positive", file=sys.stderr)
         return 2
     try:
         thresholds = {**DEFAULT_THRESHOLDS, **_parse_age_overrides(args.max_age)}
@@ -158,6 +214,12 @@ def main() -> int:
 
     now = datetime.now(UTC)
     issues = evaluate_health(rows, now=now, thresholds=thresholds)
+    admin_url = "" if args.no_admin_check else (args.admin_url or _default_admin_url())
+    admin_issue = None
+    if admin_url:
+        admin_issue = _check_admin(admin_url, args.admin_timeout)
+        if admin_issue is not None:
+            issues.append(admin_issue)
     failed = has_critical(issues) or (
         args.strict and any(issue.severity == "warning" for issue in issues)
     )
@@ -176,6 +238,9 @@ def main() -> int:
                 {
                     "ok": not failed,
                     "sources": len(rows),
+                    "admin": (
+                        "disabled" if not admin_url else ("critical" if admin_issue else "ok")
+                    ),
                     "issues": [_issue_dict(issue) for issue in issues],
                 },
                 indent=2,
