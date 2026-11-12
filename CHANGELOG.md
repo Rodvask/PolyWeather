@@ -31,9 +31,10 @@ changes the forward lock.
 
 ### Added
 
-- Healthcheck admin liveness: when `ADMIN_PASSWORD` is configured, the check
-  probes the local admin `/healthz` and reports a critical `admin` issue if the
-  console is unreachable or returns non-200. It is included in webhook alerts and
+- Healthcheck admin liveness: when `ADMIN_PASSWORD` or
+  `ADMIN_ALLOW_ANONYMOUS` configures the console, the check probes the local
+  admin `/healthz` and reports a critical `admin` issue if the console is
+  unreachable or returns non-200. It is included in webhook alerts and
   JSON (`admin: ok|critical|disabled`), with `ADMIN_HEALTH_URL`/`--admin-url` and
   `--no-admin-check` overrides.
 - Admin console delivery: HTTP responses over 1 KiB are gzip-compressed, and the

@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 """Check data freshness, collector status, and local admin liveness.
 
-Freshness comes from Postgres ``data_health``. When ``ADMIN_PASSWORD`` is set,
-the check also probes the local admin ``/healthz``; override the target with
+Freshness comes from Postgres ``data_health``. When the admin console is
+configured to run (``ADMIN_PASSWORD`` or ``ADMIN_ALLOW_ANONYMOUS``), the check
+also probes its local ``/healthz``; override the target with
 ``ADMIN_HEALTH_URL``/``--admin-url`` or skip it with ``--no-admin-check``.
 Exit codes: 0 healthy (or only warnings without --strict), 1 unhealthy, 2 DB,
 configuration, or webhook delivery error. The database read is read-only; the
@@ -69,7 +70,13 @@ def _issue_dict(issue: HealthIssue) -> dict[str, object]:
 
 def _default_admin_url() -> str:
     """Return the admin liveness URL when the console is configured to run."""
-    if not os.getenv("ADMIN_PASSWORD"):
+    anonymous = os.getenv("ADMIN_ALLOW_ANONYMOUS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if not os.getenv("ADMIN_PASSWORD") and not anonymous:
         return ""
     raw_port = os.getenv("ADMIN_PORT", "8080")
     try:
@@ -162,7 +169,8 @@ def main() -> int:
         default=os.getenv("ADMIN_HEALTH_URL") or None,
         help=(
             "admin liveness URL; defaults to http://127.0.0.1:$ADMIN_PORT/healthz "
-            "when ADMIN_PASSWORD is set (env ADMIN_HEALTH_URL)"
+            "when ADMIN_PASSWORD or ADMIN_ALLOW_ANONYMOUS is set "
+            "(env ADMIN_HEALTH_URL)"
         ),
     )
     parser.add_argument(

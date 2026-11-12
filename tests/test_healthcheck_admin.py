@@ -68,13 +68,18 @@ def test_admin_probe_reports_http_and_connection_failures(
     assert "URLError" in issue.message
 
 
-def test_default_admin_url_only_when_password_is_set(
+def test_default_admin_url_when_console_is_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("ADMIN_ALLOW_ANONYMOUS", raising=False)
     monkeypatch.setenv("ADMIN_PORT", "9090")
     assert healthcheck._default_admin_url() == ""
 
+    monkeypatch.setenv("ADMIN_ALLOW_ANONYMOUS", "1")
+    assert healthcheck._default_admin_url() == "http://127.0.0.1:9090/healthz"
+
+    monkeypatch.delenv("ADMIN_ALLOW_ANONYMOUS")
     monkeypatch.setenv("ADMIN_PASSWORD", "configured")
     assert healthcheck._default_admin_url() == "http://127.0.0.1:9090/healthz"
 
@@ -116,6 +121,7 @@ def test_main_can_skip_admin_probe(
 ) -> None:
     monkeypatch.setattr(healthcheck, "PostgresStore", _Store)
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("ADMIN_ALLOW_ANONYMOUS", raising=False)
     monkeypatch.setattr(
         healthcheck,
         "_check_admin",
