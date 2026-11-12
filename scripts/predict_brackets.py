@@ -102,6 +102,26 @@ def _market_price_ladder(
     if total > Decimal("1.20"):
         return None, "sum_too_high"
     return {label: float(price / total) for label, price in raw.items()}, "last_price"
+
+
+def _market_blend_run_config(
+    *,
+    weight: float,
+    max_age_seconds: float,
+    applied_ladders: int,
+    skip_reasons: dict[str, int],
+) -> dict[str, object]:
+    """Summarize the optional production blend for the run config."""
+    return {
+        "weight": weight,
+        "source": "last_price",
+        "max_age_seconds": max_age_seconds,
+        "applied_ladders": applied_ladders,
+        "skipped_ladders": sum(skip_reasons.values()),
+        "skip_reasons": dict(sorted(skip_reasons.items())),
+    }
+
+
 def _forecast_c(
     store: PostgresStore,
     *,
@@ -653,6 +673,8 @@ def main() -> int:
         )
 
         persisted_rows: list[BracketPrediction] = []
+        market_blend_applied = 0
+        market_blend_skips: dict[str, int] = {}
 
         catalogs = select_preferred_catalogs(
             catalog
@@ -856,6 +878,12 @@ def main() -> int:
                         market_blend_status = (
                             f"last_price weight={args.market_blend_weight:.2f}"
                         )
+                if market_blend_info is not None:
+                    market_blend_applied += 1
+                else:
+                    market_blend_skips[market_blend_status] = (
+                        market_blend_skips.get(market_blend_status, 0) + 1
+                    )
             features = {
                 "model": model_label,
                 "model_version": model_version,
@@ -1041,6 +1069,13 @@ def main() -> int:
                                 ),
                             },
                         },
+                    )
+                if args.market_blend_weight is not None:
+                    config["market_blend"] = _market_blend_run_config(
+                        weight=args.market_blend_weight,
+                        max_age_seconds=args.market_price_max_age_seconds,
+                        applied_ladders=market_blend_applied,
+                        skip_reasons=market_blend_skips,
                     )
                 if nowcast_artifact is not None:
                     config.update(

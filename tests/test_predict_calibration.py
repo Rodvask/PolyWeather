@@ -406,3 +406,23 @@ def test_market_blend_rejects_invalid_ranges(
     with pytest.raises(SystemExit) as exc:
         predict_brackets.main()
     assert exc.value.code == 2
+
+
+def test_market_blend_run_config_records_counts() -> None:
+    config = predict_brackets._market_blend_run_config(
+        weight=0.5,
+        max_age_seconds=900,
+        applied_ladders=2,
+        skip_reasons={"skip:stale_price": 1, "skip:missing_price": 3},
+    )
+    assert config == {
+        "weight": 0.5,
+        "source": "last_price",
+        "max_age_seconds": 900,
+        "applied_ladders": 2,
+        "skipped_ladders": 4,
+        "skip_reasons": {
+            "skip:missing_price": 3,
+            "skip:stale_price": 1,
+        },
+    }
