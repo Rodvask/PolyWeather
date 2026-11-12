@@ -17,6 +17,7 @@ import asyncio
 import hashlib
 import json
 import os
+from collections import Counter
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from functools import partial
@@ -422,6 +423,7 @@ def main() -> int:
         no_size = 0
         drift_paused = 0
         drift_reduced = 0
+        drift_paused_by_reason: Counter[str] = Counter()
         drift_applied: dict[int, tuple[float, str]] = {}
         for (
             prediction_id,
@@ -445,6 +447,7 @@ def main() -> int:
                 )
                 if drift_multiplier <= 0.0:
                     drift_paused += 1
+                    drift_paused_by_reason[drift_reason or "unknown"] += 1
                     continue
                 if drift_multiplier < 1.0:
                     drift_reduced += 1
@@ -548,6 +551,12 @@ def main() -> int:
             f"approved={len(result.approved)} rejected={len(result.rejected)} "
             f"notional={approved_notional:.4f}",
         )
+        if drift_paused_by_reason:
+            reasons = ",".join(
+                f"{reason}:{count}"
+                for reason, count in sorted(drift_paused_by_reason.items())
+            )
+            print(f"  drift_paused_reasons={reasons}")
         if paper is not None:
             print(
                 f"  PAPER cutoff={cutoff.isoformat()} positions={paper.open_positions} "
@@ -574,6 +583,7 @@ def main() -> int:
             f"summary plans={len(plans)} no_book={no_book} stale_book={stale_book} "
             f"missing_metadata={missing_metadata} no_fill={no_fill} no_size={no_size} "
             f"drift_paused={drift_paused} drift_reduced={drift_reduced} "
+            f"drift_paused_reasons={dict(sorted(drift_paused_by_reason.items()))} "
             f"live_errors={len(live_errors)} "
             f"approved={len(result.approved)} rejected={len(result.rejected)} "
             f"total_notional={result.state.total_notional:.4f} "
@@ -629,6 +639,9 @@ def main() -> int:
                 "no_fill": no_fill,
                 "no_size": no_size,
                 "drift_paused": drift_paused,
+                "drift_paused_by_reason": dict(
+                    sorted(drift_paused_by_reason.items())
+                ),
                 "drift_reduced": drift_reduced,
             },
             "live_book_errors": live_errors,
