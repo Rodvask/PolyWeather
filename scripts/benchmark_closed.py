@@ -42,6 +42,7 @@ import argparse
 import os
 import random
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import exp, log
@@ -68,7 +69,17 @@ from polyweather.models.baseline import (
     log_loss,
 )
 from polyweather.models.calibrate import LadderTemperatureCalibrator, calibration_slope
-from polyweather.models.economics import Trade, select_trade, summarize_trades
+from polyweather.models.economics import (
+    Trade,
+    WalkForwardSummary,
+    cluster_bootstrap_pnl,
+    daily_pnl,
+    max_drawdown,
+    select_trade,
+    stress_walk_forward,
+    summarize_trades,
+    walk_forward_bankroll,
+)
 from polyweather.models.evaluation import ranked_probability_score
 from polyweather.models.nowcast import nowcast_anchor
 from polyweather.models.student_t import NoStudentTError, fit_student_t_residuals
@@ -80,6 +91,16 @@ DEFAULT_DSN = os.getenv(
 )
 SHORTLIST = ("los-angeles", "houston", "denver", "seattle", "miami")
 MAX_MARKET_SUM = Decimal("1.20")
+
+
+@dataclass(frozen=True, slots=True)
+class EconomicRow:
+    """A selected trade plus the quote age that admitted its event."""
+
+    target_date: date
+    station: str
+    trade: Trade
+    price_age_min: float
 
 
 def _parse_date(value: str) -> date:
@@ -333,9 +354,115 @@ def _replay_trade_nautilus(
     return float(result.account_pnl), won
 
 
+def _print_walk_forward_summary(
+    prefix: str,
+    label: str,
+    summary: WalkForwardSummary,
+    *,
+    bankroll: float,
+    daily_fraction: float,
+) -> None:
+    sharpe = "nan" if summary.sharpe is None else f"{summary.sharpe:.4f}"
+    halt_reason = summary.halt_reason or "none"
+    print(
+        f"\n{prefix} {label} start={bankroll:.4f} "
+        f"final={summary.final_bankroll:.4f} pnl={summary.total_pnl:.4f} "
+        f"roi={summary.total_pnl / bankroll * 100:.2f}% days={summary.days} "
+        f"trades={summary.trades} wins={summary.wins} "
+        f"skipped={summary.skipped} "
+        f"max_drawdown={summary.max_drawdown:.4f} "
+        f"max_drawdown_fraction={summary.max_drawdown_fraction:.4f} "
+        f"sharpe={sharpe} halted={summary.halted} halt_reason={halt_reason} "
+        f"daily_fraction={daily_fraction:.3f}",
+    )
+
+
+def _print_walk_forward_economic(
+    label: str,
+    rows: list[EconomicRow],
+    *,
+    bankroll: float,
+    daily_fraction: float,
+    max_daily_loss_fraction: float | None,
+    max_drawdown_fraction: float | None,
+) -> None:
+    summary = walk_forward_bankroll(
+        ((row.target_date, row.trade) for row in rows),
+        bankroll=bankroll,
+        daily_fraction=daily_fraction,
+        max_daily_loss_fraction=max_daily_loss_fraction,
+        max_drawdown_fraction=max_drawdown_fraction,
+    )
+    _print_walk_forward_summary(
+        "WALK_FORWARD",
+        label,
+        summary,
+        bankroll=bankroll,
+        daily_fraction=daily_fraction,
+    )
+
+
+def _print_walk_forward_stress(
+    label: str,
+    rows: list[EconomicRow],
+    *,
+    bankroll: float,
+    daily_fraction: float,
+    max_daily_loss_fraction: float | None,
+    max_drawdown_fraction: float | None,
+) -> None:
+    runs = stress_walk_forward(
+        ((row.target_date, row.trade) for row in rows),
+        bankroll=bankroll,
+        daily_fraction=daily_fraction,
+        max_daily_loss_fraction=max_daily_loss_fraction,
+        max_drawdown_fraction=max_drawdown_fraction,
+    )
+    for run in runs:
+        _print_walk_forward_summary(
+            "STRESS",
+            f"{label}/{run.name}",
+            run.summary,
+            bankroll=bankroll,
+            daily_fraction=run.daily_fraction,
+        )
+
+
+def _print_walk_forward_stale(
+    label: str,
+    rows: list[EconomicRow],
+    *,
+    max_price_age_min: float,
+    bankroll: float,
+    daily_fraction: float,
+    max_daily_loss_fraction: float | None,
+    max_drawdown_fraction: float | None,
+) -> None:
+    limit = max_price_age_min / 2.0
+    fresh = [row for row in rows if row.price_age_min <= limit]
+    summary = walk_forward_bankroll(
+        ((row.target_date, row.trade) for row in fresh),
+        bankroll=bankroll,
+        daily_fraction=daily_fraction,
+        max_daily_loss_fraction=max_daily_loss_fraction,
+        max_drawdown_fraction=max_drawdown_fraction,
+    )
+    _print_walk_forward_summary(
+        "STRESS",
+        f"{label}/stale_quote",
+        summary,
+        bankroll=bankroll,
+        daily_fraction=daily_fraction,
+    )
+    print(
+        f"  stale_threshold_min={limit:.1f} gate_min={max_price_age_min:.1f} "
+        f"dropped={len(rows) - len(fresh)}",
+    )
+
+
 def _print_economic(
     label: str,
-    rows: list[tuple[str, Trade]],
+    rows: list[EconomicRow],
     event_counts: Counter[str],
     *,
     events: int,
@@ -343,25 +470,34 @@ def _print_economic(
     spread: float,
     fee_rate: float,
     by_station: bool,
+    bootstrap_seed: int,
 ) -> None:
-    summary = summarize_trades(trade for _, trade in rows)
+    summary = summarize_trades(row.trade for row in rows)
     trades = int(summary["trades"])
     wins = int(summary["wins"])
     win_rate = wins / trades if trades else 0.0
+    daily = daily_pnl((row.target_date, row.trade) for row in rows)
+    drawdown = max_drawdown(daily[day] for day in sorted(daily))
+    pnl_low, pnl_high = cluster_bootstrap_pnl(
+        ((row.target_date, row.trade) for row in rows),
+        seed=bootstrap_seed,
+    )
     print(
         f"\nECONOMIC {label} events={events} trades={trades} wins={wins} "
         f"win_rate={win_rate:.4f} cost={summary['cost']:.4f} "
         f"pnl={summary['pnl']:.4f} roi={summary['roi'] * 100:.2f}% "
+        f"max_drawdown={drawdown:.4f} pnl_ci95=[{pnl_low:+.4f},{pnl_high:+.4f}] "
+        f"bootstrap_seed={bootstrap_seed} "
         f"min_edge={min_edge:.3f} spread={spread:.3f} fee_rate={fee_rate:.3f}",
     )
     if not by_station:
         return
-    groups: dict[str, list[tuple[str, Trade]]] = {}
+    groups: dict[str, list[EconomicRow]] = {}
     for row in rows:
-        groups.setdefault(row[0], []).append(row)
+        groups.setdefault(row.station, []).append(row)
     for station in sorted(event_counts):
         group = groups.get(station, [])
-        station_summary = summarize_trades(trade for _, trade in group)
+        station_summary = summarize_trades(row.trade for row in group)
         station_trades = int(station_summary["trades"])
         station_wins = int(station_summary["wins"])
         station_win_rate = station_wins / station_trades if station_trades else 0.0
@@ -1078,6 +1214,53 @@ def main() -> int:
         help="evaluate one conservative YES trade per event",
     )
     parser.add_argument(
+        "--bootstrap-seed",
+        type=int,
+        default=20261111,
+        help="seed for the economic P&L date-cluster bootstrap (default: 20261111)",
+    )
+    parser.add_argument(
+        "--economic-walk-forward",
+        action="store_true",
+        help=(
+            "compound the selected economic trades chronologically with a "
+            "daily capital budget (requires --economic)"
+        ),
+    )
+    parser.add_argument(
+        "--walk-forward-bankroll",
+        type=float,
+        default=1000.0,
+        help="starting bankroll for --economic-walk-forward (default: 1000)",
+    )
+    parser.add_argument(
+        "--walk-forward-fraction",
+        type=float,
+        default=0.1,
+        help="fraction of start-of-day bankroll risked per date (default: 0.1)",
+    )
+    parser.add_argument(
+        "--walk-forward-max-daily-loss",
+        type=float,
+        default=None,
+        help="stop after a day losing this fraction of its start bankroll",
+    )
+    parser.add_argument(
+        "--walk-forward-max-drawdown",
+        type=float,
+        default=None,
+        help="stop after this peak-to-trough equity drawdown fraction",
+    )
+    parser.add_argument(
+        "--economic-stress",
+        action="store_true",
+        help=(
+            "print capital-path perturbations (drop latest date, invert "
+            "outcomes, halve daily budget) plus a stale-quote filter at half "
+            "of --max-price-age-min (requires --economic-walk-forward)"
+        ),
+    )
+    parser.add_argument(
         "--economic-lcb",
         action="store_true",
         help="select nowcast trades on the Wilson lower bound, not point p",
@@ -1246,6 +1429,22 @@ def main() -> int:
         parser.error("--temperature-min-history must be positive")
     if args.nautilus and not args.economic:
         parser.error("--nautilus requires --economic")
+    if args.economic_walk_forward and not args.economic:
+        parser.error("--economic-walk-forward requires --economic")
+    if args.economic_stress and not args.economic_walk_forward:
+        parser.error("--economic-stress requires --economic-walk-forward")
+    if args.walk_forward_bankroll <= 0:
+        parser.error("--walk-forward-bankroll must be positive")
+    if not 0.0 < args.walk_forward_fraction <= 1.0:
+        parser.error("--walk-forward-fraction must be in (0, 1]")
+    if args.walk_forward_max_daily_loss is not None and not (
+        0.0 < args.walk_forward_max_daily_loss <= 1.0
+    ):
+        parser.error("--walk-forward-max-daily-loss must be in (0, 1]")
+    if args.walk_forward_max_drawdown is not None and not (
+        0.0 < args.walk_forward_max_drawdown <= 1.0
+    ):
+        parser.error("--walk-forward-max-drawdown must be in (0, 1]")
     if args.nautilus_quantity <= 0:
         parser.error("--nautilus-quantity must be positive")
     try:
@@ -1278,8 +1477,8 @@ def main() -> int:
 
     rows: list[tuple[object, ...]] = []
     nowcast_rows: list[tuple[object, ...]] = []
-    economic_baseline: list[tuple[str, Trade]] = []
-    economic_nowcast: list[tuple[str, Trade]] = []
+    economic_baseline: list[EconomicRow] = []
+    economic_nowcast: list[EconomicRow] = []
     economic_baseline_signals: list[
         tuple[str, dict[str, float], dict[str, float], str]
     ] = []
@@ -1416,7 +1615,9 @@ def main() -> int:
                         fee_rate=args.fee_rate,
                     )
                     if trade is not None:
-                        economic_baseline.append((catalog.station.icao, trade))
+                        economic_baseline.append(
+                            EconomicRow(ref.date, catalog.station.icao, trade, price_age_min)
+                        )
                         if args.nautilus:
                             item = market_by_label.get(trade.bracket)
                             if item is not None:
@@ -1552,7 +1753,14 @@ def main() -> int:
                             fee_rate=args.fee_rate,
                         )
                         if trade is not None:
-                            economic_nowcast.append((catalog.station.icao, trade))
+                            economic_nowcast.append(
+                                EconomicRow(
+                                    ref.date,
+                                    catalog.station.icao,
+                                    trade,
+                                    nowcast_price_age,
+                                )
+                            )
                             if args.nautilus:
                                 item = market_by_label.get(trade.bracket)
                                 if item is not None:
@@ -1653,7 +1861,35 @@ def main() -> int:
             spread=args.spread_cents / 100.0,
             fee_rate=args.fee_rate,
             by_station=args.by_station,
+            bootstrap_seed=args.bootstrap_seed,
         )
+        if args.economic_walk_forward:
+            _print_walk_forward_economic(
+                "baseline",
+                economic_baseline,
+                bankroll=args.walk_forward_bankroll,
+                daily_fraction=args.walk_forward_fraction,
+                max_daily_loss_fraction=args.walk_forward_max_daily_loss,
+                max_drawdown_fraction=args.walk_forward_max_drawdown,
+            )
+        if args.economic_stress:
+            _print_walk_forward_stress(
+                "baseline",
+                economic_baseline,
+                bankroll=args.walk_forward_bankroll,
+                daily_fraction=args.walk_forward_fraction,
+                max_daily_loss_fraction=args.walk_forward_max_daily_loss,
+                max_drawdown_fraction=args.walk_forward_max_drawdown,
+            )
+            _print_walk_forward_stale(
+                "baseline",
+                economic_baseline,
+                max_price_age_min=args.max_price_age_min,
+                bankroll=args.walk_forward_bankroll,
+                daily_fraction=args.walk_forward_fraction,
+                max_daily_loss_fraction=args.walk_forward_max_daily_loss,
+                max_drawdown_fraction=args.walk_forward_max_drawdown,
+            )
     if args.economic_sweep:
         _print_economic_sweep(
             "baseline",
@@ -1753,7 +1989,35 @@ def main() -> int:
                 spread=args.spread_cents / 100.0,
                 fee_rate=args.fee_rate,
                 by_station=args.by_station,
+                bootstrap_seed=args.bootstrap_seed,
             )
+            if args.economic_walk_forward:
+                _print_walk_forward_economic(
+                    "nowcast",
+                    economic_nowcast,
+                    bankroll=args.walk_forward_bankroll,
+                    daily_fraction=args.walk_forward_fraction,
+                    max_daily_loss_fraction=args.walk_forward_max_daily_loss,
+                    max_drawdown_fraction=args.walk_forward_max_drawdown,
+                )
+            if args.economic_stress:
+                _print_walk_forward_stress(
+                    "nowcast",
+                    economic_nowcast,
+                    bankroll=args.walk_forward_bankroll,
+                    daily_fraction=args.walk_forward_fraction,
+                    max_daily_loss_fraction=args.walk_forward_max_daily_loss,
+                    max_drawdown_fraction=args.walk_forward_max_drawdown,
+                )
+                _print_walk_forward_stale(
+                    "nowcast",
+                    economic_nowcast,
+                    max_price_age_min=args.max_price_age_min,
+                    bankroll=args.walk_forward_bankroll,
+                    daily_fraction=args.walk_forward_fraction,
+                    max_daily_loss_fraction=args.walk_forward_max_daily_loss,
+                    max_drawdown_fraction=args.walk_forward_max_drawdown,
+                )
         if args.economic_sweep:
             _print_economic_sweep(
                 "nowcast",

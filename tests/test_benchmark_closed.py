@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from datetime import date
 from decimal import Decimal
 
@@ -18,7 +19,47 @@ from scripts.benchmark_closed import (
     _print_walk_forward_blend,
     _print_walk_forward_group,
     _temperature_rows,
+    main,
 )
+
+
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [
+        ("--walk-forward-max-daily-loss", "0"),
+        ("--walk-forward-max-drawdown", "1.1"),
+    ],
+)
+def test_benchmark_cli_rejects_invalid_walk_forward_limits(
+    monkeypatch: pytest.MonkeyPatch,
+    flag: str,
+    value: str,
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed",
+            "--economic",
+            "--economic-walk-forward",
+            flag,
+            value,
+        ],
+    )
+    with pytest.raises(SystemExit):
+        main()
+
+
+def test_benchmark_cli_requires_walk_forward_for_stress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["benchmark_closed", "--economic", "--economic-stress"],
+    )
+    with pytest.raises(SystemExit):
+        main()
 
 
 def test_nowcast_samples_use_cached_anchor_without_observation_lookup() -> None:

@@ -12,6 +12,60 @@ changes the forward lock.
 
 ### Added
 
+- Capital-constrained walk-forward harness:
+  `benchmark_closed.py --economic-walk-forward` compounds the selected trades
+  chronologically. All trades on a target date share that date's budget equally
+  and settle together; the next date sees the resulting bankroll, so the result
+  does not depend on an arbitrary station order. Costs are already embedded in
+  each `Trade`. Options: `--walk-forward-bankroll` (default 1,000) and
+  `--walk-forward-fraction` (default 0.1). Unconstrained 2026-11-02→08 the
+  baseline ends at 478.2969 (−52.17%) and the nowcast at 1,764.1489 (+76.41%);
+  both have only 7 traded dates, so annualized Sharpe is `nan` (minimum 30).
+  These are portfolio-level paths: the baseline spreads the daily budget across
+  ~4.9 stations/day and the nowcast across ~1.4, so the gap is partly exposure
+  concentration, not per-trade edge. The maximum percentage drawdown is tracked
+  independently of the absolute drawdown, and zero-cost trades are skipped.
+  This is a harness, not a multi-week validation.
+- Sequential risk halts for the capital path:
+  `--walk-forward-max-daily-loss` and `--walk-forward-max-drawdown` halt after a
+  settled day breaches the fraction and never trade the next date. The daily
+  gate uses the settled daily return; the drawdown gate uses peak-to-current
+  equity. With daily 0.10 and drawdown 0.20, the baseline halts after day 1 at
+  900.0000 and the nowcast after day 6 at 1,712.7348, both `daily_loss_limit`
+  (drawdown did not bind). A drawdown-only run at 0.05 halts both at the same
+  points with `drawdown_limit`, confirming that path end-to-end.
+- Stale-quote scenario inside `--economic-stress`: `EconomicRow` carries
+  `price_age_min`, and rows older than `--max-price-age-min / 2` are dropped
+  before `walk_forward_bankroll`, without perturbing outcomes or capital.
+  2026-11-02→08 at a 30-minute gate (15-minute threshold): baseline dropped 0,
+  final 478.2969 (34 trades / 0 wins); nowcast dropped 1, 9 trades / 7 wins,
+  final 1,767.9288 (base 10 / 8, 1,764.1489). This does not close the full
+  scenario matrix.
+- Capital-path stress proxies: `benchmark_closed.py --economic-stress`
+  perturbs the selected rows and reuses `walk_forward_bankroll` instead of
+  adding a second simulator. These are four scenarios across three proxy
+  families: stale/API (`drop_latest_date`, `api_gap`), forecast-bust
+  (`invert_outcomes`) and capacity/liquidity (`halve_budget`); this does **not**
+  close the full six-scenario matrix. Unconstrained 2026-11-02→08: base baseline
+  478.2969 / nowcast 1,764.1489; drop latest 531.4410 / 1,712.7348; API gap
+  531.4410 / 1,678.1682; invert 832,572.4443 / 632.3911; halve 698.3373 /
+  1,353.7340. The baseline API-gap final equals drop-latest only because every
+  baseline day loses the same 10%; the nowcast differs (1,678.1682 vs
+  1,712.7348), proving the middle-date removal is distinct. Baseline inversion
+  is an all-34-wins
+  arithmetic upper bound (83,157% ROI), not a plausible forecast; the nowcast
+  inversion at 632.3911 is the useful downside.
+- Economic P&L diagnostics: `benchmark_closed.py --economic` reports
+  `max_drawdown` from a daily P&L series (trades from the same target date are
+  summed first, so station ordering cannot change the drawdown) and a
+  date-cluster percentile bootstrap (`--bootstrap-seed`, 2,000 resamples).
+  Brackets on the same target date are resampled as one cluster, so the interval
+  does not treat correlated station outcomes as independent. On 2026-11-02→08
+  (35 events, 15:00, lag 900 s, +5¢, fee 5%) the nowcast P&L CI is
+  [−0.5066,+4.9146] with seed 20261111 and [−0.5750,+4.8568] with seed 7;
+  both include zero. The baseline CI is [−2.7898,−2.1452] / [−2.7903,−2.1553].
+  Seven dates make the interval seed-sensitive; this is a diagnostic, not
+  executable edge and not a walk-forward validation.
 - Relative-value research report: `src/polyweather/execution/relative_value.py`
   implements the conservative `YES_k + NO_j` payoff (`1 + p_lcb_k - p_ucb_j`),
   mirrored NO ask (`1 - yes_bid_j`), both taker fees and binding capacity.
