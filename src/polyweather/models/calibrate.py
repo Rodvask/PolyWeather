@@ -405,6 +405,24 @@ def calibrate_probabilities(
     return {label: probability / total for label, probability in scaled.items()}
 
 
+def calibrate_ladder(
+    probabilities: Mapping[str, float],
+    calibrator: ProbabilityCalibrator,
+) -> dict[str, float]:
+    """Apply a ladder or binary calibrator to a complete bracket ladder.
+
+    A temperature calibrator rescales all logits together; binary calibrators
+    (isotonic/beta) are applied per bracket and the result is renormalized.
+    """
+    if isinstance(calibrator, LadderTemperatureCalibrator):
+        scaled = calibrator.predict(probabilities)
+        return {
+            label: min(max(probability, 0.0), 1.0)
+            for label, probability in scaled.items()
+        }
+    return calibrate_probabilities(probabilities, calibrator)
+
+
 def bracket_calibration_pairs(
     probabilities: Mapping[str, float],
     brackets: Iterable[Bracket],

@@ -9,9 +9,11 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from statistics import mean
 
 from polyweather.domain.models import SettlementStatistic
+from polyweather.domain.predictions import ModelVersion
 from polyweather.models.baseline import (
     NoClimatologyError,
     NoResidualsError,
@@ -29,8 +31,19 @@ from polyweather.models.calibrate import (
     calibrate_probabilities,
     calibration_window,
 )
+from polyweather.models.calibration_artifacts import (
+    CALIBRATION_ARTIFACT_SCHEMA,
+    CALIBRATION_MODEL_FAMILY,
+    write_calibration_artifact,
+)
 from polyweather.models.ensemble import average_probabilities
-from polyweather.models.evaluation import local_ladder, outcome_label
+from polyweather.models.ensemble_artifacts import ENSEMBLE_MODEL_FAMILY
+from polyweather.models.evaluation import (
+    FORWARD_TEST_START,
+    local_ladder,
+    outcome_label,
+)
+from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -133,6 +146,17 @@ def main() -> int:
         type=date.fromisoformat,
         default=date.today() - timedelta(days=1),
     )
+    parser.add_argument(
+        "--artifact-out",
+        type=Path,
+        default=None,
+        help="write and register the final fitted calibration artifact",
+    )
+    parser.add_argument(
+        "--model-version",
+        default=None,
+        help="registry version for --artifact-out",
+    )
     args = parser.parse_args()
     eval_start = args.eval_start or args.start
 
@@ -149,6 +173,18 @@ def main() -> int:
         parser.error("--models must not use reserved forecaster names")
     if args.end < args.start:
         parser.error("--end must be on or after --start")
+    if (args.artifact_out is None) != (args.model_version is None):
+        parser.error("--artifact-out and --model-version must be used together")
+    if args.model_version is not None and not args.model_version.strip():
+        parser.error("--model-version must be non-empty")
+    if args.artifact_out is not None:
+        if args.end >= FORWARD_TEST_START:
+            parser.error(
+                "--artifact-out requires --end before the forward holdout "
+                f"({FORWARD_TEST_START.isoformat()})",
+            )
+        if args.label_pit:
+            parser.error("--artifact-out cannot be combined with --label-pit")
     if eval_start < args.start:
         parser.error("--eval-start must be on or after --start")
     if eval_start > args.end:
@@ -207,6 +243,8 @@ def main() -> int:
     skipped: dict[str, int] = defaultdict(int)
     calibration_pairs: list[tuple[date, float, bool]] = []
     calibrator: ProbabilityCalibrator | None = None
+    calibration_fit_cutoff: date | None = None
+    calibration_fit_pairs = 0
     next_calibration_refit = args.start
 
     for target_date in dates:
@@ -254,6 +292,22 @@ def main() -> int:
                     fitted = IsotonicCalibrator.fit(window_pairs)
                 if fitted is not None:
                     calibrator = fitted
+                    window_start = target_date - timedelta(
+                        days=args.calibration_window_days,
+                    )
+                    fit_dates = [
+                        observed
+                        for observed, _, _ in calibration_pairs
+                        if observed < target_date
+                        and (
+                            args.calibration_window_days == 0
+                            or observed >= window_start
+                        )
+                    ]
+                    if not fit_dates:
+                        raise RuntimeError("calibration fit has no prior dates")
+                    calibration_fit_cutoff = max(fit_dates)
+                    calibration_fit_pairs = len(window_pairs)
                     next_calibration_refit = target_date + timedelta(
                         days=args.calibration_refit_days,
                     )
@@ -421,6 +475,70 @@ def main() -> int:
                 by_month[(record.target_date.year, record.target_date.month)].append(record)
             for (year, month), group in sorted(by_month.items()):
                 print(f"{forecaster} {year}-{month:02d}: {_format(_summarize(group))}")
+
+    if args.artifact_out is not None:
+        assert args.model_version is not None
+        if calibrator is None or calibration_fit_cutoff is None:
+            print(
+                "calibration artifact requested but no calibrator was fitted "
+                f"(min_pairs={args.calibration_min_pairs})",
+            )
+            return 1
+        if calibration_fit_cutoff >= FORWARD_TEST_START:
+            print(
+                f"refusing calibration artifact at {calibration_fit_cutoff}: "
+                "forward holdout outcomes are reserved",
+            )
+            return 1
+        version = args.model_version.strip()
+        path = args.artifact_out.resolve()
+        config = {
+            "artifact_schema": CALIBRATION_ARTIFACT_SCHEMA,
+            "model_version": version,
+            "model_family": CALIBRATION_MODEL_FAMILY,
+            "base_model_family": ENSEMBLE_MODEL_FAMILY,
+            "base_models": list(args.models),
+            "lead_days": args.lead,
+            "method": args.calibration,
+            "data_cutoff": calibration_fit_cutoff.isoformat(),
+            "n_pairs": calibration_fit_pairs,
+            "min_pairs": args.calibration_min_pairs,
+            "refit_days": args.calibration_refit_days,
+            "window_days": args.calibration_window_days,
+            "start": args.start.isoformat(),
+            "end": args.end.isoformat(),
+            "source_table": "previous_daily_forecasts",
+            "label_table": "settlement_labels",
+        }
+        with PostgresStore(args.dsn) as store:
+            existing = store.model_version_sha256(version)
+            if existing is not None:
+                print(f"model_version={version} already registered sha256={existing}")
+                return 1
+            artifact_sha256 = write_calibration_artifact(
+                path,
+                calibrator=calibrator,
+                model_version=version,
+                data_cutoff=calibration_fit_cutoff,
+                config=config,
+            )
+            store.record_model_version(
+                ModelVersion(
+                    model_version=version,
+                    model_family=CALIBRATION_MODEL_FAMILY,
+                    data_cutoff=calibration_fit_cutoff,
+                    config_hash=payload_hash(config),
+                    config=config,
+                    artifact_path=str(path),
+                    artifact_sha256=artifact_sha256,
+                ),
+            )
+            store.commit()
+        print(
+            f"calibration model_version={version} method={args.calibration} "
+            f"pairs={calibration_fit_pairs} cutoff={calibration_fit_cutoff} "
+            f"artifact={path} sha256={artifact_sha256}",
+        )
 
     return 0
 

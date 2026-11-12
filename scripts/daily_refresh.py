@@ -31,6 +31,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from polyweather.models.artifacts import load_model_artifact
+from polyweather.models.calibration_artifacts import (
+    CalibrationArtifact,
+    load_calibration_artifact,
+)
 from polyweather.models.ensemble_artifacts import (
     ENSEMBLE_MODEL_FAMILY,
     ComponentArtifact,
@@ -210,6 +214,13 @@ def main() -> int:
         action="store_true",
         help="use the freshly built ensemble bundle instead of the registered champion",
     )
+    parser.add_argument(
+        "--calibration-artifact",
+        type=Path,
+        action="append",
+        default=[],
+        help="registered calibration layer for its lead; repeat per lead",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -217,6 +228,32 @@ def main() -> int:
         parser.error("--horizon must be in 1..7")
     if args.min_samples < 1:
         parser.error("--min-samples must be positive")
+
+    calibration_by_lead: dict[int, tuple[CalibrationArtifact, Path]] = {}
+    for path in args.calibration_artifact:
+        try:
+            artifact = load_calibration_artifact(path)
+            calibration_lead = int(artifact.config["lead_days"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"invalid calibration artifact {path}: {exc}")
+            return 1
+        if artifact.config.get("base_model_family") != ENSEMBLE_MODEL_FAMILY:
+            print(f"calibration artifact {path} is not for the ensemble family")
+            return 1
+        fitted_models = artifact.config.get("base_models")
+        if (
+            not isinstance(fitted_models, list)
+            or sorted(str(model) for model in fitted_models) != sorted(MODELS)
+        ):
+            print(
+                f"calibration artifact {path} base_models do not match "
+                f"{list(MODELS)}",
+            )
+            return 1
+        if calibration_lead in calibration_by_lead:
+            print(f"duplicate calibration artifact for lead={calibration_lead}")
+            return 1
+        calibration_by_lead[calibration_lead] = (artifact, path)
 
     child_env = {**os.environ, "DATABASE_URL": args.dsn}
 
@@ -324,9 +361,15 @@ def main() -> int:
                 print(f"champion error: {exc}")
                 return 1
             run_version = champion_version or bundle_version
+            calibration_entry = calibration_by_lead.get(lead)
+            run_model = "ensemble"
+            if calibration_entry is not None:
+                calibration, calibration_path = calibration_entry
+                run_version = calibration.model_version
+                run_model = "ensemble+calibration"
             if not args.force and store.prediction_run_exists(
                 target_date=target,
-                model="ensemble",
+                model=run_model,
                 model_version=run_version,
                 lead_days=lead,
             ):
@@ -356,6 +399,14 @@ def main() -> int:
                 )
             else:
                 inference_args.extend(["--ensemble-artifact", bundle_path])
+            if calibration_entry is not None:
+                print(
+                    f"using calibration {calibration_entry[0].model_version} "
+                    f"target={target} lead={lead}",
+                )
+                inference_args.extend(
+                    ["--calibration-artifact", calibration_entry[1]],
+                )
             _run(
                 _command(*inference_args),
                 dry_run=args.dry_run,

@@ -12,6 +12,20 @@ changes the forward lock.
 
 ### Added
 
+- Probability-calibration artifacts for the ensemble route. `walk_forward_ensemble.py
+  --artifact-out PATH --model-version V` writes and registers the final
+  isotonic/beta calibrator with family `probability_calibration`; it refuses
+  `--end >= 2026-11-10`, so the forward holdout is never fitted.
+  `predict_brackets.py --calibration-artifact` verifies the registered SHA,
+  PIT cutoff, lead, base family and `base_models` against the loaded
+  components, then calibrates point probabilities while retaining/widening
+  `p_lcb`/`p_ucb`. `daily_refresh.py --calibration-artifact` accepts one layer
+  per lead and uses `model=ensemble+calibration` for idempotency. Real
+  3-model GFS+ECMWF+ICON lead-1 artifact: 80,560 pairs, cutoff 2026-11-08,
+  SHA `b53e109c973a…`; metrics 2025-03→2026-11-09 n=7,360: Brier **0.7449→0.7398**,
+  log loss **1.6084→1.5613**, ECE **0.0175→0.0023**, top-1 0.357→0.358.
+  Historical/inspected data, not a blind or promotion result. A 2-model
+  artifact is rejected against the 3-model bundle.
 - Forward scoring now reports **probability calibration slope** and **10-bin
   reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py
   --aggregate` includes the bins in `--json`; `--reliability` prints the table

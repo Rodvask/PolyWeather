@@ -22,6 +22,11 @@ from polyweather.models.artifacts import (
     resolve_artifact_path,
 )
 from polyweather.models.baseline import EmpiricalResidualModel, NoResidualsError, fit_residuals
+from polyweather.models.calibration_artifacts import (
+    CalibrationArtifact,
+    apply_calibration,
+    load_calibration_artifact,
+)
 from polyweather.models.ensemble import combine_probability_bounds
 from polyweather.models.ensemble_artifacts import (
     ENSEMBLE_MODEL_FAMILY,
@@ -163,6 +168,12 @@ def main() -> int:
         "--champion-family",
         default=None,
         help="model family for --champion; required when multiple scopes exist",
+    )
+    parser.add_argument(
+        "--calibration-artifact",
+        type=Path,
+        default=None,
+        help="apply a registered probability-calibration layer over the base ladder",
     )
     parser.add_argument(
         "--nowcast-sources",
@@ -472,6 +483,72 @@ def main() -> int:
             train_count = len(samples)
             model_version = requested_version or "residual-baseline-v0"
             predictors = [(args.model, fitted_model, None, model_version)]
+        calibration: CalibrationArtifact | None = None
+        calibration_sha256: str | None = None
+        base_model_version = model_version
+        if args.calibration_artifact is not None:
+            try:
+                calibration = load_calibration_artifact(args.calibration_artifact)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f"invalid calibration artifact {args.calibration_artifact}: {exc}")
+                return 1
+            calibration_family = calibration.config.get("base_model_family")
+            if calibration_family != model_family:
+                print(
+                    f"calibration base_model_family={calibration_family!r} "
+                    f"does not match inference family={model_family!r}",
+                )
+                return 1
+            try:
+                calibration_lead = int(calibration.config["lead_days"])
+            except (KeyError, TypeError, ValueError):
+                print("calibration artifact has invalid lead_days")
+                return 1
+            if calibration_lead != lead:
+                print(
+                    f"calibration lead={calibration_lead} does not match "
+                    f"inference lead={lead}",
+                )
+                return 1
+            artifact_models = calibration.config.get("base_models")
+            if artifact_models is not None:
+                try:
+                    fitted_models = tuple(sorted(str(model) for model in artifact_models))
+                except TypeError:
+                    print("calibration artifact has invalid base_models")
+                    return 1
+                inference_models = tuple(
+                    sorted(str(component_model) for component_model, *_ in predictors)
+                )
+                if fitted_models != inference_models:
+                    print(
+                        f"calibration base_models={fitted_models} do not match "
+                        f"inference components={inference_models}",
+                    )
+                    return 1
+            if calibration.data_cutoff >= args.target:
+                print(
+                    f"calibration data_cutoff={calibration.data_cutoff} is not "
+                    f"before target={args.target}",
+                )
+                return 1
+            registered_sha256 = store.model_version_sha256(calibration.model_version)
+            if registered_sha256 is None:
+                print(
+                    f"calibration model_version={calibration.model_version!r} "
+                    "is not registered",
+                )
+                return 1
+            if registered_sha256 != calibration.sha256:
+                print(
+                    f"calibration sha256={calibration.sha256} does not match "
+                    f"registry sha256={registered_sha256}",
+                )
+                return 1
+            calibration_sha256 = calibration.sha256
+            model_version = calibration.model_version
+            model_label = f"{model_label}+calibration"
+            data_cutoff = max(data_cutoff, calibration.data_cutoff)
         model_groups = (
             len(nowcast_artifact.model.groups)
             if nowcast_artifact is not None
@@ -498,7 +575,12 @@ def main() -> int:
             f"lead={lead} train={train_count} groups={model_groups} "
             f"catalogs={len(catalogs)} confidence={args.confidence} "
             f"model_version={model_version}"
-            + (f" artifact_sha256={artifact_sha256}" if artifact_sha256 else ""),
+            + (f" artifact_sha256={artifact_sha256}" if artifact_sha256 else "")
+            + (
+                f" calibration_sha256={calibration_sha256}"
+                if calibration_sha256
+                else ""
+            ),
         )
         for catalog in catalogs:
             if catalog.resolution_icao and catalog.resolution_icao != catalog.station.icao:
@@ -617,6 +699,8 @@ def main() -> int:
             else:
                 probabilities = component_estimates[0]
                 forecast_f = component_forecasts[0][1]
+            if calibration is not None:
+                probabilities = apply_calibration(probabilities, calibration.calibrator)
             features = {
                 "model": model_label,
                 "model_version": model_version,
@@ -647,6 +731,14 @@ def main() -> int:
             if nowcast_artifact is not None:
                 features["nowcast"] = component_features[0]
                 features["observation_sources"] = list(args.nowcast_sources)
+            if calibration is not None:
+                features["calibration"] = {
+                    "model_version": calibration.model_version,
+                    "base_model_version": base_model_version,
+                    "artifact_sha256": calibration_sha256,
+                    "method": calibration.method,
+                    "data_cutoff": calibration.data_cutoff.isoformat(),
+                }
             features_hash = payload_hash(features)
 
             gamma_prices = [
@@ -767,6 +859,19 @@ def main() -> int:
                     "forecast_table": "previous_daily_forecasts",
                     "label_table": "settlement_labels",
                 }
+                if calibration is not None:
+                    config.update(
+                        {
+                            "base_model_version": base_model_version,
+                            "calibration": {
+                                "model_version": calibration.model_version,
+                                "model_family": calibration.model_family,
+                                "artifact_sha256": calibration_sha256,
+                                "method": calibration.method,
+                                "data_cutoff": calibration.data_cutoff.isoformat(),
+                            },
+                        },
+                    )
                 if nowcast_artifact is not None:
                     config.update(
                         {

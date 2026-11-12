@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from polyweather.domain.models import (
+    Bracket,
+    BracketKind,
+    SettlementStatistic,
+    Unit,
+)
+from polyweather.models.calibrate import IsotonicCalibrator
+from polyweather.models.calibration_artifacts import CalibrationArtifact
+from polyweather.models.ensemble_artifacts import ENSEMBLE_MODEL_FAMILY
+from scripts import predict_brackets
+
+
+class _Store:
+    def __init__(self, _dsn: str) -> None:
+        self.shas = {
+            "champion-v1": "ens-sha",
+            "gfs-v1": "gfs-sha",
+            "ecmwf-v1": "ecmwf-sha",
+            "icon-v1": "icon-sha",
+            "cal-v1": "cal-sha",
+        }
+
+    def __enter__(self) -> _Store:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def model_version_sha256(self, version: str) -> str | None:
+        return self.shas.get(version)
+
+    def latest_events(self, *, active: bool) -> list[object]:
+        assert active
+        return []
+
+    def latest_book_quote(
+        self,
+        _token: str,
+        *,
+        as_of: object,
+    ) -> tuple[Decimal, Decimal, object] | None:
+        assert as_of is not None
+        return None
+
+
+@dataclass
+class _Model:
+    groups: list[object] = field(default_factory=lambda: [object()])
+
+    def bracket_probabilities_with_bounds(
+        self, **kwargs: object
+    ) -> dict[str, tuple[float, float, float]]:
+        return {
+            bracket.label: (0.5, 0.4, 0.6)
+            for bracket in kwargs["brackets"]  # type: ignore[union-attr]
+        }
+
+
+@dataclass
+class _ComponentArtifact:
+    model: _Model
+    model_version: str
+    sha256: str
+    config: dict[str, object]
+    n_samples: int = 100
+
+
+@dataclass
+class _Component:
+    model: str
+    artifact: _ComponentArtifact
+
+
+@dataclass
+class _Ensemble:
+    model_version: str = "champion-v1"
+    sha256: str = "ens-sha"
+    lead_days: int = 1
+    data_cutoff: date = date(2026, 11, 10)
+    n_samples: int = 100
+    components: list[_Component] = field(default_factory=list)
+
+
+@dataclass
+class _Station:
+    station_id: str = "polymarket_global:KLAX"
+    icao: str = "KLAX"
+    timezone: str = "America/Los_Angeles"
+
+
+@dataclass
+class _Event:
+    event_id: str = "event-1"
+    slug: str = "event-slug"
+
+
+@dataclass
+class _Ref:
+    date: date = date(2026, 11, 11)
+    kind: SettlementStatistic = SettlementStatistic.HIGHEST
+
+
+@dataclass
+class _Spec:
+    rule_hash: str = "rule-hash"
+
+
+@dataclass
+class _Market:
+    market_id: str = "market-1"
+    slug: str = "market-slug"
+    condition_id: str | None = None
+    outcome_prices: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _MarketRow:
+    bracket: Bracket
+    market: _Market = field(default_factory=_Market)
+    spec: _Spec = field(default_factory=_Spec)
+    yes_token: str | None = None
+
+
+class _Catalog:
+    resolution_icao = None
+    errors: list[str] = []
+    station = _Station()
+    event = _Event()
+    ref = _Ref()
+
+    def __init__(self) -> None:
+        self.brackets = [
+            Bracket("70-71°F", BracketKind.CLOSED, Decimal(70), Decimal(71), Unit.F),
+            Bracket("72-73°F", BracketKind.CLOSED, Decimal(72), Decimal(73), Unit.F),
+        ]
+        self.markets = [_MarketRow(bracket=bracket) for bracket in self.brackets]
+
+
+def _calibration() -> CalibrationArtifact:
+    calibrator = IsotonicCalibrator.fit([(0.2, False), (0.8, True)])
+    assert calibrator is not None
+    return CalibrationArtifact(
+        calibrator=calibrator,
+        method="isotonic",
+        model_version="cal-v1",
+        model_family="probability_calibration",
+        data_cutoff=date(2026, 11, 10),
+        config={
+            "base_model_family": ENSEMBLE_MODEL_FAMILY,
+            "base_models": ["gfs_seamless", "ecmwf_ifs025", "icon_seamless"],
+            "lead_days": 1,
+        },
+        sha256="cal-sha",
+    )
+
+
+def test_champion_and_calibration_artifact_are_compatible(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    model = _Model()
+    components = [
+        _Component(
+            model=name,
+            artifact=_ComponentArtifact(
+                model=model,
+                model_version=version,
+                sha256=sha,
+                config={"min_samples": 60},
+            ),
+        )
+        for name, version, sha in (
+            ("gfs_seamless", "gfs-v1", "gfs-sha"),
+            ("ecmwf_ifs025", "ecmwf-v1", "ecmwf-sha"),
+            ("icon_seamless", "icon-v1", "icon-sha"),
+        )
+    ]
+    ensemble = _Ensemble(components=components)
+    catalog = _Catalog()
+
+    monkeypatch.setattr(predict_brackets, "PostgresStore", _Store)
+    monkeypatch.setattr(
+        predict_brackets,
+        "_champion_for",
+        lambda *_args, **_kwargs: (
+            "champion-v1",
+            ENSEMBLE_MODEL_FAMILY,
+            Path("/tmp/champion.json"),
+            {"lead_days": 1},
+        ),
+    )
+    monkeypatch.setattr(predict_brackets, "load_ensemble_artifact", lambda _path: ensemble)
+    monkeypatch.setattr(
+        predict_brackets,
+        "load_calibration_artifact",
+        lambda _path: _calibration(),
+    )
+    monkeypatch.setattr(predict_brackets, "_forecast_c", lambda *_args, **_kwargs: Decimal(20))
+    monkeypatch.setattr(predict_brackets, "build_catalogs", lambda _events: [catalog])
+    monkeypatch.setattr(
+        predict_brackets, "select_preferred_catalogs", lambda catalogs: list(catalogs)
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "predict_brackets.py",
+            "--target",
+            "2026-11-11",
+            "--lead",
+            "1",
+            "--as-of",
+            "2026-11-11T12:00:00Z",
+            "--station",
+            "KLAX",
+            "--champion",
+            "--champion-family",
+            ENSEMBLE_MODEL_FAMILY,
+            "--calibration-artifact",
+            "/tmp/cal.json",
+        ],
+    )
+
+    assert predict_brackets.main() == 0
+    out = capsys.readouterr().out
+    assert "model=ensemble+calibration" in out
+    assert "model_version=cal-v1" in out
+    assert "calibration_sha256=cal-sha" in out
