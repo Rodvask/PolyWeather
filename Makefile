@@ -104,6 +104,9 @@ relative:
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 2; }
 	@$(LOAD_ENV) $(PY) scripts/relative_value_report.py --run-id $(RUN_ID)
 
+markouts:
+	@$(LOAD_ENV) $(PY) scripts/markout_report.py $(ARGS)
+
 health:
 	@$(LOAD_ENV) $(PY) scripts/healthcheck.py
 
