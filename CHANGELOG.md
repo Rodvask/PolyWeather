@@ -25,6 +25,9 @@ changes the forward lock.
   raw blend gives Brier `[-0.0057,+0.0024]`, log loss `[-0.0145,+0.0027]`, and
   RPS `[-0.0027,+0.0034]`; all include zero, so calibration is not shown to add
   value. It is exploratory (weights selected on this sample), not promoted.
+  Decision rule: promote only if the paired vs-raw-blend CI excludes zero for
+  Brier and log loss and RPS is not clearly worse; otherwise stop tuning this
+  variant.
 - Probability-calibration artifacts for the ensemble route. `walk_forward_ensemble.py
   --artifact-out PATH --model-version V` writes and registers the final
   isotonic/beta calibrator with family `probability_calibration`; it refuses

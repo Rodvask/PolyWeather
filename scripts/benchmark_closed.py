@@ -1540,6 +1540,11 @@ def _print_calibration_walk_forward(
                 f"{raw_scores['ece']:.4f} {raw_scores['slope']:.4f} "
                 f"{raw_scores['top1']:.4f}",
             )
+            if len(blended_rows) != len(raw_rows):
+                raise RuntimeError(
+                    "calibrated and raw blend rows diverged: "
+                    f"{len(blended_rows)} vs {len(raw_rows)}",
+                )
             raw_deltas: dict[str, list[float]] = {}
             for metric in ("brier", "logloss", "rps"):
                 low, high = _cluster_bootstrap_pair_delta(
