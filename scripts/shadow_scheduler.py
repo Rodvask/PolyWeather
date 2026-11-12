@@ -104,8 +104,14 @@ def _succeeded_on(dsn: str, target_date: date) -> bool:
     return last_success.astimezone(UTC).date() == target_date
 
 
-def _has_runs_on(dsn: str, run_date: date) -> bool:
-    """Return whether any prediction run was created during this UTC date."""
+def _has_shadow_decisions_on(dsn: str, run_date: date) -> bool:
+    """Return whether ensemble shadow decisions exist for this UTC date.
+
+    A prediction run alone is not proof that the shadow cycle completed: a
+    manual ``daily_refresh``, an intraday nowcast run, or a cycle that stopped
+    before ``shadow_fills`` can all create runs without filling them. Only
+    ensemble shadow decisions mean the daily cycle reached its fill stage.
+    """
     start = datetime.combine(run_date, datetime.min.time(), UTC)
     end = start + timedelta(days=1)
     try:
@@ -113,15 +119,17 @@ def _has_runs_on(dsn: str, run_date: date) -> bool:
             row = store.conn.execute(
                 """
                 SELECT 1
-                FROM prediction_runs
-                WHERE as_of >= %s AND as_of < %s
+                FROM prediction_runs r
+                JOIN shadow_decisions d ON d.run_id = r.run_id
+                WHERE r.model = 'ensemble'
+                  AND r.as_of >= %s AND r.as_of < %s
                 LIMIT 1
                 """,
                 (start, end),
             ).fetchone()
         return row is not None
     except Exception:
-        log.exception("cannot check existing prediction runs for %s", run_date)
+        log.exception("cannot check existing shadow decisions for %s", run_date)
         return False
 
 
@@ -200,8 +208,10 @@ def _execute(
         if not force and _succeeded_on(dsn, resolved_date):
             log.info("shadow cycle already succeeded for %s; skipping", resolved_date)
             return True
-        if not force and target_date is None and _has_runs_on(dsn, datetime.now(UTC).date()):
-            log.info("prediction runs already exist today; marking day covered and skipping")
+        if not force and target_date is None and _has_shadow_decisions_on(
+            dsn, datetime.now(UTC).date()
+        ):
+            log.info("ensemble shadow decisions already exist today; skipping")
             _record_health(dsn, status="ok", last_ts=datetime.now(UTC))
             return True
         succeeded = _run_cycle(
