@@ -52,6 +52,42 @@ def _run(command: list[str], *, env: dict[str, str]) -> None:
         raise RuntimeError(f"command failed with exit code {result.returncode}")
 
 
+def _select_daily_runs(
+    store: PostgresStore,
+    *,
+    start: date,
+    end: date,
+) -> list[tuple[int, date]]:
+    """Return one ensemble run per target date.
+
+    Selecting the latest run *per station* can return two runs for the same
+    target: a newer partial run and an older complete one. ``shadow_fills``
+    then fills the full older run too, duplicating events that are also in the
+    newer run and double-counting exposure in ``shadow_portfolio``. Choose the
+    run that covers the most station/statistic ladders, breaking ties by
+    freshness, so a partial refresh never creates a second set of BUYs.
+    """
+    rows = store.conn.execute(
+        """
+        SELECT DISTINCT ON (target_date) run_id, target_date
+        FROM (
+            SELECT r.target_date, r.run_id, max(r.as_of) AS as_of,
+                   count(DISTINCT p.station_id) AS stations,
+                   count(DISTINCT (p.station_id, p.statistic)) AS ladders
+            FROM prediction_runs r
+            JOIN bracket_predictions p ON p.run_id = r.run_id
+            WHERE r.target_date BETWEEN %s AND %s
+              AND r.model = 'ensemble'
+            GROUP BY r.target_date, r.run_id
+        ) per_run
+        ORDER BY target_date, stations DESC, ladders DESC, as_of DESC,
+                 run_id DESC
+        """,
+        (start, end),
+    ).fetchall()
+    return [(int(run_id), target_date) for run_id, target_date in rows]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -201,25 +237,11 @@ def main() -> int:
     _run(refresh_command, env=env)
 
     with PostgresStore(args.dsn) as store:
-        runs = store.conn.execute(
-            """
-            SELECT DISTINCT run_id, target_date
-            FROM (
-                SELECT DISTINCT ON (r.target_date, p.station_id)
-                    r.run_id, r.as_of, r.target_date
-                FROM prediction_runs r
-                JOIN bracket_predictions p ON p.run_id = r.run_id
-                WHERE r.target_date BETWEEN %s AND %s
-                  AND r.model = 'ensemble'
-                ORDER BY r.target_date, p.station_id, r.as_of DESC, r.run_id DESC
-            ) latest
-            ORDER BY target_date, run_id
-            """,
-            (
-                args.date,
-                args.date + timedelta(days=args.horizon - 1),
-            ),
-        ).fetchall()
+        runs = _select_daily_runs(
+            store,
+            start=args.date,
+            end=args.date + timedelta(days=args.horizon - 1),
+        )
     run_ids = sorted({int(row[0]) for row in runs})
     if not run_ids:
         print(f"no ensemble prediction runs for target={args.date} horizon={args.horizon}")
