@@ -1290,6 +1290,7 @@ def _print_calibration_walk_forward(
     min_pairs: int,
     method: str,
     shrinkages: tuple[float, ...] = (1.0,),
+    blend_weights: tuple[float, ...] = (),
     select: bool = False,
     select_min_events: int = 30,
     select_objective: str = "brier",
@@ -1315,6 +1316,9 @@ def _print_calibration_walk_forward(
     }
     selected_rows: list[TemperatureRow] = []
     selected_weights: list[float] = []
+    blend_rows: dict[float, list[TemperatureRow]] = {
+        weight: [] for weight in blend_weights
+    }
     prior_pairs: list[tuple[float, bool]] = []
     refits = 0
     for target_date in sorted(by_date):
@@ -1360,6 +1364,29 @@ def _print_calibration_walk_forward(
                         labels,
                     ),
                 )
+            blend_base = shrink_probabilities(
+                calibrated,
+                model,
+                weight=shrinkages[0],
+            )
+            for market_weight in blend_weights:
+                blended = _logit_blend(
+                    blend_base,
+                    market,
+                    market_weight=market_weight,
+                )
+                if blended is not None:
+                    blend_rows[market_weight].append(
+                        (
+                            target_date,
+                            station,
+                            model,
+                            blended,
+                            market,
+                            outcome,
+                            labels,
+                        ),
+                    )
             for weight in shrinkages:
                 probabilities = shrink_probabilities(
                     calibrated,
@@ -1448,6 +1475,48 @@ def _print_calibration_walk_forward(
             report.update(deltas)
     if len(shrinkages) > 1:
         report["weights"] = weight_reports
+    blend_reports: dict[str, object] = {}
+    for market_weight in blend_weights:
+        blended_rows = blend_rows[market_weight]
+        if not blended_rows:
+            continue
+        scores = _temperature_scores(blended_rows, policy_index=3)
+        sanitized = {
+            key: value if isfinite(value) else None
+            for key, value in scores.items()
+        }
+        label = (
+            f"calibrated_shrink={shrinkages[0]:.2f}_blend_w={market_weight:.2f}"
+        )
+        print(
+            f"{label} {len(blended_rows)} {scores['brier']:.4f} "
+            f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+            f"{scores['ece']:.4f} {scores['slope']:.4f} "
+            f"{scores['top1']:.4f}",
+        )
+        deltas: dict[str, list[float]] = {}
+        for metric in ("brier", "logloss", "rps"):
+            low, high = _cluster_bootstrap_pair_delta(
+                [
+                    (
+                        row[0],
+                        (row[3], row[5], row[6]),
+                        (row[2], row[5], row[6]),
+                    )
+                    for row in blended_rows
+                ],
+                metric=metric,
+            )
+            deltas[f"{metric}_delta_ci95"] = [low, high]
+            print(
+                f"{label} {metric}_delta_vs_calibrated ci95=[{low:+.4f},{high:+.4f}]",
+            )
+        blend_reports[f"{market_weight:.2f}"] = {
+            "metrics": sanitized,
+            "deltas": deltas,
+        }
+    if blend_reports:
+        report["calibration_blend"] = blend_reports
     if select and selected_rows:
         selected_scores = _temperature_scores(selected_rows, policy_index=3)
         selected_report = {
@@ -1832,11 +1901,40 @@ def main() -> int:
         default="brier",
         help="prior-only objective for shrinkage selection (default: brier)",
     )
+    parser.add_argument(
+        "--calibration-blend-weights",
+        default="",
+        help=(
+            "comma-separated market weights to blend AFTER calibration; "
+            "diagnostic, requires --nowcast-calibration-walk-forward"
+        ),
+    )
     args = parser.parse_args()
 
+    try:
+        calibration_blend_weights = tuple(
+            float(value)
+            for value in args.calibration_blend_weights.split(",")
+            if value.strip()
+        )
+    except ValueError:
+        parser.error("--calibration-blend-weights must be comma-separated numbers")
+    if any(
+        not 0.0 <= weight <= 1.0 for weight in calibration_blend_weights
+    ):
+        parser.error("--calibration-blend-weights must be in [0, 1]")
+    if calibration_blend_weights and not args.nowcast_calibration_walk_forward:
+        parser.error(
+            "--calibration-blend-weights requires "
+            "--nowcast-calibration-walk-forward",
+        )
     shrinkages = tuple(dict.fromkeys(args.calibration_shrinkage))
     if any(not 0.0 <= weight <= 1.0 for weight in shrinkages):
         parser.error("--calibration-shrinkage weights must be in [0, 1]")
+    if calibration_blend_weights and len(shrinkages) > 1:
+        parser.error(
+            "--calibration-blend-weights accepts one --calibration-shrinkage weight",
+        )
     if args.calibration_shrinkage_select and not args.nowcast_calibration_walk_forward:
         parser.error(
             "--calibration-shrinkage-select requires "
@@ -2543,6 +2641,7 @@ def main() -> int:
                 min_pairs=args.calibration_min_pairs,
                 method=args.calibration_method,
                 shrinkages=args.calibration_shrinkage,
+                blend_weights=calibration_blend_weights,
                 select=args.calibration_shrinkage_select,
                 select_min_events=args.calibration_shrinkage_min_events,
                 select_objective=args.calibration_shrinkage_objective,

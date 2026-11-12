@@ -17,7 +17,12 @@ changes the forward lock.
   (`latest_price`) in logit space and renormalizes; it requires every bracket price, respects
   `--market-price-max-age-seconds`, and prints `market_blend=skip:<reason>` instead of
   imputing when the ladder is incomplete, stale, or non-positive. Default off;
-  last-price OOS validation and executable costs are still missing.
+  last-price OOS validation and executable costs are still missing. The
+  diagnostic `--calibration-blend-weights` applies a fixed market blend after
+  calibration/shrinkage; beta+0.5+0.5 (n=176) gives Brier 0.1892 vs raw blend
+  0.1907, log loss 0.3931 vs 0.3991, RPS 0.1214 vs 0.1211, ECE 0.0137 vs
+  0.0158, top-1 0.8864 vs 0.8807. It is exploratory (weights selected on this
+  sample), not promoted.
 - Probability-calibration artifacts for the ensemble route. `walk_forward_ensemble.py
   --artifact-out PATH --model-version V` writes and registers the final
   isotonic/beta calibrator with family `probability_calibration`; it refuses

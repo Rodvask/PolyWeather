@@ -137,3 +137,24 @@ def test_shrinkage_selection_uses_prior_score_and_raw_fallback() -> None:
         )
         == 0.0
     )
+
+
+def test_calibration_blend_weights_require_walk_forward(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed.py",
+            "--start",
+            "2026-10-04",
+            "--end",
+            "2026-11-08",
+            "--calibration-blend-weights",
+            "0.5",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        benchmark_closed.main()
+    assert exc.value.code == 2
