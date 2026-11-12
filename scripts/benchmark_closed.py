@@ -56,7 +56,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from math import exp, log
+from math import exp, isfinite, log
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -86,6 +86,7 @@ from polyweather.models.calibrate import (
     BetaCalibrator,
     IsotonicCalibrator,
     LadderTemperatureCalibrator,
+    calibrate_probabilities,
     calibration_slope,
 )
 from polyweather.models.calibration_artifacts import (
@@ -1265,6 +1266,86 @@ def _print_temperature(
         _print_temperature_groups(rows, label="split")
 
 
+def _print_isotonic_walk_forward(
+    signals: list[BlendSignal],
+    *,
+    min_pairs: int,
+) -> dict[str, object] | None:
+    """Report PIT isotonic calibration fitted only on earlier closed events."""
+    print(
+        f"\nNOWCAST isotonic_walk_forward min_pairs={min_pairs} "
+        "market=normalized_last_trade",
+    )
+    print("policy n brier logloss rps ece slope top1")
+    by_date: dict[date, list[BlendSignal]] = {}
+    for signal in signals:
+        by_date.setdefault(signal[0], []).append(signal)
+    if not by_date:
+        print("base 0 nan nan nan nan nan nan")
+        print("walk_forward 0 nan nan nan nan nan nan")
+        return None
+    rows: list[TemperatureRow] = []
+    prior_pairs: list[tuple[float, bool]] = []
+    refits = 0
+    for target_date in sorted(by_date):
+        calibrator = (
+            IsotonicCalibrator.fit(prior_pairs)
+            if len(prior_pairs) >= min_pairs
+            else None
+        )
+        if calibrator is not None:
+            refits += 1
+        for _, station, model, market, outcome, labels in by_date[target_date]:
+            probabilities = (
+                calibrate_probabilities(model, calibrator)
+                if calibrator is not None
+                else model
+            )
+            rows.append(
+                (target_date, station, model, probabilities, market, outcome, labels),
+            )
+        for _, _, model, _, outcome, _ in by_date[target_date]:
+            prior_pairs.extend(
+                (probability, label == outcome)
+                for label, probability in model.items()
+            )
+    report: dict[str, object] = {
+        "min_pairs": min_pairs,
+        "refits": refits,
+        "pairs": len(prior_pairs),
+    }
+    for policy, index in (("base", 2), ("walk_forward", 3)):
+        scores = _temperature_scores(rows, policy_index=index)
+        report[policy] = {
+            key: value if isfinite(value) else None
+            for key, value in scores.items()
+        }
+        print(
+            f"{policy} {len(rows)} {scores['brier']:.4f} "
+            f"{scores['logloss']:.4f} {scores['rps']:.4f} "
+            f"{scores['ece']:.4f} {scores['slope']:.4f} "
+            f"{scores['top1']:.4f}",
+        )
+    for metric in ("brier", "logloss", "rps"):
+        low, high = _cluster_bootstrap_pair_delta(
+            [
+                (
+                    row[0],
+                    (row[3], row[5], row[6]),
+                    (row[2], row[5], row[6]),
+                )
+                for row in rows
+            ],
+            metric=metric,
+        )
+        report[f"{metric}_delta_ci95"] = [low, high]
+        print(
+            f"walk_forward {metric}_delta_vs_base ci95=[{low:+.4f},{high:+.4f}]",
+        )
+    print(f"refits={refits} pairs={len(prior_pairs)}")
+    return report
+
+
 def _print_walk_forward_blend(
     signals: list[BlendSignal],
     weights: tuple[float, ...],
@@ -1534,6 +1615,14 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--nowcast-calibration-walk-forward",
+        action="store_true",
+        help=(
+            "report PIT isotonic calibration of the nowcast on closed market "
+            "ladders (requires --nowcast-cutoff; diagnostic, not promotion)"
+        ),
+    )
+    parser.add_argument(
         "--temperature-min-history",
         type=int,
         default=30,
@@ -1629,6 +1718,13 @@ def main() -> int:
         parser.error("--nowcast-group requires --nowcast-cutoff")
     if args.nowcast_temperature and args.nowcast_cutoff is None:
         parser.error("--nowcast-temperature requires --nowcast-cutoff")
+    if (
+        args.nowcast_calibration_walk_forward
+        and args.nowcast_cutoff is None
+    ):
+        parser.error(
+            "--nowcast-calibration-walk-forward requires --nowcast-cutoff",
+        )
     if args.temperature_min_history < 1:
         parser.error("--temperature-min-history must be positive")
     if args.nautilus and not args.economic:
@@ -1693,6 +1789,7 @@ def main() -> int:
     stale_nowcast_report: dict[str, object] | None = None
     g2_baseline_report: dict[str, object] | None = None
     g2_nowcast_report: dict[str, object] | None = None
+    nowcast_calibration_wf_report: dict[str, object] | None = None
     economic_baseline_signals: list[tuple[str, dict[str, float], dict[str, float], str]] = []
     economic_nowcast_signals: list[tuple[str, dict[str, float], dict[str, float], str]] = []
     baseline_rps: list[float] = []
@@ -2225,6 +2322,11 @@ def main() -> int:
                 nowcast_signals,
                 min_history=args.temperature_min_history,
             )
+        if args.nowcast_calibration_walk_forward and nowcast_signals:
+            nowcast_calibration_wf_report = _print_isotonic_walk_forward(
+                nowcast_signals,
+                min_pairs=args.calibration_min_pairs,
+            )
         if args.nowcast_group and nowcast_signals:
             _print_nowcast_group(args.nowcast_group, nowcast_signals)
         if blend_weights and nowcast_signals:
@@ -2316,6 +2418,7 @@ def main() -> int:
             "skipped": skipped_nowcast,
             "metrics": nowcast_means,
             "g2": g2_nowcast_report,
+            "calibration_walk_forward": nowcast_calibration_wf_report,
             "economic": economic_nowcast_report,
             "walk_forward": walk_forward_nowcast_report,
             "stress": stress_nowcast_report,

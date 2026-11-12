@@ -41,7 +41,11 @@ changes the forward lock.
   0.2740, ECE 0.0196, slope 1.4259. The source is in-sample for the fit, not
   an OOS result. `predict_brackets --nowcast-artifact --calibration-artifact`
   smoke on KLAX 2026-11-10 calibrated 11 highest brackets and skipped
-  lowest. Market-source artifacts without `kinds` are refused. Ensemble calibration remains
+  lowest. Market-source artifacts without `kinds` are refused.
+  `benchmark_closed --nowcast-calibration-walk-forward` adds a PIT OOS
+  diagnostic (26 refits, min 500 pairs, n=176): Brier 0.2134→0.2337, log
+  loss 0.4949→0.8436, RPS 0.1482→0.1591, ECE 0.0196→0.0099, top-1 0.8580.
+  The artifact is not promoted: ECE improves but log loss/Brier worsen. Ensemble calibration remains
   synthetic-ladder based.
 - Forward scoring now reports **probability calibration slope** and **10-bin
   reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py

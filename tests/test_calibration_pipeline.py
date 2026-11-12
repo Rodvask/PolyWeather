@@ -87,3 +87,23 @@ def test_market_calibration_artifact_rejects_forward_holdout(
     with pytest.raises(SystemExit) as exc:
         benchmark_closed.main()
     assert exc.value.code == 2
+
+
+def test_market_calibration_walk_forward_requires_nowcast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed.py",
+            "--start",
+            "2026-10-04",
+            "--end",
+            "2026-11-08",
+            "--nowcast-calibration-walk-forward",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        benchmark_closed.main()
+    assert exc.value.code == 2
