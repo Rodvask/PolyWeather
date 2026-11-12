@@ -152,6 +152,27 @@ def test_summary_pairs_maker_and_taker_at_same_exit() -> None:
     assert paired["positive_delta_rate"] == 0.5
 
 
+def test_summary_uses_selected_denominator_and_actual_fee() -> None:
+    summary = summarize_execution(
+        [_row()],
+        selected_books=4,
+        fee_rate=0.02,
+    )
+    assert summary["books"] == 1
+    assert summary["selected_books"] == 4
+    taker = summary["taker"]  # type: ignore[index]
+    maker = summary["maker"]  # type: ignore[index]
+    assert taker["fill_rate"] == 0.25
+    assert maker["fill_rate"] == 0.25
+    assert taker["fee_rate"] == 0.02
+    assert maker["fee_rate"] == 0.0
+
+
+def test_summary_rejects_selected_smaller_than_rows() -> None:
+    with pytest.raises(ValueError):
+        summarize_execution([_row()], selected_books=0)
+
+
 def test_summary_reports_taker_sweeps() -> None:
     summary = summarize_execution(
         [

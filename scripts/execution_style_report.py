@@ -325,9 +325,9 @@ def _fmt(value: object, digits: int = 2) -> str:
 
 def _text(report: dict[str, object]) -> None:
     print(
-        f"execution books={report['books']} tokens={report['tokens']} "
-        f"shares={report['shares']} horizon={report['horizon_minutes']}m "
-        f"fee_rate={report['fee_rate']}",
+        f"execution books={report['books']} selected={report['selected_books']} "
+        f"tokens={report['tokens']} shares={report['shares']} "
+        f"horizon={report['horizon_minutes']}m fee_rate={report['fee_rate']}",
     )
     print(
         "style fills fill_rate mean_entry entry_slip swept entry_fee markout_n "
@@ -409,7 +409,11 @@ def main() -> int:
             max_quote_gap_seconds=args.max_quote_gap_seconds,
             fee_rate=args.fee_rate,
         )
-    report = summarize_execution(rows)
+    report = summarize_execution(
+        rows,
+        selected_books=selected,
+        fee_rate=args.fee_rate,
+    )
     report.update(
         {
             "start": args.start.isoformat(),

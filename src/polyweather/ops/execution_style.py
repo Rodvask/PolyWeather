@@ -177,6 +177,8 @@ def _style_summary(
     rows: list[ExecutionRow],
     *,
     maker: bool,
+    denominator: int | None = None,
+    fee_rate: float = FEE_RATE,
 ) -> dict[str, object]:
     if maker:
         filled = [row for row in rows if row.maker_filled]
@@ -200,16 +202,18 @@ def _style_summary(
         nets = [row.taker_net_bps for row in rows if row.taker_net_bps is not None]
         fees = [row.taker_fee_per_share for row in rows]
         slippages = [row.taker_slippage for row in rows]
+    total = denominator if denominator is not None else len(rows)
     return {
         "books": len(rows),
+        "denominator": total,
         "fills": len(filled),
-        "fill_rate": len(filled) / len(rows) if rows else None,
+        "fill_rate": len(filled) / total if total else None,
         "mean_entry": _mean(entries),
         "mean_entry_slippage": _mean(slippages),
         "median_entry_slippage": _median(slippages),
         "swept_entries": sum(1 for value in slippages if value > 0.001),
         "mean_fee_per_share": _mean(fees),
-        "fee_rate": 0.0 if maker else FEE_RATE,
+        "fee_rate": 0.0 if maker else fee_rate,
         "rebate_rate": MAKER_REBATE_RATE if maker else 0.0,
         "rebate_modeled": False,
         "markout_n": len(nets),
@@ -229,9 +233,22 @@ def _spread_bucket(spread: float) -> str:
     return ">0.03"
 
 
-def summarize_execution(rows: Iterable[ExecutionRow]) -> dict[str, object]:
-    """Aggregate paired maker/taker rows by style, spread and pair."""
+def summarize_execution(
+    rows: Iterable[ExecutionRow],
+    *,
+    selected_books: int | None = None,
+    fee_rate: float = FEE_RATE,
+) -> dict[str, object]:
+    """Aggregate paired maker/taker rows by style, spread and pair.
+
+    ``selected_books`` is the number of books that passed the book filters
+    before quote/taker availability was checked. It is the denominator for
+    fill rates; ``len(rows)`` only counts observable books.
+    """
     row_list = list(rows)
+    total_books = selected_books if selected_books is not None else len(row_list)
+    if total_books < len(row_list):
+        raise ValueError("selected_books cannot be smaller than observable rows")
     paired = [
         row
         for row in row_list
@@ -247,9 +264,20 @@ def summarize_execution(rows: Iterable[ExecutionRow]) -> dict[str, object]:
         by_spread[_spread_bucket(row.spread)].append(row)
     return {
         "books": len(row_list),
+        "selected_books": total_books,
         "tokens": len({row.token_id for row in row_list}),
-        "taker": _style_summary(row_list, maker=False),
-        "maker": _style_summary(row_list, maker=True),
+        "taker": _style_summary(
+            row_list,
+            maker=False,
+            denominator=total_books,
+            fee_rate=fee_rate,
+        ),
+        "maker": _style_summary(
+            row_list,
+            maker=True,
+            denominator=total_books,
+            fee_rate=fee_rate,
+        ),
         "paired": {
             "n": len(paired),
             "mean_taker_net_bps": _mean(
@@ -269,8 +297,8 @@ def summarize_execution(rows: Iterable[ExecutionRow]) -> dict[str, object]:
                     if group
                     else None
                 ),
-                "taker": _style_summary(group, maker=False),
-                "maker": _style_summary(group, maker=True),
+                "taker": _style_summary(group, maker=False, fee_rate=fee_rate),
+                "maker": _style_summary(group, maker=True, fee_rate=fee_rate),
             }
             for bucket, group in sorted(by_spread.items())
         },
