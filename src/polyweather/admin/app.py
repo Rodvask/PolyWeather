@@ -6,6 +6,7 @@ production; in development, Vite proxies ``/api`` to this process.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections.abc import Iterator
@@ -37,6 +38,7 @@ WEB_DIST = Path(
 ).resolve()
 LOGIN_WINDOW_S = 15 * 60
 LOGIN_MAX_FAILURES = 5
+logger = logging.getLogger("polyweather.admin")
 
 
 def _safe_next(value: str | None) -> str:
@@ -143,14 +145,17 @@ def create_app(
     @app.middleware("http")
     async def security_and_auth(request: Request, call_next: Any) -> Response:
         path = request.url.path
+        response: Response
         if path == "/login":
             if auth.is_authenticated(request):
                 next_path = _safe_next(request.query_params.get("next"))
-                return _security_headers(RedirectResponse(next_path, status_code=303), path)
+                response = RedirectResponse(next_path, status_code=303)
+            else:
+                response = await call_next(request)
         elif not _is_public(path):
             if not auth.is_authenticated(request):
                 if path.startswith("/api/"):
-                    response: Response = JSONResponse({"detail": "Unauthorized"}, status_code=401)
+                    response = JSONResponse({"detail": "Unauthorized"}, status_code=401)
                 else:
                     target = path
                     if request.url.query:
@@ -159,9 +164,13 @@ def create_app(
                         f"/login?next={quote(target, safe='')}",
                         status_code=303,
                     )
-                return _security_headers(response, path)
-            request.state.admin_authenticated = True
-        response = await call_next(request)
+            else:
+                request.state.admin_authenticated = True
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
+        if path.startswith("/api/"):
+            logger.info("%s %s -> %s", request.method, path, response.status_code)
         return _security_headers(response, path)
 
     def _security_headers(response: Response, path: str) -> Response:

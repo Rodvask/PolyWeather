@@ -47,6 +47,14 @@ export function LoginPage() {
     try {
       const result = await api.login(password, next);
       queryClient.removeQueries({ queryKey: queryKeys.me });
+      const authenticated = await api.me();
+      if (!authenticated?.authenticated) {
+        setError(
+          "Signed in, but the browser did not retain the session cookie. Allow cookies and open the console in a top-level tab.",
+        );
+        return;
+      }
+      queryClient.setQueryData(queryKeys.me, authenticated);
       navigate(safeNext(result.next), { replace: true });
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) {

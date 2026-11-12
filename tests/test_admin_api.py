@@ -255,3 +255,14 @@ def test_spa_assets_are_gzipped(
         response = client.get("/models", headers={"Accept-Encoding": "gzip"})
         assert response.status_code == 200
         assert response.headers["content-encoding"] == "gzip"
+
+
+def test_api_requests_are_logged(
+    app_config: AdminConfig,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = create_app(app_config, store_factory=FakeStore)
+    with TestClient(app) as client, caplog.at_level("INFO", logger="polyweather.admin"):
+        response = client.get("/api/v1/meta")
+    assert response.status_code == 200
+    assert any("GET /api/v1/meta -> 200" in record.getMessage() for record in caplog.records)

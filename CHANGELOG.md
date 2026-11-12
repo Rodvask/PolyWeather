@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Fixed
 
+- Login now verifies the session with `/auth/me` before navigating. If the browser
+  drops the session cookie, the form stays on the login page with an actionable
+  cookie error instead of silently looping back. API requests log method, path
+  and status (never bodies or query strings) to make the next attempt diagnosable.
 - Admin requests now abort after 15 seconds instead of waiting forever. A stalled
   `/auth/me` shows a "Console unavailable" card with Retry; a stalled login
   re-enables the form and reports the timeout. This covers dead keep-alive
