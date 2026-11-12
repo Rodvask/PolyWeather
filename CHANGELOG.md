@@ -21,6 +21,18 @@ changes the forward lock.
   (2026-11-10, primary nowcast, 110 brackets): slope **0.8838**, 98/110
   brackets in `[0, 0.1)` with mean 0.0065 vs observed 0.0102. This is one
   target and does not clear G2.
+- `scripts/execution_style_report.py` (`make execution`) adds a read-only
+  maker/taker ablation on stored books, quotes and trades. Taker entry walks the
+  ask ladder and charges the fee per level; maker entry rests at the best bid
+  with **fee 0**, no rebate credit, and fills on the first crossing quote or
+  accumulated SELL trades. Both mark out at the same absolute exit using the
+  executable bid, and books within `horizon + quote_gap` of market end are
+  excluded. Smoke 2026-11-10→11, 5 shares, 60 m: 4,903 books / 81 tokens;
+  taker 2,887 markouts at **−3,619 bps** mean; maker 657 fills (**13.4%**) at
+  **−2,054 bps**; paired 596, maker − taker **+1,520 bps**, positive delta
+  rate 100% (mechanical: bid entry vs ask entry, same exit). Maker fills ignore
+  queue position, so the fill rate is an upper bound; the numbers are
+  descriptive, not a P&L claim.
 - One-command Docker Compose deployment: a single supervised `app` container
   (collector, WSS, shadow scheduler and an in-container `supercronic` timer)
   plus Postgres. The entrypoint applies migrations before starting supervisord,
