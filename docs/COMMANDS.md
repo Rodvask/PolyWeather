@@ -57,6 +57,7 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-10
 .venv/bin/python scripts/shadow_report.py
 .venv/bin/python scripts/shadow_report.py --json
+.venv/bin/python scripts/shadow_report.py --end 2026-11-11 --json-out artifacts/shadow/report-2026-11-11.json
 .venv/bin/python scripts/markout_report.py --start 2026-11-10 --end 2026-11-12 --horizons 1,5,60
 .venv/bin/python scripts/execution_style_report.py --start 2026-11-10 --end 2026-11-11 --shares 5 --horizons 1,5,60
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --dry-run

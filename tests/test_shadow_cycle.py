@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from polyweather.storage.postgres import PostgresStore
-from scripts.shadow_cycle import _select_daily_runs
+from scripts.shadow_cycle import _select_daily_runs, main
 
 TEST_DSN = os.getenv("TEST_DATABASE_URL")
 
@@ -83,3 +83,20 @@ def _insert_run(
             (run_id, station, f"{version}-{station}"),
         )
     return run_id
+
+
+def test_dry_run_includes_shadow_report(monkeypatch, capsys) -> None:
+    target = date.today()
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "shadow_cycle.py",
+            "--date",
+            target.isoformat(),
+            "--dry-run",
+        ],
+    )
+    assert main() == 0
+    out = capsys.readouterr().out
+    assert "scripts/shadow_report.py" in out
+    assert f"report-{target.isoformat()}.json" in out

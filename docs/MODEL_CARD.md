@@ -266,7 +266,7 @@ execution simulation.
 | Calibration slope | 1.443 (range 0.85–1.15) | **Does not pass** |
 | CRPS vs raw ensemble | Not measured | Pending |
 | Forward L2 | 2026-11-10 highest: 55/55 books; 1 bracket with raw depth (KSEA 54-55°F, 234.84 shares), 0 deployable under 10–25%/1–2-tick policy; lowest stale | Partial |
-| Forward score | 2026-11-10: 110 brackets, Brier 0.0188, top-1 0.900; only 15 market brackets, model Brier 0.1153 vs market 0.0959, skill -0.2015 | One target; no edge |
+| Forward score | 2026-11-10→11: 220 brackets, Brier 0.0187, log loss 0.0710, ECE 0.0149, slope 0.8320, top-1 0.900; 40 market brackets, model 0.0707 vs market 0.0618, skill -0.1433 | Two targets; slope outside 0.85–1.15; no edge |
 
 **Conclusion:** G2 **not approved**. The result is diagnostic, not an
 authorization to trade. The favorable Brier must not be presented as an economic
@@ -274,20 +274,27 @@ edge.
 
 ### Forward
 
-The first reserved target, 2026-11-10, now has settled labels: 5 stations,
-110 brackets, 22 per station. The primary nowcast scores Brier **0.0188**,
-log loss **0.0694**, ECE **0.0190**, calibration slope **0.8838**, top-1 **0.900**. The 10-bin reliability table is in the scorer's aggregate JSON; on this target 98/110 brackets are in `[0, 0.1)` with mean probability 0.0065 and observed rate 0.0102. The slope is inside `[0.85, 1.15]` for this single target but cannot clear G2 alone. The market comparison is
-much smaller: only **15 brackets** have a timestamped cutoff book quote. On
-that subset the model Brier is **0.1153** versus market **0.0959**, for a Brier
-skill of **-0.2015** (the model is worse). The secondary ensemble refresh has
-Brier 0.0683 over 110 brackets, but on its 49 market brackets it is also worse
-(model 0.1251 vs market 0.0929, skill -0.3466). The baseline and the older
-ensemble have only 22 brackets and no market quote.
+The first two reserved targets, 2026-11-10 and 2026-11-11, now have settled
+labels: 5 stations, 220 brackets, 22 per station per target. The primary
+nowcast scores Brier **0.0187**, log loss **0.0710**, ECE **0.0149**,
+calibration slope **0.8320**, top-1 **0.900**. On 2026-11-11 alone it scores
+Brier 0.0185, log loss 0.0726, ECE 0.0182, slope 0.7851, top-1 0.900. The
+10-bin reliability table is in the scorer's aggregate JSON; most brackets sit
+in `[0, 0.1)`. The pooled slope is **outside** `[0.85, 1.15]`, and the
+11-11-only slope is also below the range, so this sample does **not** clear G2.
+The market comparison is still smaller: **40 brackets** have a timestamped
+cutoff book quote. On that subset the model Brier is **0.0707** versus market
+**0.0618**, for a Brier skill of **-0.1433** (the model is worse). On
+2026-11-11 alone, 25 market brackets give model 0.0440 versus market 0.0414,
+skill -0.0622. The secondary ensemble refresh has Brier **0.0662** over 110
+brackets on 2026-11-11; on its **64** market brackets model 0.0980 versus
+market 0.1058, skill **+0.0746**, which is not enough to offset the primary
+route.
 
-This is one target and a small, non-random market subset. It does **not**
+These are two targets and a small, non-random market subset. They do **not**
 demonstrate an edge and must not be presented as one. The scorer
-`scripts/forward_score.py` persisted `artifacts/forward/forward-score-2026-11-11.json`
-with status `ok`; `scripts/audit_forward_predictions.py` reports `ok` with no
+`scripts/forward_score.py` persisted `artifacts/forward/latest.json` with
+status `ok`; `scripts/audit_forward_predictions.py` reports `ok` with no
 missing primary stations.
 
 ## 5. Known limitations

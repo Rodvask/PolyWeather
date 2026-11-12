@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from polyweather.ops.shadow_report import ShadowReportRow, summarize_shadow
+from scripts.shadow_report import main
+
+TEST_DSN = os.getenv("TEST_DATABASE_URL")
 
 
 def _row(
@@ -89,3 +97,26 @@ def test_empty_report_is_zero() -> None:
     assert summary["buys"] == 0
     assert summary["roi"] == 0.0
     assert summary["by_decision"] == {}
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
+def test_cli_json_out_writes_nested_report(tmp_path, monkeypatch) -> None:
+    assert TEST_DSN is not None
+    report_path = tmp_path / "nested" / "shadow.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "shadow_report.py",
+            "--dsn",
+            TEST_DSN,
+            "--end",
+            "2099-01-01",
+            "--json-out",
+            str(report_path),
+        ],
+    )
+    assert main() == 0
+    payload = json.loads(report_path.read_text(encoding="utf-8"))
+    assert "overall" in payload
+    assert payload["overall"]["decisions"] >= 0

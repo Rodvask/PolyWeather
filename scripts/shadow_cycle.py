@@ -4,8 +4,9 @@
 The cycle is intentionally a thin orchestrator over the tested CLIs. It does
 not place orders. Artifacts are built/verified before market collection, but
 predictions are persisted after books are captured, so each decision sees the
-books observed at decision time. A dry run prints every command and stops
-before touching the network or the database.
+books observed at decision time. After settlement it writes the pooled shadow
+report to ``artifacts/shadow/report-<target>.json``. A dry run prints every
+command and stops before touching the network or the database.
 """
 
 from __future__ import annotations
@@ -103,6 +104,7 @@ def main() -> int:
     )
     parser.add_argument("--skip-collect", action="store_true")
     parser.add_argument("--skip-settle", action="store_true")
+    parser.add_argument("--skip-report", action="store_true")
     parser.add_argument(
         "--statistics",
         default="highest",
@@ -210,6 +212,15 @@ def main() -> int:
         args.horizon,
         "--build-only",
     )
+    report_path = ROOT / "artifacts" / "shadow" / f"report-{args.date.isoformat()}.json"
+    report_command = _command(
+        sys.executable,
+        ROOT / "scripts" / "shadow_report.py",
+        "--end",
+        args.date.isoformat(),
+        "--json-out",
+        report_path,
+    )
 
     if args.dry_run:
         if not args.skip_label_refresh:
@@ -222,7 +233,11 @@ def main() -> int:
             for command in collect_commands:
                 print("$ " + " ".join(shlex.quote(part) for part in command))
         print("$ " + " ".join(shlex.quote(part) for part in refresh_command))
-        print("dry-run: skipping run discovery, shadow_fills, settle_shadow")
+        if not args.skip_report:
+            print("$ " + " ".join(shlex.quote(part) for part in report_command))
+        print(
+            "dry-run: skipping run discovery, shadow_fills, settle_shadow, shadow_report"
+        )
         return 0
 
     if not args.skip_label_refresh:
@@ -281,6 +296,9 @@ def main() -> int:
             ),
             env=env,
         )
+
+    if not args.skip_report:
+        _run(report_command, env=env)
 
     print(f"shadow_cycle target={args.date} runs={run_ids}")
     return 0

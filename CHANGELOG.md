@@ -31,6 +31,9 @@ changes the forward lock.
 
 ### Added
 
+- The daily shadow cycle now writes `artifacts/shadow/report-<target>.json` after
+  settlement with `shadow_report.py --json-out`; `--skip-report` opts out. The
+  report remains read-only and is not yet compared with the backtest.
 - Healthcheck admin liveness: when `ADMIN_PASSWORD` or
   `ADMIN_ALLOW_ANONYMOUS` configures the console, the check probes the local
   admin `/healthz` and reports a critical `admin` issue if the console is

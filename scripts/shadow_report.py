@@ -2,7 +2,8 @@
 """Report persisted shadow decisions and realized simulated P&L.
 
 Unsettled BUYs carry simulated cost but no realized P&L; ROI uses settled BUYs
-only. This script reads the database and never places orders.
+only. This script reads the database and never places orders. ``--json-out``
+persists the same report for the daily cycle.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import json
 import os
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 from polyweather.ops.shadow_report import ShadowReportRow, summarize_shadow
 from polyweather.storage.postgres import PostgresStore
@@ -42,6 +44,7 @@ def main() -> int:
     parser.add_argument("--start", type=date.fromisoformat, default=None)
     parser.add_argument("--end", type=date.fromisoformat, default=date.today())
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args()
     if args.start is not None and args.start > args.end:
         parser.error("--start must be on or before --end")
@@ -116,6 +119,12 @@ def main() -> int:
             net_edge,
         ) in rows
     )
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
