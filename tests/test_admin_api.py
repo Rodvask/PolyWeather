@@ -6,8 +6,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from polyweather.admin import app as admin_app
 from polyweather.admin.app import _safe_next, create_app
-from polyweather.admin.config import AdminConfig
+from polyweather.admin.config import AdminConfig, AdminConfigError
 
 
 class FakeStore:
@@ -137,6 +138,22 @@ def test_anonymous_mode_skips_login() -> None:
         assert client.get("/api/v1/overview").status_code == 200
 
 
+def test_anonymous_and_password_are_mutually_exclusive() -> None:
+    config = AdminConfig(
+        dsn="postgresql://unused",
+        password="test-password",
+        secret="test-secret-with-enough-entropy",
+        host="127.0.0.1",
+        port=8080,
+        cookie_secure=False,
+        session_hours=12,
+        allow_anonymous=True,
+        api_token=None,
+    )
+    with pytest.raises(AdminConfigError, match="cannot be combined"):
+        config.validate()
+
+
 def test_login_page_is_public_and_redirects_when_authenticated(client: TestClient) -> None:
     unauthenticated = client.get("/login", follow_redirects=False)
     assert unauthenticated.status_code in {200, 503}
@@ -157,3 +174,35 @@ def test_safe_next_rejects_external_and_control(value: str) -> None:
 
 def test_safe_next_keeps_internal_path() -> None:
     assert _safe_next("/paper?tab=open") == "/paper?tab=open"
+
+
+def test_spa_serves_index_and_immutable_assets(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    app_config: AdminConfig,
+) -> None:
+    index = tmp_path / "index.html"
+    index.write_text("<html>spa</html>")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "app.js").write_text("console.log('ok')")
+    monkeypatch.setattr(admin_app, "WEB_DIST", tmp_path)
+    app = create_app(app_config, store_factory=FakeStore)
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/login", json={"password": "test-password"})
+        deep_link = client.get("/models")
+        assert deep_link.status_code == 200
+        assert deep_link.text == "<html>spa</html>"
+        assert deep_link.headers["cache-control"] == "no-store"
+        asset = client.get("/assets/app.js")
+        assert asset.status_code == 200
+        assert asset.text == "console.log('ok')"
+        assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_admin_database_url_overrides_pipeline_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ADMIN_ALLOW_ANONYMOUS", raising=False)
+    monkeypatch.setenv("ADMIN_PASSWORD", "test-password")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://writer@db/polyweather")
+    monkeypatch.setenv("ADMIN_DATABASE_URL", "postgresql://reader@db/polyweather")
+    assert AdminConfig.from_env().dsn == "postgresql://reader@db/polyweather"

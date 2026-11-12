@@ -44,7 +44,7 @@ class AdminAuth:
         return "admin"
 
     def is_authenticated(self, request: Request) -> bool:
-        if self.config.allow_anonymous:
+        if self.config.allow_anonymous and self.config.password is None:
             return True
         if self.read_session(request.cookies.get(COOKIE_NAME)) is not None:
             return True

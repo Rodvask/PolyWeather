@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Added
 
+- Admin security hardening: `ADMIN_DATABASE_URL` supports a read-only Postgres
+  role, `ADMIN_ALLOW_ANONYMOUS` and `ADMIN_PASSWORD` are now mutually exclusive,
+  and anonymous mode cannot bypass a configured password. SPA deep links and
+  immutable asset caching are covered by tests.
 - Read-only admin console at `127.0.0.1:8080`: FastAPI JSON API under `/api/v1`
   backed by `SELECT`-only queries, plus a React 19/TypeScript 7/Vite 8 SPA. It
   shows system health, prediction runs, the shadow ledger, source freshness and

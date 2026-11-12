@@ -52,7 +52,7 @@ class AdminConfig:
         if port < 1 or port > 65535:
             raise AdminConfigError("ADMIN_PORT must be between 1 and 65535")
         return cls(
-            dsn=os.getenv("DATABASE_URL", DEFAULT_DSN),
+            dsn=os.getenv("ADMIN_DATABASE_URL") or os.getenv("DATABASE_URL", DEFAULT_DSN),
             password=password,
             secret=secret,
             host=os.getenv("ADMIN_HOST", "127.0.0.1"),
@@ -76,6 +76,11 @@ class AdminConfig:
     def validate(self) -> None:
         if not self.host:
             raise AdminConfigError("ADMIN_HOST cannot be empty")
+        if self.allow_anonymous and self.password is not None:
+            raise AdminConfigError(
+                "ADMIN_ALLOW_ANONYMOUS cannot be combined with ADMIN_PASSWORD; "
+                "choose one authentication mode",
+            )
         if (
             self.allow_anonymous
             and not self.password

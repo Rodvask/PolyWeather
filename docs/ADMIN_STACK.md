@@ -55,7 +55,8 @@ applications, Astro for content, SvelteKit for lean interactive apps
   framework; the UI is bespoke and small.
 - **Production:** one container/process. The Docker build has a Node stage that emits
   static assets; the runtime image has no Node.
-- **Security:** read-only Postgres role for the admin DSN, short statement timeout,
+- **Security:** set `ADMIN_DATABASE_URL` to a read-only Postgres role (falls back to
+  `DATABASE_URL`), short statement timeout,
   session cookie with `HttpOnly`/`SameSite=Lax`, origin checks on auth mutations,
   rate-limited login, and no write routes in the admin process.
 
@@ -70,6 +71,8 @@ applications, Astro for content, SvelteKit for lean interactive apps
   exited and the data/paper jobs continue unaffected.
 - systemd: `polyweather-admin.service` is part of `polyweather.target`. It is
   optional in effect: a missing password produces a clean exit, not a restart loop.
+- `ADMIN_ALLOW_ANONYMOUS` and `ADMIN_PASSWORD` are mutually exclusive; the server
+  refuses to start if both are set.
 - Authentication: signed HttpOnly `SameSite=Lax` cookie, 12-hour default lifetime,
   per-IP login rate limiting, origin checks on login/logout, and no write handlers.
   Automation can use `ADMIN_API_TOKEN` as a bearer token.
