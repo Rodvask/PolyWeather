@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -383,3 +384,25 @@ def test_market_price_ladder_normalizes_complete_prices() -> None:
     assert sum(ladder.values()) == pytest.approx(1.0)
     assert ladder["70-71°F"] == pytest.approx(0.7)
     assert ladder["72-73°F"] == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--market-blend-weight", "1.5"],
+        ["--market-blend-weight", "-0.1"],
+        ["--market-price-max-age-seconds", "0"],
+    ],
+)
+def test_market_blend_rejects_invalid_ranges(
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["predict_brackets.py", "--target", "2026-11-11", *arguments],
+    )
+    with pytest.raises(SystemExit) as exc:
+        predict_brackets.main()
+    assert exc.value.code == 2

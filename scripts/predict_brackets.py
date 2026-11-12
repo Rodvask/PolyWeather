@@ -259,6 +259,12 @@ def main() -> int:
         parser.error("--confidence must be in (0, 1)")
     if args.max_book_age_seconds < 1:
         parser.error("--max-book-age-seconds must be positive")
+    if args.market_blend_weight is not None and not (
+        0.0 <= args.market_blend_weight <= 1.0
+    ):
+        parser.error("--market-blend-weight must be in [0, 1]")
+    if args.market_price_max_age_seconds < 1:
+        parser.error("--market-price-max-age-seconds must be positive")
 
     as_of = args.as_of or datetime.now(UTC)
     today = as_of.date()
