@@ -12,6 +12,13 @@ changes the forward lock.
 
 ### Added
 
+- Relative-value research report: `src/polyweather/execution/relative_value.py`
+  implements the conservative `YES_k + NO_j` payoff (`1 + p_lcb_k - p_ucb_j`),
+  mirrored NO ask (`1 - yes_bid_j`), both taker fees and binding capacity.
+  `scripts/relative_value_report.py` (`make relative RUN_ID=<id>`) applies the
+  same PIT/book checks as the NO diagnostic and ranks ordered pairs. PIT runs
+  327–331 (2026-11-11): 9 candidates across 48 pairs; this is research, not an
+  order path and not executable edge (labels pending, tiny depth).
 - Operations dashboard: `scripts/ops_dashboard.py` (`make dashboard`,
   `polyweather-dashboard.timer` every 15 min) renders a read-only,
   self-contained `artifacts/dashboard/latest.html` + `.json` with health/real

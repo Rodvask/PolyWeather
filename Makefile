@@ -5,7 +5,7 @@ LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard health services status stop restart verify-units test lint format check logs down docker-logs
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative health services status stop restart verify-units test lint format check logs down docker-logs
 
 help:
 	@printf '%s\n' \
@@ -23,6 +23,7 @@ help:
 	  '  make leakage    Audit persisted predictions for point-in-time leakage' \
 	  '  make gate       Evaluate all Gate G1 criteria' \
 	  '  make dashboard  Render the static operations dashboard' \
+	  '  make relative   Rank YES_k + NO_j pairs for RUN_ID=<id>' \
 	  '  make health     Check freshness (after the first collection cycle)' \
 	  '  make services   Install and enable the Linux systemd automation target' \
 	  '  make status     Show the automation target, timers and health' \
@@ -76,6 +77,10 @@ gate:
 
 dashboard:
 	@$(LOAD_ENV) $(PY) scripts/ops_dashboard.py --hours 24
+
+relative:
+	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 2; }
+	@$(LOAD_ENV) $(PY) scripts/relative_value_report.py --run-id $(RUN_ID)
 
 health:
 	@$(LOAD_ENV) $(PY) scripts/healthcheck.py
