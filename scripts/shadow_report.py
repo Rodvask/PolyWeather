@@ -24,6 +24,20 @@ DEFAULT_DSN = os.getenv(
 )
 
 
+def _write_report(path: Path, report: dict[str, object]) -> None:
+    """Write the report atomically so a crash cannot leave a partial artifact."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _format(summary: dict[str, object]) -> str:
     decisions = summary["by_decision"]
     return (
@@ -119,12 +133,10 @@ def main() -> int:
             net_edge,
         ) in rows
     )
+    report["end"] = args.end.isoformat()
+    report["start"] = args.start.isoformat() if args.start is not None else None
     if args.json_out is not None:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(
-            json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
+        _write_report(args.json_out, report)
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0

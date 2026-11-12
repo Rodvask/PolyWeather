@@ -124,6 +124,9 @@ def test_cli_json_out_writes_nested_report(tmp_path, monkeypatch) -> None:
     payload = json.loads(report_path.read_text(encoding="utf-8"))
     assert "overall" in payload
     assert payload["overall"]["decisions"] >= 0
+    assert payload["end"] == "2099-01-01"
+    assert payload["start"] is None
+    assert not report_path.with_name(report_path.name + ".tmp").exists()
 
 
 def test_report_path_is_canonical(tmp_path) -> None:

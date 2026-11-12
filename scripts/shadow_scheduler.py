@@ -15,6 +15,7 @@ complete for all shortlist stations before labels are refreshed.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import signal
@@ -105,6 +106,15 @@ def _succeeded_on(dsn: str, target_date: date) -> bool:
     if last_success.tzinfo is None:
         last_success = last_success.replace(tzinfo=UTC)
     return last_success.astimezone(UTC).date() == target_date
+
+
+def _report_complete(path: Path, expected_end: date) -> bool:
+    """Return whether the report is readable and covers the expected horizon."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    return isinstance(payload, dict) and payload.get("end") == expected_end.isoformat()
 
 
 def _has_shadow_decisions_on(dsn: str, run_date: date) -> bool:
@@ -215,7 +225,8 @@ def _execute(
             dsn, resolved_date
         ):
             report_path = shadow_report_path(resolved_date, ROOT)
-            if report_path.is_file():
+            expected_end = resolved_date + timedelta(days=horizon - 1)
+            if _report_complete(report_path, expected_end):
                 log.info(
                     "ensemble shadow decisions and report already exist today; "
                     "skipping"
@@ -223,8 +234,10 @@ def _execute(
                 _record_health(dsn, status="ok", last_ts=datetime.now(UTC))
                 return True
             log.warning(
-                "ensemble shadow decisions exist but %s is missing; rerunning",
+                "ensemble shadow decisions exist but %s is missing or does not "
+                "cover %s; rerunning",
                 report_path,
+                expected_end,
             )
         succeeded = _run_cycle(
             dsn=dsn,

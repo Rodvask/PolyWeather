@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import scripts.shadow_scheduler as scheduler
@@ -46,8 +48,24 @@ def test_retries_when_decisions_exist_without_report(monkeypatch, tmp_path) -> N
 def test_skips_when_decisions_and_report_exist(monkeypatch, tmp_path) -> None:
     calls: list[dict[str, object]] = []
     report = tmp_path / "report.json"
-    report.write_text("{}", encoding="utf-8")
+    expected_end = datetime.now(UTC).date() + timedelta(days=1)
+    report.write_text(
+        json.dumps({"end": expected_end.isoformat()}), encoding="utf-8"
+    )
     _patch_execute(monkeypatch, report, calls)
 
     assert _execute() is True
     assert calls == []
+
+
+def test_report_complete_requires_expected_horizon(tmp_path) -> None:
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"end": "2026-11-14"}), encoding="utf-8")
+    assert scheduler._report_complete(report, date(2026, 11, 14))
+    assert not scheduler._report_complete(report, date(2026, 11, 13))
+
+    report.write_text("{}", encoding="utf-8")
+    assert not scheduler._report_complete(report, date(2026, 11, 14))
+
+    report.write_text("not json", encoding="utf-8")
+    assert not scheduler._report_complete(report, date(2026, 11, 14))
