@@ -8,8 +8,11 @@ and charges the documented Polymarket taker fee per share.
 from __future__ import annotations
 
 import math
+import random
+from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +171,252 @@ def paper_fill_asks(
         average_price=notional / shares,
         levels=len(fills),
         fills=tuple(fills),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardSummary:
+    days: int
+    trades: int
+    wins: int
+    skipped: int
+    final_bankroll: float
+    total_pnl: float
+    max_drawdown: float
+    max_drawdown_fraction: float
+    sharpe: float | None
+    halted: bool
+    halt_reason: str | None
+
+
+def walk_forward_bankroll(
+    rows: Iterable[tuple[date, Trade]],
+    *,
+    bankroll: float = 1000.0,
+    daily_fraction: float = 0.1,
+    max_daily_loss_fraction: float | None = None,
+    max_drawdown_fraction: float | None = None,
+) -> WalkForwardSummary:
+    """Compound selected trades chronologically with a daily capital budget.
+
+    All trades for a target date share that date's budget equally and settle
+    together; the next date sees the resulting bankroll. This avoids making the
+    result depend on an arbitrary intra-day station order. Returns are daily
+    P&L over the start-of-day bankroll; Sharpe is annualized with 365 days and
+    is only defined with at least 30 traded dates and non-zero variance. Trades
+    with a non-positive cost are skipped rather than dividing by zero.
+
+    Loss limits are checked after each settled day; the simulation stops before
+    the next date, so it never trades past a breached limit.
+    """
+    if bankroll <= 0.0:
+        raise ValueError("bankroll must be positive")
+    if not 0.0 < daily_fraction <= 1.0:
+        raise ValueError("daily_fraction must be in (0, 1]")
+    if max_daily_loss_fraction is not None and not (
+        0.0 < max_daily_loss_fraction <= 1.0
+    ):
+        raise ValueError("max_daily_loss_fraction must be in (0, 1]")
+    if max_drawdown_fraction is not None and not (0.0 < max_drawdown_fraction <= 1.0):
+        raise ValueError("max_drawdown_fraction must be in (0, 1]")
+    by_date: dict[date, list[Trade]] = defaultdict(list)
+    for target_date, trade in rows:
+        by_date[target_date].append(trade)
+
+    equity = bankroll
+    peak = bankroll
+    max_dd = 0.0
+    max_dd_fraction = 0.0
+    returns: list[float] = []
+    days = 0
+    trades = 0
+    wins = 0
+    skipped = 0
+    halted = False
+    halt_reason: str | None = None
+    for target_date in sorted(by_date):
+        day_trades = [trade for trade in by_date[target_date] if trade.cost > 0.0]
+        skipped += len(by_date[target_date]) - len(day_trades)
+        if not day_trades:
+            continue
+        start = equity
+        budget = start * daily_fraction
+        per_trade = budget / len(day_trades)
+        pnl = sum((per_trade / trade.cost) * trade.pnl for trade in day_trades)
+        equity += pnl
+        days += 1
+        trades += len(day_trades)
+        wins += sum(trade.won for trade in day_trades)
+        returns.append(pnl / start)
+        if equity > peak:
+            peak = equity
+        drawdown = peak - equity
+        max_dd = max(max_dd, drawdown)
+        fraction = drawdown / peak if peak > 0.0 else 0.0
+        max_dd_fraction = max(max_dd_fraction, fraction)
+        if (
+            max_daily_loss_fraction is not None
+            and returns[-1] <= -max_daily_loss_fraction
+        ):
+            halted = True
+            halt_reason = "daily_loss_limit"
+            break
+        if (
+            max_drawdown_fraction is not None
+            and max_dd_fraction >= max_drawdown_fraction
+        ):
+            halted = True
+            halt_reason = "drawdown_limit"
+            break
+        if equity <= 0.0:
+            halted = True
+            halt_reason = "bankrupt"
+            break
+
+    sharpe: float | None = None
+    if len(returns) >= 30:
+        mean = sum(returns) / len(returns)
+        variance = sum((value - mean) ** 2 for value in returns) / (len(returns) - 1)
+        if variance > 0.0:
+            sharpe = mean / math.sqrt(variance) * math.sqrt(365.0)
+    return WalkForwardSummary(
+        days=days,
+        trades=trades,
+        wins=wins,
+        skipped=skipped,
+        final_bankroll=equity,
+        total_pnl=equity - bankroll,
+        max_drawdown=max_dd,
+        max_drawdown_fraction=max_dd_fraction,
+        sharpe=sharpe,
+        halted=halted,
+        halt_reason=halt_reason,
+    )
+
+
+def invert_trade(trade: Trade) -> Trade:
+    """Flip a settled binary trade to its complementary outcome."""
+    won = not trade.won
+    pnl = (1.0 if won else 0.0) - trade.cost
+    return replace(trade, won=won, pnl=pnl)
+
+
+@dataclass(frozen=True, slots=True)
+class StressRun:
+    name: str
+    daily_fraction: float
+    summary: WalkForwardSummary
+
+
+def stress_walk_forward(
+    rows: Iterable[tuple[date, Trade]],
+    *,
+    bankroll: float = 1000.0,
+    daily_fraction: float = 0.1,
+    max_daily_loss_fraction: float | None = None,
+    max_drawdown_fraction: float | None = None,
+) -> list[StressRun]:
+    """Run comparable capital-path perturbations on the selected trades.
+
+    The scenario is deliberately limited to input perturbations: drop the latest
+    target date, drop a middle date (API gap), invert every settled outcome, or
+    halve the daily budget. All runs use the same ``walk_forward_bankroll`` and
+    loss limits.
+    """
+    rows_list = list(rows)
+    dates = sorted({target_date for target_date, _ in rows_list})
+    latest = dates[-1] if dates else None
+    middle = dates[(len(dates) - 1) // 2] if dates else None
+    scenarios: list[tuple[str, float, list[tuple[date, Trade]]]] = [
+        ("base", daily_fraction, rows_list),
+        (
+            "drop_latest_date",
+            daily_fraction,
+            [row for row in rows_list if row[0] != latest],
+        ),
+        (
+            "api_gap",
+            daily_fraction,
+            [row for row in rows_list if row[0] != middle],
+        ),
+        (
+            "invert_outcomes",
+            daily_fraction,
+            [(target_date, invert_trade(trade)) for target_date, trade in rows_list],
+        ),
+        ("halve_budget", daily_fraction / 2.0, rows_list),
+    ]
+    return [
+        StressRun(
+            name=name,
+            daily_fraction=fraction,
+            summary=walk_forward_bankroll(
+                scenario_rows,
+                bankroll=bankroll,
+                daily_fraction=fraction,
+                max_daily_loss_fraction=max_daily_loss_fraction,
+                max_drawdown_fraction=max_drawdown_fraction,
+            ),
+        )
+        for name, fraction, scenario_rows in scenarios
+    ]
+
+
+def daily_pnl(rows: Iterable[tuple[date, Trade]]) -> dict[date, float]:
+    """Aggregate same-date trades before any cumulative ordering."""
+    totals: dict[date, float] = defaultdict(float)
+    for target_date, trade in rows:
+        totals[target_date] += trade.pnl
+    return dict(totals)
+
+
+def max_drawdown(pnls: Iterable[float]) -> float:
+    """Return the peak-to-trough loss of a cumulative P&L sequence.
+
+    Pass one value per day: intra-day trade order is arbitrary when several
+    stations settle on the same date and would otherwise change the result.
+    """
+    cumulative = 0.0
+    peak = 0.0
+    drawdown = 0.0
+    for pnl in pnls:
+        cumulative += pnl
+        peak = max(peak, cumulative)
+        drawdown = max(drawdown, peak - cumulative)
+    return drawdown
+
+
+def cluster_bootstrap_pnl(
+    rows: Iterable[tuple[date, Trade]],
+    *,
+    resamples: int = 2000,
+    seed: int = 20261111,
+) -> tuple[float, float]:
+    """Bootstrap total P&L by target date.
+
+    Brackets on the same date share weather and market conditions, so they are
+    resampled as one cluster rather than as independent trades. The interval is
+    the central 95% percentile interval.
+    """
+    if resamples < 1:
+        raise ValueError("resamples must be positive")
+    by_date: dict[date, list[Trade]] = defaultdict(list)
+    for target_date, trade in rows:
+        by_date[target_date].append(trade)
+    dates = sorted(by_date)
+    if not dates:
+        return (0.0, 0.0)
+    rng = random.Random(seed)
+    totals: list[float] = []
+    for _ in range(resamples):
+        total = 0.0
+        for _ in dates:
+            total += sum(trade.pnl for trade in by_date[rng.choice(dates)])
+        totals.append(total)
+    totals.sort()
+    return (
+        totals[int(0.025 * len(totals))],
+        totals[int(0.975 * len(totals)) - 1],
     )
 
 

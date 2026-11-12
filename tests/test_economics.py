@@ -1,8 +1,21 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 
-from polyweather.models.economics import paper_fill_asks, select_trade, summarize_trades
+from polyweather.models.economics import (
+    Trade,
+    cluster_bootstrap_pnl,
+    daily_pnl,
+    invert_trade,
+    max_drawdown,
+    paper_fill_asks,
+    select_trade,
+    stress_walk_forward,
+    summarize_trades,
+    walk_forward_bankroll,
+)
 
 
 def test_select_trade_uses_best_net_edge_and_charges_costs() -> None:
@@ -107,6 +120,234 @@ def test_paper_fill_rejects_size_and_price_limits() -> None:
         )
         is None
     )
+
+
+def _trade(pnl: float, *, fill: float = 0.7) -> Trade:
+    return Trade(
+        bracket="a",
+        model_probability=0.8,
+        market_probability=0.7,
+        fill=fill,
+        fee=0.0,
+        pnl=pnl,
+        won=pnl > 0,
+    )
+
+
+def test_max_drawdown_is_peak_to_trough() -> None:
+    assert max_drawdown([1.0, -2.0, 3.0]) == 2.0
+    assert max_drawdown([-1.0, -2.0]) == 3.0
+    assert max_drawdown([]) == 0.0
+
+
+def test_drawdown_aggregates_same_date_trades() -> None:
+    day_one = date(2026, 11, 10)
+    day_two = date(2026, 11, 11)
+    rows = [
+        (day_one, _trade(1.0)),
+        (day_one, _trade(-2.0)),
+        (day_two, _trade(3.0)),
+    ]
+    daily = daily_pnl(rows)
+
+    assert daily == {day_one: -1.0, day_two: 3.0}
+    assert max_drawdown(daily[day] for day in sorted(daily)) == 1.0
+
+
+def test_walk_forward_equal_weights_same_date_trades() -> None:
+    target = date(2026, 11, 10)
+    rows = [
+        (target, _trade(0.5, fill=0.5)),
+        (target, _trade(-0.5, fill=0.5)),
+    ]
+
+    summary = walk_forward_bankroll(rows, bankroll=100.0, daily_fraction=0.2)
+
+    assert summary.days == 1
+    assert summary.trades == 2
+    assert summary.wins == 1
+    assert summary.final_bankroll == pytest.approx(100.0)
+    assert summary.total_pnl == pytest.approx(0.0)
+    assert summary.max_drawdown == pytest.approx(0.0)
+
+
+def test_walk_forward_compounds_prior_date_pnl() -> None:
+    day_one = date(2026, 11, 10)
+    day_two = date(2026, 11, 11)
+    rows = [
+        (day_one, _trade(1.0, fill=1.0)),
+        (day_two, _trade(-1.0, fill=1.0)),
+    ]
+
+    summary = walk_forward_bankroll(rows, bankroll=100.0, daily_fraction=0.5)
+
+    assert summary.days == 2
+    assert summary.final_bankroll == pytest.approx(75.0)
+    assert summary.total_pnl == pytest.approx(-25.0)
+    assert summary.max_drawdown == pytest.approx(75.0)
+    assert summary.max_drawdown_fraction == pytest.approx(0.5)
+    assert summary.sharpe is None
+
+
+def test_walk_forward_sharpe_requires_thirty_days() -> None:
+    def rows_for(days: int) -> list[tuple[date, Trade]]:
+        return [
+            (
+                date(2026, 11, 1) + timedelta(days=index),
+                _trade(0.5 if index % 2 == 0 else -0.5, fill=0.5),
+            )
+            for index in range(days)
+        ]
+
+    assert walk_forward_bankroll(rows_for(20), bankroll=100.0).sharpe is None
+    summary = walk_forward_bankroll(rows_for(30), bankroll=100.0)
+
+    assert summary.days == 30
+    assert summary.sharpe == pytest.approx(0.0)
+
+
+def test_walk_forward_keeps_max_fraction_when_absolute_dd_is_larger() -> None:
+    rows = [
+        (date(2026, 11, 10), _trade(-0.5, fill=0.5)),
+        (date(2026, 11, 11), _trade(0.99, fill=0.01)),
+        (date(2026, 11, 12), _trade(-0.5, fill=0.5)),
+        (date(2026, 11, 12), _trade(0.005, fill=0.995)),
+    ]
+
+    summary = walk_forward_bankroll(rows, bankroll=100.0, daily_fraction=0.1)
+
+    assert summary.max_drawdown > 10.0
+    assert summary.max_drawdown_fraction == pytest.approx(0.1)
+
+
+def test_walk_forward_skips_zero_cost_trades() -> None:
+    rows = [
+        (date(2026, 11, 10), _trade(1.0, fill=0.0)),
+        (date(2026, 11, 10), _trade(0.5, fill=0.5)),
+    ]
+
+    summary = walk_forward_bankroll(rows, bankroll=100.0, daily_fraction=0.1)
+
+    assert summary.skipped == 1
+    assert summary.trades == 1
+    assert summary.days == 1
+    assert summary.final_bankroll == pytest.approx(110.0)
+
+
+def test_walk_forward_halts_after_daily_loss_limit() -> None:
+    day_one = date(2026, 11, 10)
+    day_two = date(2026, 11, 11)
+    rows = [
+        (day_one, _trade(-0.5, fill=0.5)),
+        (day_two, _trade(0.5, fill=0.5)),
+    ]
+
+    summary = walk_forward_bankroll(
+        rows,
+        bankroll=100.0,
+        daily_fraction=0.1,
+        max_daily_loss_fraction=0.1,
+    )
+
+    assert summary.halted is True
+    assert summary.halt_reason == "daily_loss_limit"
+    assert summary.days == 1
+    assert summary.trades == 1
+    assert summary.final_bankroll == pytest.approx(90.0)
+
+
+def test_walk_forward_halts_after_drawdown_limit() -> None:
+    day_one = date(2026, 11, 10)
+    day_two = date(2026, 11, 11)
+    rows = [
+        (day_one, _trade(-0.5, fill=0.5)),
+        (day_two, _trade(0.5, fill=0.5)),
+    ]
+
+    summary = walk_forward_bankroll(
+        rows,
+        bankroll=100.0,
+        daily_fraction=0.1,
+        max_drawdown_fraction=0.1,
+    )
+
+    assert summary.halted is True
+    assert summary.halt_reason == "drawdown_limit"
+    assert summary.days == 1
+    assert summary.trades == 1
+
+
+def test_invert_trade_flips_binary_payoff() -> None:
+    winner = invert_trade(_trade(0.5, fill=0.5))
+    loser = invert_trade(_trade(-0.5, fill=0.5))
+
+    assert winner.won is False
+    assert winner.pnl == pytest.approx(-0.5)
+    assert loser.won is True
+    assert loser.pnl == pytest.approx(0.5)
+
+
+def test_stress_walk_forward_perturbs_selected_rows() -> None:
+    day_one = date(2026, 11, 10)
+    day_two = date(2026, 11, 11)
+    day_three = date(2026, 11, 12)
+    rows = [
+        (day_one, _trade(0.75, fill=0.25)),
+        (day_two, _trade(-0.5, fill=0.5)),
+        (day_three, _trade(0.5, fill=0.5)),
+    ]
+
+    runs = stress_walk_forward(rows, bankroll=100.0, daily_fraction=0.1)
+    by_name = {run.name: run for run in runs}
+
+    assert list(by_name) == [
+        "base",
+        "drop_latest_date",
+        "api_gap",
+        "invert_outcomes",
+        "halve_budget",
+    ]
+    assert by_name["base"].summary.days == 3
+    assert by_name["base"].summary.final_bankroll == pytest.approx(128.7)
+    assert by_name["drop_latest_date"].summary.days == 2
+    assert by_name["drop_latest_date"].summary.final_bankroll == pytest.approx(117.0)
+    assert by_name["api_gap"].summary.days == 2
+    assert by_name["api_gap"].summary.final_bankroll == pytest.approx(143.0)
+    assert by_name["invert_outcomes"].summary.final_bankroll == pytest.approx(89.1)
+    assert by_name["halve_budget"].daily_fraction == pytest.approx(0.05)
+    assert all(run.summary.halted is False for run in runs)
+
+
+def test_walk_forward_validates_and_handles_empty_rows() -> None:
+    summary = walk_forward_bankroll([], bankroll=100.0)
+    assert summary.days == 0
+    assert summary.final_bankroll == 100.0
+    assert summary.sharpe is None
+    with pytest.raises(ValueError):
+        walk_forward_bankroll([], bankroll=0.0)
+    with pytest.raises(ValueError):
+        walk_forward_bankroll([], daily_fraction=0.0)
+    with pytest.raises(ValueError):
+        walk_forward_bankroll([], daily_fraction=1.1)
+    with pytest.raises(ValueError):
+        walk_forward_bankroll([], max_daily_loss_fraction=0.0)
+    with pytest.raises(ValueError):
+        walk_forward_bankroll([], max_drawdown_fraction=1.1)
+
+
+def test_cluster_bootstrap_pnl_resamples_dates() -> None:
+    rows = [
+        (date(2026, 11, 10), _trade(1.0)),
+        (date(2026, 11, 10), _trade(-2.0)),
+        (date(2026, 11, 11), _trade(3.0)),
+    ]
+    low, high = cluster_bootstrap_pnl(rows, resamples=500, seed=7)
+
+    assert low <= 2.0 <= high
+    assert low < high
+    assert cluster_bootstrap_pnl([], resamples=10) == (0.0, 0.0)
+    with pytest.raises(ValueError):
+        cluster_bootstrap_pnl(rows, resamples=0)
 
 
 def test_summarize_trades() -> None:
