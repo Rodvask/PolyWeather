@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import tempfile
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -27,15 +28,26 @@ DEFAULT_DSN = os.getenv(
 def _write_report(path: Path, report: dict[str, object]) -> None:
     """Write the report atomically so a crash cannot leave a partial artifact."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
+    temporary: Path | None = None
     try:
-        temporary.write_text(
-            json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        with tempfile.NamedTemporaryFile(
+            mode="w",
             encoding="utf-8",
-        )
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(
+                json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n",
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
         temporary.replace(path)
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _format(summary: dict[str, object]) -> str:
