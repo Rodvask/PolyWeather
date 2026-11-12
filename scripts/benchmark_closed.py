@@ -14,6 +14,11 @@ above 1.20, or whose oldest last trade is older than ``--max-price-age-min``,
 are treated as stale/illiquid and skipped; this mostly affects the thin
 lowest-temperature markets.
 
+With ``--calibration-artifact-out`` it fits and registers an isotonic/beta
+calibrator on the nowcast probabilities from those closed market ladders,
+recording ``bracket_source=market_catalog``. It requires ``--nowcast-cutoff``
+and refuses ``--end`` at or after the forward holdout start.
+
 With ``--distribution student_t`` the deterministic baseline uses a
 Student-t residual distribution with an EWMA bias/scale state instead of the
 empirical residual histogram.
@@ -62,11 +67,13 @@ from polyweather.domain.catalog import (
     select_preferred_catalogs,
 )
 from polyweather.domain.models import SettlementStatistic, Unit, Venue
+from polyweather.domain.predictions import ModelVersion
 from polyweather.domain.settlement import temperature_for_unit
 from polyweather.domain.stations import StationSpec, all_stations
 from polyweather.execution.nautilus_backtest import Quote, run_entry_backtest
 from polyweather.execution.replay import datetime_to_ns
 from polyweather.features.nowcast import observed_so_far_f
+from polyweather.models.artifacts import NOWCAST_MODEL_FAMILY
 from polyweather.models.baseline import (
     ForecastSample,
     NoResidualsError,
@@ -75,7 +82,17 @@ from polyweather.models.baseline import (
     fit_residuals,
     log_loss,
 )
-from polyweather.models.calibrate import LadderTemperatureCalibrator, calibration_slope
+from polyweather.models.calibrate import (
+    BetaCalibrator,
+    IsotonicCalibrator,
+    LadderTemperatureCalibrator,
+    calibration_slope,
+)
+from polyweather.models.calibration_artifacts import (
+    CALIBRATION_ARTIFACT_SCHEMA,
+    CALIBRATION_MODEL_FAMILY,
+    write_calibration_artifact,
+)
 from polyweather.models.economics import (
     Trade,
     WalkForwardSummary,
@@ -87,9 +104,10 @@ from polyweather.models.economics import (
     summarize_trades,
     walk_forward_bankroll,
 )
-from polyweather.models.evaluation import ranked_probability_score
+from polyweather.models.evaluation import FORWARD_TEST_START, ranked_probability_score
 from polyweather.models.nowcast import nowcast_anchor
 from polyweather.models.student_t import NoStudentTError, fit_student_t_residuals
+from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -200,9 +218,7 @@ def _model_ladder(
             fitted = fit_student_t_residuals(
                 samples,
                 min_samples=(
-                    student_t_min_samples
-                    if student_t_min_samples is not None
-                    else min_samples
+                    student_t_min_samples if student_t_min_samples is not None else min_samples
                 ),
                 df=student_t_df,
                 halflife_days=student_t_halflife_days,
@@ -565,13 +581,9 @@ def _economic_report(
                     "events": event_counts[station],
                     "trades": station_trades,
                     "wins": station_wins,
-                    "hit_rate": (
-                        station_wins / station_trades if station_trades else 0.0
-                    ),
+                    "hit_rate": (station_wins / station_trades if station_trades else 0.0),
                     "selection_rate": (
-                        station_trades / event_counts[station]
-                        if event_counts[station]
-                        else 0.0
+                        station_trades / event_counts[station] if event_counts[station] else 0.0
                     ),
                     "cost": station_summary["cost"],
                     "pnl": station_summary["pnl"],
@@ -688,9 +700,7 @@ def _proper_metrics_report(
     return {
         "rps": sum(rps_scores) / len(rps_scores),
         "market_rps": (
-            sum(market_rps_scores) / len(market_rps_scores)
-            if market_rps_scores
-            else None
+            sum(market_rps_scores) / len(market_rps_scores) if market_rps_scores else None
         ),
         "ece": expected_calibration_error(calibration_pairs),
         "market_ece": expected_calibration_error(market_calibration_pairs),
@@ -802,9 +812,7 @@ def _logit_blend(
 
 
 BlendRow = tuple[dict[str, float], str, tuple[str, ...]]
-BlendSignal = tuple[
-    date, str, dict[str, float], dict[str, float], str, tuple[str, ...]
-]
+BlendSignal = tuple[date, str, dict[str, float], dict[str, float], str, tuple[str, ...]]
 
 
 def _blend_rows(signals: list[BlendSignal], weight: float) -> list[BlendRow]:
@@ -819,18 +827,15 @@ def _blend_rows(signals: list[BlendSignal], weight: float) -> list[BlendRow]:
 def _blend_scores(rows: list[BlendRow]) -> dict[str, float]:
     count = len(rows)
     return {
-        "brier": sum(
-            brier_score(probabilities, outcome)
-            for probabilities, outcome, _ in rows
-        ) / count,
-        "logloss": sum(
-            log_loss(probabilities, outcome)
-            for probabilities, outcome, _ in rows
-        ) / count,
+        "brier": sum(brier_score(probabilities, outcome) for probabilities, outcome, _ in rows)
+        / count,
+        "logloss": sum(log_loss(probabilities, outcome) for probabilities, outcome, _ in rows)
+        / count,
         "rps": sum(
             ranked_probability_score(probabilities, outcome, labels)
             for probabilities, outcome, labels in rows
-        ) / count,
+        )
+        / count,
         "ece": expected_calibration_error(
             (probability, bracket == outcome)
             for probabilities, outcome, _ in rows
@@ -839,7 +844,8 @@ def _blend_scores(rows: list[BlendRow]) -> dict[str, float]:
         "top1": sum(
             max(probabilities, key=probabilities.get) == outcome
             for probabilities, outcome, _ in rows
-        ) / count,
+        )
+        / count,
     }
 
 
@@ -876,15 +882,14 @@ def _walk_forward_rows(
     """Return target rows with a weight chosen only from strictly earlier dates."""
     selected: list[WalkForwardRow] = []
     for target_date, station, model, market, outcome, labels in sorted(
-        signals, key=lambda signal: signal[0],
+        signals,
+        key=lambda signal: signal[0],
     ):
         prior = [signal for signal in signals if signal[0] < target_date]
         if len(prior) < min_history:
             continue
         candidate_rows = {
-            weight: rows
-            for weight in weights
-            if (rows := _blend_rows(prior, weight))
+            weight: rows for weight in weights if (rows := _blend_rows(prior, weight))
         }
         if not candidate_rows:
             continue
@@ -997,8 +1002,7 @@ def _print_walk_forward_group(
         entropies = [_market_entropy(row[5][0]) for row in rows]
         low, high = _tercile_thresholds(entropies)
         print(
-            "regime_split=exploratory_post_hoc thresholds=all_rows "
-            "bootstrap=date_cluster_2000",
+            "regime_split=exploratory_post_hoc thresholds=all_rows bootstrap=date_cluster_2000",
         )
         print(f"regime_entropy_terciles q1={low:.4f} q2={high:.4f}")
         for row, entropy in zip(rows, entropies, strict=True):
@@ -1020,10 +1024,16 @@ def _print_walk_forward_group(
             )
         if label == "regime":
             market_low, market_high = _cluster_bootstrap_delta(
-                group, policy_index=3, reference_index=5, metric="brier",
+                group,
+                policy_index=3,
+                reference_index=5,
+                metric="brier",
             )
             nowcast_low, nowcast_high = _cluster_bootstrap_delta(
-                group, policy_index=3, reference_index=4, metric="brier",
+                group,
+                policy_index=3,
+                reference_index=4,
+                metric="brier",
             )
             print(
                 f"{key} brier_delta_vs_market ci95=[{market_low:+.4f},"
@@ -1041,8 +1051,7 @@ def _print_nowcast_group(label: str, signals: list[BlendSignal]) -> None:
         entropies = [_market_entropy(signal[3]) for signal in signals]
         low, high = _tercile_thresholds(entropies)
         print(
-            "regime_split=exploratory_post_hoc thresholds=all_rows "
-            "bootstrap=date_cluster_2000",
+            "regime_split=exploratory_post_hoc thresholds=all_rows bootstrap=date_cluster_2000",
         )
         print(f"regime_entropy_terciles q1={low:.4f} q2={high:.4f}")
         for signal, entropy in zip(signals, entropies, strict=True):
@@ -1050,11 +1059,7 @@ def _print_nowcast_group(label: str, signals: list[BlendSignal]) -> None:
             groups.setdefault(key, []).append(signal)
     else:
         for signal in signals:
-            key = (
-                signal[1]
-                if label == "station"
-                else signal[0].strftime("%Y-%m")
-            )
+            key = signal[1] if label == "station" else signal[0].strftime("%Y-%m")
             groups.setdefault(key, []).append(signal)
     for key in sorted(groups):
         group = groups[key]
@@ -1080,8 +1085,7 @@ def _print_nowcast_group(label: str, signals: list[BlendSignal]) -> None:
                 metric="brier",
             )
             print(
-                f"{key} brier_delta_nowcast_vs_market ci95=[{low:+.4f},"
-                f"{high:+.4f}]",
+                f"{key} brier_delta_nowcast_vs_market ci95=[{low:+.4f},{high:+.4f}]",
             )
 
 
@@ -1183,8 +1187,7 @@ def _print_temperature_groups(rows: list[TemperatureRow], *, label: str) -> None
                 metric=metric,
             )
             print(
-                f"{key} {metric}_delta_temperature_vs_base ci95=[{low:+.4f},"
-                f"{high:+.4f}]",
+                f"{key} {metric}_delta_temperature_vs_base ci95=[{low:+.4f},{high:+.4f}]",
             )
 
 
@@ -1195,8 +1198,7 @@ def _print_temperature(
 ) -> None:
     """Report in-sample and walk-forward ladder temperature scaling."""
     print(
-        f"\nNOWCAST temperature min_history={min_history} "
-        "market=normalized_last_trade",
+        f"\nNOWCAST temperature min_history={min_history} market=normalized_last_trade",
     )
     rows, selected = _temperature_rows(signals, min_history=min_history)
     print("policy n brier logloss rps ece slope top1")
@@ -1225,8 +1227,7 @@ def _print_temperature(
                 metric=metric,
             )
             print(
-                f"walk_forward {metric}_delta_vs_base ci95=[{low:+.4f},"
-                f"{high:+.4f}]",
+                f"walk_forward {metric}_delta_vs_base ci95=[{low:+.4f},{high:+.4f}]",
             )
     in_sample = LadderTemperatureCalibrator.fit(
         ((signal[2], signal[4]) for signal in signals),
@@ -1278,7 +1279,10 @@ def _print_walk_forward_blend(
         "market=normalized_last_trade l2=unavailable",
     )
     rows = _walk_forward_rows(
-        signals, weights, min_history=min_history, objective=objective,
+        signals,
+        weights,
+        min_history=min_history,
+        objective=objective,
     )
     print("policy n brier logloss rps ece top1")
     if not rows:
@@ -1535,6 +1539,32 @@ def main() -> int:
         default=30,
         help="prior events required before temperature selection (default: 30)",
     )
+    parser.add_argument(
+        "--calibration-artifact-out",
+        type=Path,
+        default=None,
+        help=(
+            "write and register a nowcast calibrator fitted on closed market "
+            "ladders (requires --nowcast-cutoff)"
+        ),
+    )
+    parser.add_argument(
+        "--calibration-model-version",
+        default=None,
+        help="registry version for --calibration-artifact-out",
+    )
+    parser.add_argument(
+        "--calibration-method",
+        choices=("isotonic", "beta"),
+        default="isotonic",
+        help="calibration map for --calibration-artifact-out",
+    )
+    parser.add_argument(
+        "--calibration-min-pairs",
+        type=int,
+        default=500,
+        help="minimum bracket pairs for --calibration-artifact-out",
+    )
     args = parser.parse_args()
 
     if not 0 <= args.cutoff_hour <= 23:
@@ -1555,6 +1585,22 @@ def main() -> int:
         parser.error("--student-t-halflife-days must be positive")
     if args.student_t_min_samples < 1:
         parser.error("--student-t-min-samples must be positive")
+    if (args.calibration_artifact_out is None) != (args.calibration_model_version is None):
+        parser.error(
+            "--calibration-artifact-out and --calibration-model-version must be used together",
+        )
+    if args.calibration_model_version is not None and not args.calibration_model_version.strip():
+        parser.error("--calibration-model-version must be non-empty")
+    if args.calibration_artifact_out is not None:
+        if args.nowcast_cutoff is None:
+            parser.error("--calibration-artifact-out requires --nowcast-cutoff")
+        if args.end >= FORWARD_TEST_START:
+            parser.error(
+                "--calibration-artifact-out requires --end before the forward "
+                f"holdout ({FORWARD_TEST_START.isoformat()})",
+            )
+    if args.calibration_min_pairs < 1:
+        parser.error("--calibration-min-pairs must be positive")
     if args.distribution != "empirical" and args.nowcast_cutoff is not None:
         parser.error("--distribution student_t does not support --nowcast-cutoff")
     if args.max_price_age_min <= 0:
@@ -1647,12 +1693,8 @@ def main() -> int:
     stale_nowcast_report: dict[str, object] | None = None
     g2_baseline_report: dict[str, object] | None = None
     g2_nowcast_report: dict[str, object] | None = None
-    economic_baseline_signals: list[
-        tuple[str, dict[str, float], dict[str, float], str]
-    ] = []
-    economic_nowcast_signals: list[
-        tuple[str, dict[str, float], dict[str, float], str]
-    ] = []
+    economic_baseline_signals: list[tuple[str, dict[str, float], dict[str, float], str]] = []
+    economic_nowcast_signals: list[tuple[str, dict[str, float], dict[str, float], str]] = []
     baseline_rps: list[float] = []
     baseline_market_rps: list[float] = []
     baseline_calibration_pairs: list[tuple[float, bool]] = []
@@ -1663,6 +1705,7 @@ def main() -> int:
         tuple[date, str, dict[str, float], dict[str, float], str, tuple[str, ...]]
     ] = []
     nowcast_calibration_pairs: list[tuple[float, bool]] = []
+    nowcast_calibration_cutoff: date | None = None
     nowcast_market_calibration_pairs: list[tuple[float, bool]] = []
     economic_enabled = args.economic or args.economic_sweep
     economic_baseline_events: Counter[str] = Counter()
@@ -1695,12 +1738,8 @@ def main() -> int:
                 late_high_hour=args.nowcast_late_high_hour,
                 stations=stations,
             )
-            nowcast_anchors = {
-                key: sample.forecast_f for key, sample in nowcast_samples.items()
-            }
-        for catalog in select_preferred_catalogs(
-            build_catalogs(store.latest_events(active=True))
-        ):
+            nowcast_anchors = {key: sample.forecast_f for key, sample in nowcast_samples.items()}
+        for catalog in select_preferred_catalogs(build_catalogs(store.latest_events(active=True))):
             ref = catalog.ref
             if (
                 not catalog.event.closed
@@ -1760,12 +1799,10 @@ def main() -> int:
                     ranked_probability_score(market_probs, outcome, labels),
                 )
                 baseline_calibration_pairs.extend(
-                    (probability, label == outcome)
-                    for label, probability in model_probs.items()
+                    (probability, label == outcome) for label, probability in model_probs.items()
                 )
                 baseline_market_calibration_pairs.extend(
-                    (probability, label == outcome)
-                    for label, probability in market_probs.items()
+                    (probability, label == outcome) for label, probability in market_probs.items()
                 )
             if economic_enabled:
                 economic_baseline_events[catalog.station.icao] += 1
@@ -1889,6 +1926,11 @@ def main() -> int:
                     nowcast_calibration_pairs.extend(
                         (probability, label == outcome)
                         for label, probability in nowcast_probs.items()
+                    )
+                    nowcast_calibration_cutoff = (
+                        ref.date
+                        if nowcast_calibration_cutoff is None
+                        else max(nowcast_calibration_cutoff, ref.date)
                     )
                     nowcast_market_calibration_pairs.extend(
                         (probability, label == outcome)
@@ -2111,8 +2153,7 @@ def main() -> int:
         "caveats": [
             "Economic fills assume full execution at last trade plus spread; "
             "no historical L2 depth, latency, or market impact.",
-            "Stress scenarios perturb selected trades; they are not independent "
-            "venue simulations.",
+            "Stress scenarios perturb selected trades; they are not independent venue simulations.",
             "Baseline invert_outcomes is an arithmetic all-wins upper bound "
             "when every baseline trade loses; do not treat it as a plausible return.",
             "Sharpe is null when fewer than 30 daily returns are available.",
@@ -2140,6 +2181,9 @@ def main() -> int:
             print(f"no nowcast rows skipped={skipped_nowcast}")
             if args.report_json:
                 _write_report(args.report_json, report)
+            if args.calibration_artifact_out is not None:
+                print("calibration artifact requested but no nowcast rows")
+                return 1
             return 0
         print(
             "date station kind outcome raw_sum nowcast_brier market_brier "
@@ -2191,11 +2235,15 @@ def main() -> int:
             late = [signal for signal in nowcast_signals if signal[0] >= split_date]
             if early:
                 _print_blend_metrics(
-                    f"in_sample_early<{split_date}", early, blend_weights,
+                    f"in_sample_early<{split_date}",
+                    early,
+                    blend_weights,
                 )
             if late:
                 _print_blend_metrics(
-                    f"in_sample_late>={split_date}", late, blend_weights,
+                    f"in_sample_late>={split_date}",
+                    late,
+                    blend_weights,
                 )
             _print_walk_forward_blend(
                 nowcast_signals,
@@ -2303,6 +2351,94 @@ def main() -> int:
             "quantity": float(args.nautilus_quantity),
             "by_policy": nautilus_report,
         }
+    if args.calibration_artifact_out is not None:
+        assert args.calibration_model_version is not None
+        if not nowcast_calibration_pairs or nowcast_calibration_cutoff is None:
+            print("calibration artifact requested but no nowcast calibration pairs")
+            return 1
+        if len(nowcast_calibration_pairs) < args.calibration_min_pairs:
+            print(
+                "calibration artifact requested but only "
+                f"{len(nowcast_calibration_pairs)} pairs "
+                f"< {args.calibration_min_pairs}",
+            )
+            return 1
+        if nowcast_calibration_cutoff >= FORWARD_TEST_START:
+            print(
+                f"refusing calibration artifact at {nowcast_calibration_cutoff}: "
+                "forward holdout outcomes are reserved",
+            )
+            return 1
+        if args.calibration_method == "beta":
+            calibrator = BetaCalibrator.fit(nowcast_calibration_pairs)
+        else:
+            calibrator = IsotonicCalibrator.fit(nowcast_calibration_pairs)
+        if calibrator is None:
+            print("calibration fit returned no calibrator")
+            return 1
+        version = args.calibration_model_version.strip()
+        path = args.calibration_artifact_out.resolve()
+        config = {
+            "artifact_schema": CALIBRATION_ARTIFACT_SCHEMA,
+            "model_version": version,
+            "model_family": CALIBRATION_MODEL_FAMILY,
+            "base_model_family": NOWCAST_MODEL_FAMILY,
+            "base_models": [args.model],
+            "lead_days": args.lead_days,
+            "method": args.calibration_method,
+            "bracket_source": "market_catalog",
+            "ladder_source": "closed_event_catalog",
+            "data_cutoff": nowcast_calibration_cutoff.isoformat(),
+            "n_pairs": len(nowcast_calibration_pairs),
+            "n_events": nowcast_count,
+            "min_pairs": args.calibration_min_pairs,
+            "cutoff_hour": args.cutoff_hour,
+            "nowcast_cutoff": args.nowcast_cutoff,
+            "max_price_age_min": args.max_price_age_min,
+            "start": args.start.isoformat(),
+            "end": args.end.isoformat(),
+            "source_table": "event_snapshots",
+            "label_table": "settlement_labels",
+        }
+        with PostgresStore(args.dsn) as store:
+            existing = store.model_version_sha256(version)
+            if existing is not None:
+                print(f"model_version={version} already registered sha256={existing}")
+                return 1
+            artifact_sha256 = write_calibration_artifact(
+                path,
+                calibrator=calibrator,
+                model_version=version,
+                data_cutoff=nowcast_calibration_cutoff,
+                config=config,
+            )
+            store.record_model_version(
+                ModelVersion(
+                    model_version=version,
+                    model_family=CALIBRATION_MODEL_FAMILY,
+                    data_cutoff=nowcast_calibration_cutoff,
+                    config_hash=payload_hash(config),
+                    config=config,
+                    artifact_path=str(path),
+                    artifact_sha256=artifact_sha256,
+                ),
+            )
+            store.commit()
+        report["calibration_artifact"] = {
+            "model_version": version,
+            "artifact_path": str(path),
+            "artifact_sha256": artifact_sha256,
+            "data_cutoff": nowcast_calibration_cutoff.isoformat(),
+            "n_pairs": len(nowcast_calibration_pairs),
+            "method": args.calibration_method,
+            "bracket_source": "market_catalog",
+        }
+        print(
+            f"\nCALIBRATION model_version={version} method={args.calibration_method} "
+            f"pairs={len(nowcast_calibration_pairs)} "
+            f"cutoff={nowcast_calibration_cutoff} artifact={path} "
+            f"sha256={artifact_sha256}",
+        )
     if args.report_json:
         _write_report(args.report_json, report)
     return 0

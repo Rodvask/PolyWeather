@@ -29,6 +29,19 @@ changes the forward lock.
   `bracket_source=synthetic_local_ladder`, `ladder_radius` and `ladder_width`;
   it is fitted on 2 °F synthetic bands, so applying it to live market
   `catalog.brackets` is unvalidated extrapolation.
+- Market-ladder calibration for the nowcast route. `benchmark_closed.py
+  --nowcast-cutoff 15 --calibration-artifact-out PATH
+  --calibration-model-version V` fits and registers an isotonic/beta calibrator
+  on the actual closed `catalog.brackets`, not synthetic bands; it refuses
+  `--end >= 2026-11-10` and requires `--nowcast-cutoff`. The artifact records
+  `bracket_source=market_catalog`, `base_model_family=metar_nowcast_empirical_residual`
+  and `base_models=[--model]`. Real artifact
+  `calibration-isotonic-nowcast-market-2026-11-08`: 1,936 pairs, cutoff
+  2026-11-08, SHA `eb1f4b119ae0…`; source sample Brier 0.2134 vs market
+  0.2740, ECE 0.0196, slope 1.4259. The source is in-sample for the fit, not
+  an OOS result. `predict_brackets --nowcast-artifact --calibration-artifact`
+  smoke on KLAX 2026-11-10 produced 22 rows. Ensemble calibration remains
+  synthetic-ladder based.
 - Forward scoring now reports **probability calibration slope** and **10-bin
   reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py
   --aggregate` includes the bins in `--json`; `--reliability` prints the table
