@@ -17,18 +17,22 @@ changes the forward lock.
   trade's fee by 50% and reduces P&L by the extra fee; the fill scenario
   deploys only 70% of each daily allocation and leaves the rest in cash.
   `walk_forward_bankroll` exposes the same `fill_fraction` input. 2026-11-02→08,
-  +5¢ spread and 5% fee: nowcast base 1,673.4930; `fee_plus_50` 1,652.7625;
-  `fill_minus_30` 1,446.3559. The baseline stays at 478.2969 because all 29
-  trades lose: a losing trade's P&L is `-cost`, so a higher fee reduces shares
-  but not the allocated loss. These are sensitivities, not venue fill
-  simulations.
+  +5¢ spread, 5% fee, 900 s price lag: nowcast base 1,255.1221; `fee_plus_50`
+  1,243.7585; `fill_minus_30` 1,176.3635. The baseline stays at 478.2969
+  because its 28 selected trades lose: a losing trade's P&L is `-cost`, so a
+  higher fee reduces shares but not the allocated loss. These are sensitivities,
+  not venue fill simulations.
 - `benchmark_closed.py --report-json PATH` writes a versioned Gate G3 JSON
   report (`schema_version=1`) with window/config, model Brier/log-loss/top-1,
   G2 RPS/ECE/calibration, economic hit/selection rates and P&L CI, capital-path
-  walk-forward, stress scenarios, and stale-quote results. Baseline-only runs
-  write `nowcast: null`; a missing nowcast after `--nowcast-cutoff` still writes
-  the baseline report before returning. Verified with and without nowcast on
-  2026-11-02→08.
+  walk-forward, stress scenarios, stale-quote results, explicit caveats, and an
+  optional Nautilus replay section. A baseline-only run writes `nowcast: null`;
+  a missing nowcast after `--nowcast-cutoff` still writes the baseline report
+  before returning. Verified 2026-11-02→08 with `--nowcast-cutoff 15 --economic
+  --economic-walk-forward --economic-stress --max-price-age-min 30
+  --spread-cents 5 --fee-rate 0.05 --price-lag-sec 900`: baseline 28 trades,
+  final 478.2969; nowcast 10 trades / 8 wins, final 1,255.1221. Baseline-only
+  2026-11-08 writes `nowcast: null`.
 
 ## [0.2.0] - 2026-11-12
 

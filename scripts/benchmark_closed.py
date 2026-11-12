@@ -625,7 +625,7 @@ def _print_economic(
 
 def _write_report(path: str, report: dict[str, object]) -> None:
     with open(path, "w", encoding="utf-8") as handle:
-        json.dump(report, handle, indent=2, sort_keys=True)
+        json.dump(report, handle, indent=2, sort_keys=True, allow_nan=False)
         handle.write("\n")
 
 
@@ -2079,6 +2079,7 @@ def main() -> int:
             "economic": args.economic,
             "economic_walk_forward": args.economic_walk_forward,
             "economic_stress": args.economic_stress,
+            "economic_lcb": args.economic_lcb,
             "min_edge": args.min_edge,
             "spread": args.spread_cents / 100.0,
             "fee_rate": args.fee_rate,
@@ -2088,9 +2089,27 @@ def main() -> int:
             "daily_fraction": args.walk_forward_fraction,
             "max_daily_loss_fraction": args.walk_forward_max_daily_loss,
             "max_drawdown_fraction": args.walk_forward_max_drawdown,
+            "distribution": args.distribution,
+            "student_t_df": args.student_t_df,
+            "student_t_halflife_days": args.student_t_halflife_days,
+            "student_t_min_samples": args.student_t_min_samples,
+            "min_samples": args.min_samples,
+            "smoothing": args.smoothing,
+            "label_pit": args.label_pit,
+            "nowcast_late_high_hour": args.nowcast_late_high_hour,
+            "by_station": args.by_station,
             "fill_model": "assumed_full_at_last_trade_plus_spread",
             "fee_model": "fee_rate*p*(1-p)",
         },
+        "caveats": [
+            "Economic fills assume full execution at last trade plus spread; "
+            "no historical L2 depth, latency, or market impact.",
+            "Stress scenarios perturb selected trades; they are not independent "
+            "venue simulations.",
+            "Baseline invert_outcomes is an arithmetic all-wins upper bound "
+            "when every baseline trade loses; do not treat it as a plausible return.",
+            "Sharpe is null when fewer than 30 daily returns are available.",
+        ],
         "skips": {
             "station_mismatch": station_mismatch_skips,
             "stale_price": stale_price_skips,
@@ -2248,6 +2267,7 @@ def main() -> int:
             "stale_quote": stale_nowcast_report,
         }
     if args.nautilus:
+        nautilus_report: dict[str, object] = {}
         for label, rows_nt in (
             ("baseline", nautilus_baseline),
             ("nowcast", nautilus_nowcast),
@@ -2258,6 +2278,13 @@ def main() -> int:
             paper_total = sum(row[1] for row in rows_nt)
             max_diff = max(abs(row[0] - row[1]) for row in rows_nt)
             wins = sum(row[2] for row in rows_nt)
+            nautilus_report[label] = {
+                "trades": len(rows_nt),
+                "wins": wins,
+                "account_pnl": engine_total,
+                "paper_pnl": paper_total,
+                "max_abs_diff": max_diff,
+            }
             print(
                 f"\nNAUTILUS {label} trades={len(rows_nt)} wins={wins} "
                 f"account_pnl={engine_total:.4f} "
@@ -2265,6 +2292,10 @@ def main() -> int:
                 f"max_abs_diff={max_diff:.12f} "
                 f"quantity={args.nautilus_quantity}",
             )
+        report["nautilus"] = {
+            "quantity": float(args.nautilus_quantity),
+            "by_policy": nautilus_report,
+        }
     if args.report_json:
         _write_report(args.report_json, report)
     return 0

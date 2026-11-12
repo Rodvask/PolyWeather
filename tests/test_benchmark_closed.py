@@ -461,3 +461,67 @@ def test_write_report_is_json_serializable(tmp_path) -> None:
         "nested": {"ok": True},
         "values": [1.0, None],
     }
+
+
+def test_report_builders_are_strict_json_serializable() -> None:
+    economic = _economic_report(
+        [
+            EconomicRow(
+                date(2026, 11, 10),
+                "KLAX",
+                Trade(
+                    bracket="70-71",
+                    model_probability=0.6,
+                    market_probability=0.5,
+                    fill=0.55,
+                    fee=0.01,
+                    pnl=0.44,
+                    won=True,
+                ),
+                10.0,
+            ),
+        ],
+        Counter({"KLAX": 1}),
+        events=1,
+        min_edge=0.05,
+        spread=0.02,
+        fee_rate=0.05,
+        by_station=True,
+        bootstrap_seed=7,
+    )
+    walk_forward = _walk_forward_report(
+        WalkForwardSummary(
+            days=1,
+            trades=1,
+            wins=1,
+            skipped=0,
+            final_bankroll=1001.0,
+            total_pnl=1.0,
+            max_drawdown=0.0,
+            max_drawdown_fraction=0.0,
+            sharpe=None,
+            halted=False,
+            halt_reason=None,
+        ),
+        bankroll=1000.0,
+        daily_fraction=0.1,
+    )
+    payload = {
+        "economic": economic,
+        "walk_forward": walk_forward,
+        "g2": _proper_metrics_report(
+            [0.1],
+            [(0.5, True)],
+            [0.2],
+            [(0.5, True)],
+        ),
+    }
+
+    encoded = json.dumps(payload, allow_nan=False)
+    assert json.loads(encoded)["economic"]["trades"] == 1
+    assert json.loads(encoded)["walk_forward"]["sharpe"] is None
+
+
+def test_write_report_rejects_non_finite_values(tmp_path) -> None:
+    with pytest.raises(ValueError):
+        _write_report(str(tmp_path / "bad.json"), {"bad": float("nan")})
