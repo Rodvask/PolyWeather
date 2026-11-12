@@ -27,12 +27,15 @@ changes the forward lock.
   with **fee 0**, no rebate credit, and fills on the first crossing quote or
   accumulated SELL trades. Both mark out at the same absolute exit using the
   executable bid, and books within `horizon + quote_gap` of market end are
-  excluded. Smoke 2026-11-10→11, 5 shares, 60 m: 5,011 selected books
-  (4,903 observable) / 81 tokens; taker 2,887 markouts at **−3,619 bps** mean;
-  maker 657 fills (**13.1%**) at **−2,054 bps**; paired 596, maker − taker
-  **+1,520 bps**, positive delta rate 100% (mechanical: bid entry vs ask entry,
-  same exit). Maker fills ignore queue position, so the fill rate is an upper
-  bound; the numbers are descriptive, not a P&L claim.
+  excluded. Smoke 2026-11-10→11, 5 shares, 1/5/60 m: 5,011 selected books
+  (4,903 observable) / 81 tokens; at 60 m taker 2,887 markouts at **−3,619 bps**
+  mean; maker 657 fills (**13.1%**) at **−2,054 bps**; paired 596, maker −
+  taker **+1,520 bps**, positive delta rate 100% (mechanical: bid entry vs ask
+  entry, same exit). At 1 m/5 m taker marks **−3,158/−3,590 bps** and maker
+  fills 17/82 (**0.3%/1.6%**) at **−2,289/−2,007 bps**. The report now groups
+  every horizon under `by_horizon` and keeps the selected-book denominator
+  constant across them. Maker fills ignore queue position, so the fill rate is
+  an upper bound; the numbers are descriptive, not a P&L claim.
 - One-command Docker Compose deployment: a single supervised `app` container
   (collector, WSS, shadow scheduler and an in-container `supercronic` timer)
   plus Postgres. The entrypoint applies migrations before starting supervisord,

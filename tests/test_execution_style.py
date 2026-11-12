@@ -121,10 +121,12 @@ def _row(
     taker_net: float | None = 100.0,
     maker_net: float | None = 150.0,
     taker_slippage: float = 0.0,
+    horizon: int = 60,
 ) -> ExecutionRow:
     return ExecutionRow(
         token_id=token,
         book_ts=START,
+        horizon_minutes=horizon,
         spread=spread,
         taker_entry=0.44,
         taker_fee_per_share=0.01232,
@@ -137,16 +139,22 @@ def _row(
     )
 
 
+def _horizon(summary: dict[str, object], minutes: int = 60) -> dict[str, object]:
+    return summary["by_horizon"][str(minutes)]  # type: ignore[index]
+
+
 def test_summary_pairs_maker_and_taker_at_same_exit() -> None:
     summary = summarize_execution([_row(), _row(token="other", maker_net=100.0)])
-    assert summary["books"] == 2
+    assert summary["observable_rows"] == 2
+    assert summary["observable_books"] == 2
     assert summary["tokens"] == 2
-    taker = summary["taker"]  # type: ignore[index]
-    maker = summary["maker"]  # type: ignore[index]
+    values = _horizon(summary)
+    taker = values["taker"]  # type: ignore[index]
+    maker = values["maker"]  # type: ignore[index]
     assert taker["fill_rate"] == 1.0
     assert maker["fill_rate"] == 1.0
     assert maker["mean_time_to_fill_s"] == 60.0
-    paired = summary["paired"]  # type: ignore[index]
+    paired = values["paired"]  # type: ignore[index]
     assert paired["n"] == 2
     assert paired["mean_maker_minus_taker_bps"] == pytest.approx(25.0)
     assert paired["positive_delta_rate"] == 0.5
@@ -158,10 +166,11 @@ def test_summary_uses_selected_denominator_and_actual_fee() -> None:
         selected_books=4,
         fee_rate=0.02,
     )
-    assert summary["books"] == 1
+    assert summary["observable_books"] == 1
     assert summary["selected_books"] == 4
-    taker = summary["taker"]  # type: ignore[index]
-    maker = summary["maker"]  # type: ignore[index]
+    values = _horizon(summary)
+    taker = values["taker"]  # type: ignore[index]
+    maker = values["maker"]  # type: ignore[index]
     assert taker["fill_rate"] == 0.25
     assert maker["fill_rate"] == 0.25
     assert taker["fee_rate"] == 0.02
@@ -173,6 +182,23 @@ def test_summary_rejects_selected_smaller_than_rows() -> None:
         summarize_execution([_row()], selected_books=0)
 
 
+def test_summary_groups_by_horizon_without_duplicating_books() -> None:
+    summary = summarize_execution(
+        [
+            _row(horizon=1, taker_net=-100.0, maker_net=-50.0),
+            _row(horizon=5, taker_net=-200.0, maker_net=-100.0),
+            _row(horizon=60, taker_net=-300.0, maker_net=-150.0),
+        ],
+    )
+    assert summary["horizons_minutes"] == [1, 5, 60]
+    assert summary["observable_books"] == 1
+    assert set(summary["by_horizon"]) == {"1", "5", "60"}  # type: ignore[arg-type]
+    for minutes in (1, 5, 60):
+        values = _horizon(summary, minutes)
+        assert values["books"] == 1
+        assert values["paired"]["n"] == 1  # type: ignore[index]
+
+
 def test_summary_reports_taker_sweeps() -> None:
     summary = summarize_execution(
         [
@@ -180,19 +206,21 @@ def test_summary_reports_taker_sweeps() -> None:
             _row(token="other", taker_slippage=0.02),
         ],
     )
-    taker = summary["taker"]  # type: ignore[index]
+    values = _horizon(summary)
+    taker = values["taker"]  # type: ignore[index]
     assert taker["mean_entry_slippage"] == pytest.approx(0.01)
     assert taker["swept_entries"] == 1
-    assert summary["maker"]["swept_entries"] == 0  # type: ignore[index]
+    assert values["maker"]["swept_entries"] == 0  # type: ignore[index]
 
 
 def test_summary_keeps_unfilled_maker_out_of_markouts() -> None:
     summary = summarize_execution([_row(maker_filled=False), _row(token="other")])
-    maker = summary["maker"]  # type: ignore[index]
+    values = _horizon(summary)
+    maker = values["maker"]  # type: ignore[index]
     assert maker["fills"] == 1
     assert maker["fill_rate"] == 0.5
     assert maker["markout_n"] == 1
-    assert summary["paired"]["n"] == 1  # type: ignore[index]
+    assert values["paired"]["n"] == 1  # type: ignore[index]
 
 
 def test_summary_buckets_spread_and_preserves_none() -> None:
@@ -203,8 +231,9 @@ def test_summary_buckets_spread_and_preserves_none() -> None:
             _row(spread=0.05, token="other"),
         ]
     )
-    assert set(summary["by_spread"]) == {"<=0.01", "0.01-0.03", ">0.03"}  # type: ignore[arg-type]
-    tight = summary["by_spread"]["<=0.01"]  # type: ignore[index]
+    values = _horizon(summary)
+    assert set(values["by_spread"]) == {"<=0.01", "0.01-0.03", ">0.03"}  # type: ignore[arg-type]
+    tight = values["by_spread"]["<=0.01"]  # type: ignore[index]
     assert tight["taker"]["markout_n"] == 0
     assert tight["taker"]["mean_net_bps"] is None
     assert tight["maker_fill_rate"] == 1.0

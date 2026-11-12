@@ -14,7 +14,7 @@ The report is read-only and never places orders.
 
 Example:
     .venv/bin/python scripts/execution_style_report.py \
-        --start 2026-11-10 --end 2026-11-12 --shares 5 --horizon-minutes 60
+        --start 2026-11-10 --end 2026-11-12 --shares 5 --horizons 1,5,60
     .venv/bin/python scripts/execution_style_report.py --json
 """
 
@@ -50,6 +50,20 @@ DEFAULT_DSN = os.getenv(
 
 def _date(value: str) -> date:
     return date.fromisoformat(value)
+
+
+def _horizons(value: str) -> tuple[int, ...]:
+    try:
+        parsed = tuple(
+            sorted({int(item.strip()) for item in value.split(",") if item.strip()})
+        )
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "horizons must be comma-separated integers",
+        ) from exc
+    if not parsed or any(horizon <= 0 for horizon in parsed):
+        raise argparse.ArgumentTypeError("horizons must be positive")
+    return parsed
 
 
 def _parse_asks(raw: Any) -> tuple[tuple[float, float], ...]:
@@ -201,27 +215,28 @@ def _rows(
     start: date,
     end: date,
     shares: float,
-    horizon_minutes: int,
+    horizons: tuple[int, ...],
     min_book_interval_seconds: int,
     max_quote_gap_seconds: int,
     fee_rate: float,
 ) -> tuple[list[ExecutionRow], dict[str, int], int]:
+    max_horizon_minutes = max(horizons)
     books = _books(
         store,
         start=start,
         end=end,
         shares=shares,
-        horizon_minutes=horizon_minutes,
+        horizon_minutes=max_horizon_minutes,
         max_quote_gap_seconds=max_quote_gap_seconds,
         min_book_interval_seconds=min_book_interval_seconds,
     )
     rows: list[ExecutionRow] = []
     skipped = {"no_taker_fill": 0, "no_book_ticks": 0}
-    horizon = timedelta(minutes=horizon_minutes)
+    max_horizon = timedelta(minutes=max_horizon_minutes)
     for token_id, token_books_iter in groupby(books, key=lambda book: book.token_id):
         token_books = list(token_books_iter)
         token_start = token_books[0].ts
-        token_end = token_books[-1].ts + horizon
+        token_end = token_books[-1].ts + max_horizon
         quotes, trades = _ticks(
             store,
             token_id=token_id,
@@ -238,82 +253,83 @@ def _rows(
             if taker is None:
                 skipped["no_taker_fill"] += 1
                 continue
-            exit_target = book.ts + horizon
-            taker_exit = quote_at_or_before(
-                quotes,
-                target=exit_target,
-                earliest=book.ts,
-                max_gap_seconds=max_quote_gap_seconds,
-                times=quote_times,
-            )
-            maker = maker_fill(
-                limit=book.bid,
-                shares=shares,
-                start=book.ts,
-                until=exit_target,
-                quotes=quotes[
-                    bisect_right(quote_times, book.ts) : bisect_right(
-                        quote_times,
-                        exit_target,
-                    )
-                ],
-                trades=trades[
-                    bisect_right(trade_times, book.ts) : bisect_right(
-                        trade_times,
-                        exit_target,
-                    )
-                ],
-            )
-            maker_exit = None
-            if maker is not None and maker.ts <= exit_target:
-                maker_exit = quote_at_or_before(
+            for horizon_minutes in horizons:
+                exit_target = book.ts + timedelta(minutes=horizon_minutes)
+                taker_exit = quote_at_or_before(
                     quotes,
                     target=exit_target,
-                    earliest=maker.ts,
+                    earliest=book.ts,
                     max_gap_seconds=max_quote_gap_seconds,
                     times=quote_times,
                 )
-            taker_net = (
-                markout_bps(
-                    entry_price=taker.average_price,
-                    entry_fee_per_share=taker.fee_per_share,
-                    exit_quote=taker_exit,
-                    fee_rate=fee_rate,
-                )[0]
-                if taker_exit is not None
-                else None
-            )
-            maker_net = (
-                markout_bps(
-                    entry_price=maker.price,
-                    entry_fee_per_share=0.0,
-                    exit_quote=maker_exit,
-                    fee_rate=fee_rate,
-                )[0]
-                if maker is not None and maker_exit is not None
-                else None
-            )
-            rows.append(
-                ExecutionRow(
-                    token_id=token_id,
-                    book_ts=book.ts,
-                    spread=book.ask - book.bid,
-                    taker_entry=taker.average_price,
-                    taker_fee_per_share=taker.fee_per_share,
-                    taker_slippage=max(0.0, taker.average_price - book.ask),
-                    maker_filled=maker is not None,
-                    maker_entry=maker.price if maker is not None else None,
-                    maker_time_to_fill_s=(
-                        (maker.ts - book.ts).total_seconds()
-                        if maker is not None
-                        else None
+                maker = maker_fill(
+                    limit=book.bid,
+                    shares=shares,
+                    start=book.ts,
+                    until=exit_target,
+                    quotes=quotes[
+                        bisect_right(quote_times, book.ts) : bisect_right(
+                            quote_times,
+                            exit_target,
+                        )
+                    ],
+                    trades=trades[
+                        bisect_right(trade_times, book.ts) : bisect_right(
+                            trade_times,
+                            exit_target,
+                        )
+                    ],
+                )
+                maker_exit = None
+                if maker is not None and maker.ts <= exit_target:
+                    maker_exit = quote_at_or_before(
+                        quotes,
+                        target=exit_target,
+                        earliest=maker.ts,
+                        max_gap_seconds=max_quote_gap_seconds,
+                        times=quote_times,
+                    )
+                taker_net = (
+                    markout_bps(
+                        entry_price=taker.average_price,
+                        entry_fee_per_share=taker.fee_per_share,
+                        exit_quote=taker_exit,
+                        fee_rate=fee_rate,
+                    )[0]
+                    if taker_exit is not None
+                    else None
+                )
+                maker_net = (
+                    markout_bps(
+                        entry_price=maker.price,
+                        entry_fee_per_share=0.0,
+                        exit_quote=maker_exit,
+                        fee_rate=fee_rate,
+                    )[0]
+                    if maker is not None and maker_exit is not None
+                    else None
+                )
+                rows.append(
+                    ExecutionRow(
+                        token_id=token_id,
+                        book_ts=book.ts,
+                        horizon_minutes=horizon_minutes,
+                        spread=book.ask - book.bid,
+                        taker_entry=taker.average_price,
+                        taker_fee_per_share=taker.fee_per_share,
+                        taker_slippage=max(0.0, taker.average_price - book.ask),
+                        maker_filled=maker is not None,
+                        maker_entry=maker.price if maker is not None else None,
+                        maker_time_to_fill_s=(
+                            (maker.ts - book.ts).total_seconds()
+                            if maker is not None
+                            else None
+                        ),
+                        taker_net_bps=taker_net,
+                        maker_net_bps=maker_net,
                     ),
-                    taker_net_bps=taker_net,
-                    maker_net_bps=maker_net,
-                ),
-            )
+                )
     return rows, skipped, len(books)
-
 
 def _fmt(value: object, digits: int = 2) -> str:
     if value is None:
@@ -324,43 +340,53 @@ def _fmt(value: object, digits: int = 2) -> str:
 
 
 def _text(report: dict[str, object]) -> None:
+    horizons = ",".join(str(item) for item in report["horizons_minutes"])  # type: ignore[union-attr]
     print(
-        f"execution books={report['books']} selected={report['selected_books']} "
-        f"tokens={report['tokens']} shares={report['shares']} "
-        f"horizon={report['horizon_minutes']}m fee_rate={report['fee_rate']}",
+        f"execution observable_rows={report['observable_rows']} "
+        f"observable_books={report['observable_books']} "
+        f"selected={report['selected_books']} tokens={report['tokens']} "
+        f"shares={report['shares']} horizons={horizons}m "
+        f"fee_rate={report['fee_rate']}",
     )
-    print(
-        "style fills fill_rate mean_entry entry_slip swept entry_fee markout_n "
-        "mean_net_bps median_net_bps win_rate fill_time_s",
-    )
-    for style in ("taker", "maker"):
-        values = report[style]  # type: ignore[index]
+    for horizon, values in report["by_horizon"].items():  # type: ignore[union-attr]
         print(
-            f"{style:<6} {values['fills']} {_fmt(values['fill_rate'], 3)} "
-            f"{_fmt(values['mean_entry'], 4)} "
-            f"{_fmt(values['mean_entry_slippage'], 5)} "
-            f"{values['swept_entries']} "
-            f"{_fmt(values['mean_fee_per_share'], 5)} "
-            f"{values['markout_n']} {_fmt(values['mean_net_bps'])} "
-            f"{_fmt(values['median_net_bps'])} "
-            f"{_fmt(values['win_rate'], 3)} "
-            f"{_fmt(values['median_time_to_fill_s'])}",
+            f"horizon {horizon}m books={values['books']} "
+            f"selected={values['selected_books']}",
         )
-    paired = report["paired"]  # type: ignore[index]
-    print(
-        f"paired n={paired['n']} "
-        f"taker_bps={_fmt(paired['mean_taker_net_bps'])} "
-        f"maker_bps={_fmt(paired['mean_maker_net_bps'])} "
-        f"delta_bps={_fmt(paired['mean_maker_minus_taker_bps'])} "
-        f"positive_delta_rate={_fmt(paired['positive_delta_rate'], 3)}",
-    )
-    for bucket, values in report["by_spread"].items():  # type: ignore[union-attr]
         print(
-            f"  spread {bucket}: books={values['books']} "
-            f"maker_fill={_fmt(values['maker_fill_rate'], 3)} "
-            f"taker_bps={_fmt(values['taker']['mean_net_bps'])} "
-            f"maker_bps={_fmt(values['maker']['mean_net_bps'])}",
+            "style fills fill_rate mean_entry entry_slip swept entry_fee "
+            "markout_n mean_net_bps median_net_bps win_rate fill_time_s",
         )
+        for style in ("taker", "maker"):
+            style_values = values[style]
+            print(
+                f"{style:<6} {style_values['fills']} "
+                f"{_fmt(style_values['fill_rate'], 3)} "
+                f"{_fmt(style_values['mean_entry'], 4)} "
+                f"{_fmt(style_values['mean_entry_slippage'], 5)} "
+                f"{style_values['swept_entries']} "
+                f"{_fmt(style_values['mean_fee_per_share'], 5)} "
+                f"{style_values['markout_n']} "
+                f"{_fmt(style_values['mean_net_bps'])} "
+                f"{_fmt(style_values['median_net_bps'])} "
+                f"{_fmt(style_values['win_rate'], 3)} "
+                f"{_fmt(style_values['median_time_to_fill_s'])}",
+            )
+        paired = values["paired"]
+        print(
+            f"paired n={paired['n']} "
+            f"taker_bps={_fmt(paired['mean_taker_net_bps'])} "
+            f"maker_bps={_fmt(paired['mean_maker_net_bps'])} "
+            f"delta_bps={_fmt(paired['mean_maker_minus_taker_bps'])} "
+            f"positive_delta_rate={_fmt(paired['positive_delta_rate'], 3)}",
+        )
+        for bucket, spread_values in values["by_spread"].items():
+            print(
+                f"  spread {bucket}: books={spread_values['books']} "
+                f"maker_fill={_fmt(spread_values['maker_fill_rate'], 3)} "
+                f"taker_bps={_fmt(spread_values['taker']['mean_net_bps'])} "
+                f"maker_bps={_fmt(spread_values['maker']['mean_net_bps'])}",
+            )
 
 
 def main() -> int:
@@ -374,7 +400,12 @@ def main() -> int:
         default=5.0,
         help="order size per book; must be at least the venue minimum of 5",
     )
-    parser.add_argument("--horizon-minutes", type=int, default=60)
+    parser.add_argument(
+        "--horizons",
+        type=_horizons,
+        default=(1, 5, 60),
+        help="comma-separated markout horizons in minutes (default: 1,5,60)",
+    )
     parser.add_argument(
         "--min-book-interval-seconds",
         type=int,
@@ -389,8 +420,8 @@ def main() -> int:
         parser.error("--start must be on or before --end")
     if args.shares < 5:
         parser.error("--shares must be at least 5")
-    if args.horizon_minutes <= 0:
-        parser.error("--horizon-minutes must be positive")
+    if not args.horizons:
+        parser.error("--horizons must not be empty")
     if args.min_book_interval_seconds < 0:
         parser.error("--min-book-interval-seconds must be non-negative")
     if args.max_quote_gap_seconds <= 0:
@@ -404,7 +435,7 @@ def main() -> int:
             start=args.start,
             end=args.end,
             shares=args.shares,
-            horizon_minutes=args.horizon_minutes,
+            horizons=args.horizons,
             min_book_interval_seconds=args.min_book_interval_seconds,
             max_quote_gap_seconds=args.max_quote_gap_seconds,
             fee_rate=args.fee_rate,
@@ -419,7 +450,7 @@ def main() -> int:
             "start": args.start.isoformat(),
             "end": args.end.isoformat(),
             "shares": args.shares,
-            "horizon_minutes": args.horizon_minutes,
+            "horizons_minutes": list(args.horizons),
             "min_book_interval_seconds": args.min_book_interval_seconds,
             "max_quote_gap_seconds": args.max_quote_gap_seconds,
             "fee_rate": args.fee_rate,
@@ -431,6 +462,7 @@ def main() -> int:
                 {
                     "token_id": row.token_id,
                     "book_ts": row.book_ts.isoformat(),
+                    "horizon_minutes": row.horizon_minutes,
                     "spread": row.spread,
                     "taker_entry": row.taker_entry,
                     "taker_fee_per_share": row.taker_fee_per_share,

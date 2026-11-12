@@ -67,6 +67,7 @@ class MakerFill:
 class ExecutionRow:
     token_id: str
     book_ts: datetime
+    horizon_minutes: int
     spread: float
     taker_entry: float
     taker_fee_per_share: float
@@ -233,25 +234,15 @@ def _spread_bucket(spread: float) -> str:
     return ">0.03"
 
 
-def summarize_execution(
-    rows: Iterable[ExecutionRow],
+def _summarize_horizon(
+    rows: list[ExecutionRow],
     *,
-    selected_books: int | None = None,
-    fee_rate: float = FEE_RATE,
+    selected_books: int,
+    fee_rate: float,
 ) -> dict[str, object]:
-    """Aggregate paired maker/taker rows by style, spread and pair.
-
-    ``selected_books`` is the number of books that passed the book filters
-    before quote/taker availability was checked. It is the denominator for
-    fill rates; ``len(rows)`` only counts observable books.
-    """
-    row_list = list(rows)
-    total_books = selected_books if selected_books is not None else len(row_list)
-    if total_books < len(row_list):
-        raise ValueError("selected_books cannot be smaller than observable rows")
     paired = [
         row
-        for row in row_list
+        for row in rows
         if row.taker_net_bps is not None and row.maker_net_bps is not None
     ]
     deltas = [
@@ -260,22 +251,21 @@ def summarize_execution(
         if row.maker_net_bps is not None and row.taker_net_bps is not None
     ]
     by_spread: dict[str, list[ExecutionRow]] = defaultdict(list)
-    for row in row_list:
+    for row in rows:
         by_spread[_spread_bucket(row.spread)].append(row)
     return {
-        "books": len(row_list),
-        "selected_books": total_books,
-        "tokens": len({row.token_id for row in row_list}),
+        "books": len(rows),
+        "selected_books": selected_books,
         "taker": _style_summary(
-            row_list,
+            rows,
             maker=False,
-            denominator=total_books,
+            denominator=selected_books,
             fee_rate=fee_rate,
         ),
         "maker": _style_summary(
-            row_list,
+            rows,
             maker=True,
-            denominator=total_books,
+            denominator=selected_books,
             fee_rate=fee_rate,
         ),
         "paired": {
@@ -301,6 +291,45 @@ def summarize_execution(
                 "maker": _style_summary(group, maker=True, fee_rate=fee_rate),
             }
             for bucket, group in sorted(by_spread.items())
+        },
+    }
+
+
+def summarize_execution(
+    rows: Iterable[ExecutionRow],
+    *,
+    selected_books: int | None = None,
+    fee_rate: float = FEE_RATE,
+) -> dict[str, object]:
+    """Aggregate paired maker/taker rows by horizon, style, spread and pair.
+
+    ``selected_books`` is the number of books that passed the book filters
+    before quote/taker availability was checked. It is the denominator for
+    fill rates; rows are counted per horizon, so ``len(rows)`` is not a book
+    denominator.
+    """
+    row_list = list(rows)
+    observable_books = len({(row.token_id, row.book_ts) for row in row_list})
+    total_books = selected_books if selected_books is not None else observable_books
+    if total_books < observable_books:
+        raise ValueError("selected_books cannot be smaller than observable books")
+    by_horizon: dict[int, list[ExecutionRow]] = defaultdict(list)
+    for row in row_list:
+        by_horizon[row.horizon_minutes].append(row)
+    horizons = sorted(by_horizon)
+    return {
+        "observable_rows": len(row_list),
+        "observable_books": observable_books,
+        "selected_books": total_books,
+        "tokens": len({row.token_id for row in row_list}),
+        "horizons_minutes": horizons,
+        "by_horizon": {
+            str(horizon): _summarize_horizon(
+                by_horizon[horizon],
+                selected_books=total_books,
+                fee_rate=fee_rate,
+            )
+            for horizon in horizons
         },
     }
 
