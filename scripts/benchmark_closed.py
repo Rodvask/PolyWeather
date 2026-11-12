@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import exp, log
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from polyweather.domain.catalog import (
@@ -624,9 +625,15 @@ def _print_economic(
 
 
 def _write_report(path: str, report: dict[str, object]) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(report, handle, indent=2, sort_keys=True, allow_nan=False)
-        handle.write("\n")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(
+        report,
+        indent=2,
+        sort_keys=True,
+        allow_nan=False,
+    )
+    target.write_text(encoded + "\n", encoding="utf-8")
 
 
 def _print_economic_sweep(

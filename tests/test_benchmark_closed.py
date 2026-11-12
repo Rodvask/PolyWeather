@@ -450,12 +450,13 @@ def test_proper_metrics_report_handles_missing_market_scores() -> None:
 
 
 def test_write_report_is_json_serializable(tmp_path) -> None:
-    path = tmp_path / "g3.json"
+    path = tmp_path / "reports" / "g3.json"
     _write_report(
         str(path),
         {"kind": "polyweather.g3", "values": [1.0, None], "nested": {"ok": True}},
     )
 
+    assert path.parent.is_dir()
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "kind": "polyweather.g3",
         "nested": {"ok": True},
@@ -523,5 +524,7 @@ def test_report_builders_are_strict_json_serializable() -> None:
 
 
 def test_write_report_rejects_non_finite_values(tmp_path) -> None:
+    path = tmp_path / "reports" / "bad.json"
     with pytest.raises(ValueError):
-        _write_report(str(tmp_path / "bad.json"), {"bad": float("nan")})
+        _write_report(str(path), {"bad": float("nan")})
+    assert not path.exists()
