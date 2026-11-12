@@ -1319,6 +1319,9 @@ def _print_calibration_walk_forward(
     blend_rows: dict[float, list[TemperatureRow]] = {
         weight: [] for weight in blend_weights
     }
+    raw_blend_rows: dict[float, list[TemperatureRow]] = {
+        weight: [] for weight in blend_weights
+    }
     prior_pairs: list[tuple[float, bool]] = []
     refits = 0
     for target_date in sorted(by_date):
@@ -1375,13 +1378,29 @@ def _print_calibration_walk_forward(
                     market,
                     market_weight=market_weight,
                 )
-                if blended is not None:
+                raw_blended = _logit_blend(
+                    model,
+                    market,
+                    market_weight=market_weight,
+                )
+                if blended is not None and raw_blended is not None:
                     blend_rows[market_weight].append(
                         (
                             target_date,
                             station,
                             blend_base,
                             blended,
+                            market,
+                            outcome,
+                            labels,
+                        ),
+                    )
+                    raw_blend_rows[market_weight].append(
+                        (
+                            target_date,
+                            station,
+                            raw_blended,
+                            raw_blended,
                             market,
                             outcome,
                             labels,
@@ -1511,9 +1530,50 @@ def _print_calibration_walk_forward(
             print(
                 f"{label} {metric}_delta_vs_calibrated ci95=[{low:+.4f},{high:+.4f}]",
             )
+        raw_rows = raw_blend_rows[market_weight]
+        if raw_rows:
+            raw_scores = _temperature_scores(raw_rows, policy_index=2)
+            raw_label = f"raw_blend_w={market_weight:.2f}"
+            print(
+                f"{raw_label} {len(raw_rows)} {raw_scores['brier']:.4f} "
+                f"{raw_scores['logloss']:.4f} {raw_scores['rps']:.4f} "
+                f"{raw_scores['ece']:.4f} {raw_scores['slope']:.4f} "
+                f"{raw_scores['top1']:.4f}",
+            )
+            raw_deltas: dict[str, list[float]] = {}
+            for metric in ("brier", "logloss", "rps"):
+                low, high = _cluster_bootstrap_pair_delta(
+                    [
+                        (
+                            row[0],
+                            (row[3], row[5], row[6]),
+                            (raw[2], raw[5], raw[6]),
+                        )
+                        for row, raw in zip(
+                            blended_rows,
+                            raw_rows,
+                            strict=True,
+                        )
+                    ],
+                    metric=metric,
+                )
+                raw_deltas[f"{metric}_delta_ci95"] = [low, high]
+                print(
+                    f"{label} {metric}_delta_vs_raw_blend ci95="
+                    f"[{low:+.4f},{high:+.4f}]",
+                )
+            raw_report = {
+                key: value if isfinite(value) else None
+                for key, value in raw_scores.items()
+            }
+        else:
+            raw_report = None
+            raw_deltas = {}
         blend_reports[f"{market_weight:.2f}"] = {
             "metrics": sanitized,
             "deltas": deltas,
+            "raw_blend": raw_report,
+            "delta_vs_raw_blend": raw_deltas,
         }
     if blend_reports:
         report["calibration_blend"] = blend_reports

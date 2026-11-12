@@ -21,8 +21,10 @@ changes the forward lock.
   diagnostic `--calibration-blend-weights` applies a fixed market blend after
   calibration/shrinkage; beta+0.5+0.5 on the same 176 signals as the raw-blend in-sample pooled run gives Brier 0.1892 vs raw blend
   0.1907, log loss 0.3931 vs 0.3991, RPS 0.1214 vs 0.1211, ECE 0.0137 vs
-  0.0158, top-1 0.8864 vs 0.8807. It is exploratory (weights selected on this
-  sample), not promoted.
+  0.0158, top-1 0.8864 vs 0.8807. A paired date-cluster bootstrap against the
+  raw blend gives Brier `[-0.0057,+0.0024]`, log loss `[-0.0145,+0.0027]`, and
+  RPS `[-0.0027,+0.0034]`; all include zero, so calibration is not shown to add
+  value. It is exploratory (weights selected on this sample), not promoted.
 - Probability-calibration artifacts for the ensemble route. `walk_forward_ensemble.py
   --artifact-out PATH --model-version V` writes and registers the final
   isotonic/beta calibrator with family `probability_calibration`; it refuses
