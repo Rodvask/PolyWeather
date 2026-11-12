@@ -51,7 +51,13 @@ changes the forward lock.
   promoted: beta improves log loss/RPS/ECE/slope but every delta CI includes
   zero and Brier does not improve; the beta artifact
   `calibration-beta-nowcast-market-2026-11-08-highest` (SHA `ac8ade34…`) is a
-  forward-shadow candidate only. Ensemble calibration remains
+  forward-shadow candidate only. `--calibration-shrinkage` blends the
+  calibrated ladder toward raw before renormalization; at 0.5 the OOS beta
+  metrics are Brier 0.2107, log loss 0.4754, RPS 0.1448, ECE 0.0136, slope
+  1.2434 (log-loss delta CI `[-0.0360,-0.0023]`, Brier/RPS include zero). The
+  artifact `calibration-beta-nowcast-market-2026-11-08-highest-s050`
+  (SHA `6e4a8ddf…`, `shrinkage=0.50`) is registered and applied by
+  `predict_brackets`; it remains a candidate, not promoted. Ensemble calibration remains
   synthetic-ladder based.
 - Forward scoring now reports **probability calibration slope** and **10-bin
   reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py

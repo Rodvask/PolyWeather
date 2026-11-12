@@ -405,6 +405,39 @@ def calibrate_probabilities(
     return {label: probability / total for label, probability in scaled.items()}
 
 
+def shrink_probabilities(
+    calibrated: Mapping[str, float],
+    raw: Mapping[str, float],
+    *,
+    weight: float,
+) -> dict[str, float]:
+    """Blend a calibrated ladder toward the raw ladder and renormalize.
+
+    ``weight=0`` returns the raw ladder, ``weight=1`` the calibrated ladder.
+    Shrinkage reduces the variance of an unstable calibration map at the cost
+    of leaving some miscalibration in place.
+    """
+    if not 0.0 <= weight <= 1.0:
+        raise ValueError("weight must be in [0, 1]")
+    if set(calibrated) != set(raw):
+        raise ValueError("calibrated and raw ladders must share labels")
+    if not raw:
+        return {}
+    if weight == 0.0:
+        return dict(raw)
+    if weight == 1.0:
+        return dict(calibrated)
+    blended = {
+        label: (1.0 - weight) * float(raw[label])
+        + weight * float(calibrated[label])
+        for label in raw
+    }
+    total = sum(blended.values())
+    if total <= 0.0:
+        return dict(raw)
+    return {label: probability / total for label, probability in blended.items()}
+
+
 def calibrate_ladder(
     probabilities: Mapping[str, float],
     calibrator: ProbabilityCalibrator,

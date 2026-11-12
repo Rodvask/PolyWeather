@@ -149,6 +149,7 @@ def _calibration(
     *,
     kinds: list[str] | None = None,
     bracket_source: str | None = None,
+    shrinkage: float | None = None,
 ) -> CalibrationArtifact:
     calibrator = IsotonicCalibrator.fit([(0.2, False), (0.8, True)])
     assert calibrator is not None
@@ -161,6 +162,8 @@ def _calibration(
         config["kinds"] = kinds
     if bracket_source is not None:
         config["bracket_source"] = bracket_source
+    if shrinkage is not None:
+        config["shrinkage"] = shrinkage
     return CalibrationArtifact(
         calibrator=calibrator,
         method="isotonic",
@@ -284,3 +287,25 @@ def test_market_calibration_without_kinds_is_rejected(
     assert predict_brackets.main() == 1
     out = capsys.readouterr().out
     assert "market calibration artifact has no kinds" in out
+
+
+def test_calibration_shrinkage_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _install_inference_fakes(monkeypatch, _calibration(shrinkage=0.5), _Catalog())
+
+    assert predict_brackets.main() == 0
+    out = capsys.readouterr().out
+    assert "calibration_shrinkage=0.50" in out
+
+
+def test_calibration_rejects_invalid_shrinkage(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _install_inference_fakes(monkeypatch, _calibration(shrinkage=1.5), _Catalog())
+
+    assert predict_brackets.main() == 1
+    out = capsys.readouterr().out
+    assert "calibration artifact shrinkage must be in [0, 1]" in out

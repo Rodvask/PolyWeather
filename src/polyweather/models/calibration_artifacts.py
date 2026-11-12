@@ -16,6 +16,7 @@ from polyweather.models.calibrate import (
     LadderTemperatureCalibrator,
     ProbabilityCalibrator,
     calibrate_ladder,
+    shrink_probabilities,
 )
 
 CALIBRATION_ARTIFACT_SCHEMA = 1
@@ -153,17 +154,22 @@ def load_calibration_artifact(
 def apply_calibration(
     estimates: Mapping[str, tuple[float, float, float]],
     calibrator: ProbabilityCalibrator,
+    *,
+    shrinkage: float = 1.0,
 ) -> dict[str, tuple[float, float, float]]:
     """Calibrate point probabilities and keep bounds enclosing the new point.
 
     The original bounds are retained as the uncertainty envelope. If the
     calibrated point falls outside them, the nearest bound is widened; the
-    result always satisfies ``0 <= lcb <= p <= ucb <= 1``.
+    result always satisfies ``0 <= lcb <= p <= ucb <= 1``. ``shrinkage``
+    blends the calibrated ladder toward the raw ladder before clipping.
     """
     if not estimates:
         return {}
     raw = {label: float(values[0]) for label, values in estimates.items()}
     calibrated = calibrate_ladder(raw, calibrator)
+    if shrinkage != 1.0:
+        calibrated = shrink_probabilities(calibrated, raw, weight=shrinkage)
     if set(calibrated) != set(raw):
         raise ValueError("calibrator changed the bracket-label set")
     result: dict[str, tuple[float, float, float]] = {}

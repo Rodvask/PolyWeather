@@ -88,6 +88,7 @@ from polyweather.models.calibrate import (
     LadderTemperatureCalibrator,
     calibrate_probabilities,
     calibration_slope,
+    shrink_probabilities,
 )
 from polyweather.models.calibration_artifacts import (
     CALIBRATION_ARTIFACT_SCHEMA,
@@ -1271,11 +1272,13 @@ def _print_calibration_walk_forward(
     *,
     min_pairs: int,
     method: str,
+    shrinkages: tuple[float, ...] = (1.0,),
 ) -> dict[str, object] | None:
     """Report PIT calibration fitted only on earlier closed events."""
     print(
         f"\nNOWCAST calibration_walk_forward method={method} "
-        f"min_pairs={min_pairs} market=normalized_last_trade",
+        f"min_pairs={min_pairs} shrinkages={shrinkages} "
+        "market=normalized_last_trade",
     )
     print("policy n brier logloss rps ece slope top1")
     by_date: dict[date, list[BlendSignal]] = {}
@@ -1283,9 +1286,13 @@ def _print_calibration_walk_forward(
         by_date.setdefault(signal[0], []).append(signal)
     if not by_date:
         print("base 0 nan nan nan nan nan nan")
-        print("walk_forward 0 nan nan nan nan nan nan")
+        for weight in shrinkages:
+            print(f"walk_forward_shrink={weight:.2f} 0 nan nan nan nan nan nan")
         return None
-    rows: list[TemperatureRow] = []
+    base_rows: list[TemperatureRow] = []
+    rows_by_weight: dict[float, list[TemperatureRow]] = {
+        weight: [] for weight in shrinkages
+    }
     prior_pairs: list[tuple[float, bool]] = []
     refits = 0
     for target_date in sorted(by_date):
@@ -1298,14 +1305,31 @@ def _print_calibration_walk_forward(
         if calibrator is not None:
             refits += 1
         for _, station, model, market, outcome, labels in by_date[target_date]:
-            probabilities = (
+            calibrated = (
                 calibrate_probabilities(model, calibrator)
                 if calibrator is not None
                 else model
             )
-            rows.append(
-                (target_date, station, model, probabilities, market, outcome, labels),
+            base_rows.append(
+                (target_date, station, model, model, market, outcome, labels),
             )
+            for weight in shrinkages:
+                probabilities = shrink_probabilities(
+                    calibrated,
+                    model,
+                    weight=weight,
+                )
+                rows_by_weight[weight].append(
+                    (
+                        target_date,
+                        station,
+                        model,
+                        probabilities,
+                        market,
+                        outcome,
+                        labels,
+                    ),
+                )
         for _, _, model, _, outcome, _ in by_date[target_date]:
             prior_pairs.extend(
                 (probability, label == outcome)
@@ -1316,39 +1340,69 @@ def _print_calibration_walk_forward(
         "min_pairs": min_pairs,
         "refits": refits,
         "pairs": len(prior_pairs),
+        "shrinkages": list(shrinkages),
     }
-    for policy, index in (("base", 2), ("walk_forward", 3)):
-        scores = _temperature_scores(rows, policy_index=index)
-        report[policy] = {
+    base_scores = _temperature_scores(base_rows, policy_index=2)
+    base_report = {
+        key: value if isfinite(value) else None
+        for key, value in base_scores.items()
+    }
+    report["base"] = base_report
+    print(
+        f"base {len(base_rows)} {base_scores['brier']:.4f} "
+        f"{base_scores['logloss']:.4f} {base_scores['rps']:.4f} "
+        f"{base_scores['ece']:.4f} {base_scores['slope']:.4f} "
+        f"{base_scores['top1']:.4f}",
+    )
+    weight_reports: dict[str, object] = {}
+    for weight in shrinkages:
+        rows = rows_by_weight[weight]
+        if not rows:
+            continue
+        scores = _temperature_scores(rows, policy_index=3)
+        sanitized = {
             key: value if isfinite(value) else None
             for key, value in scores.items()
         }
+        label = (
+            "walk_forward"
+            if len(shrinkages) == 1 and weight == 1.0
+            else f"walk_forward_shrink={weight:.2f}"
+        )
         print(
-            f"{policy} {len(rows)} {scores['brier']:.4f} "
+            f"{label} {len(rows)} {scores['brier']:.4f} "
             f"{scores['logloss']:.4f} {scores['rps']:.4f} "
             f"{scores['ece']:.4f} {scores['slope']:.4f} "
             f"{scores['top1']:.4f}",
         )
-    for metric in ("brier", "logloss", "rps"):
-        low, high = _cluster_bootstrap_pair_delta(
-            [
-                (
-                    row[0],
-                    (row[3], row[5], row[6]),
-                    (row[2], row[5], row[6]),
-                )
-                for row in rows
-            ],
-            metric=metric,
-        )
-        report[f"{metric}_delta_ci95"] = [low, high]
-        print(
-            f"walk_forward {metric}_delta_vs_base ci95=[{low:+.4f},{high:+.4f}]",
-        )
+        deltas: dict[str, list[float]] = {}
+        for metric in ("brier", "logloss", "rps"):
+            low, high = _cluster_bootstrap_pair_delta(
+                [
+                    (
+                        row[0],
+                        (row[3], row[5], row[6]),
+                        (row[2], row[5], row[6]),
+                    )
+                    for row in rows
+                ],
+                metric=metric,
+            )
+            deltas[f"{metric}_delta_ci95"] = [low, high]
+            print(
+                f"{label} {metric}_delta_vs_base ci95=[{low:+.4f},{high:+.4f}]",
+            )
+        weight_reports[f"{weight:.2f}"] = {
+            "metrics": sanitized,
+            "deltas": deltas,
+        }
+        if len(shrinkages) == 1 and weight == 1.0:
+            report["walk_forward"] = sanitized
+            report.update(deltas)
+    if len(shrinkages) > 1:
+        report["weights"] = weight_reports
     print(f"refits={refits} pairs={len(prior_pairs)}")
     return report
-
-
 def _print_walk_forward_blend(
     signals: list[BlendSignal],
     weights: tuple[float, ...],
@@ -1660,8 +1714,40 @@ def main() -> int:
         default=500,
         help="minimum bracket pairs for --calibration-artifact-out",
     )
+    parser.add_argument(
+        "--calibration-shrinkage",
+        type=float,
+        nargs="+",
+        default=[1.0],
+        help=(
+            "blend calibrated ladder toward raw (0=raw, 1=calibrated); "
+            "diagnostic only, requires --nowcast-calibration-walk-forward"
+        ),
+    )
     args = parser.parse_args()
 
+    shrinkages = tuple(dict.fromkeys(args.calibration_shrinkage))
+    if any(not 0.0 <= weight <= 1.0 for weight in shrinkages):
+        parser.error("--calibration-shrinkage weights must be in [0, 1]")
+    if len(shrinkages) > 1 and args.calibration_artifact_out is not None:
+        parser.error(
+            "--calibration-shrinkage accepts one weight when writing an artifact",
+        )
+    if len(shrinkages) > 1 and not args.nowcast_calibration_walk_forward:
+        parser.error(
+            "multiple --calibration-shrinkage weights require "
+            "--nowcast-calibration-walk-forward",
+        )
+    if (
+        shrinkages[0] != 1.0
+        and not args.nowcast_calibration_walk_forward
+        and args.calibration_artifact_out is None
+    ):
+        parser.error(
+            "--calibration-shrinkage requires "
+            "--nowcast-calibration-walk-forward or --calibration-artifact-out",
+        )
+    args.calibration_shrinkage = shrinkages
     if not 0 <= args.cutoff_hour <= 23:
         parser.error("--cutoff-hour must be in 0..23")
     if args.nowcast_cutoff is not None and not 0 <= args.nowcast_cutoff <= 23:
@@ -2333,6 +2419,7 @@ def main() -> int:
                 nowcast_signals,
                 min_pairs=args.calibration_min_pairs,
                 method=args.calibration_method,
+                shrinkages=args.calibration_shrinkage,
             )
         if args.nowcast_group and nowcast_signals:
             _print_nowcast_group(args.nowcast_group, nowcast_signals)
@@ -2496,6 +2583,7 @@ def main() -> int:
             "base_models": [args.model],
             "lead_days": args.lead_days,
             "method": args.calibration_method,
+            "shrinkage": args.calibration_shrinkage[0],
             "bracket_source": "market_catalog",
             "ladder_source": "closed_event_catalog",
             "kinds": sorted(kinds),
@@ -2542,11 +2630,13 @@ def main() -> int:
             "data_cutoff": nowcast_calibration_cutoff.isoformat(),
             "n_pairs": len(nowcast_calibration_pairs),
             "method": args.calibration_method,
+            "shrinkage": args.calibration_shrinkage[0],
             "bracket_source": "market_catalog",
             "kinds": sorted(kinds),
         }
         print(
             f"\nCALIBRATION model_version={version} method={args.calibration_method} "
+            f"shrinkage={args.calibration_shrinkage[0]:.2f} "
             f"pairs={len(nowcast_calibration_pairs)} "
             f"cutoff={nowcast_calibration_cutoff} artifact={path} "
             f"sha256={artifact_sha256}",

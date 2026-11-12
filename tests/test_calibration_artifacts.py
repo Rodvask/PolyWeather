@@ -7,6 +7,7 @@ from polyweather.models.calibrate import (
     BetaCalibrator,
     IsotonicCalibrator,
     LadderTemperatureCalibrator,
+    shrink_probabilities,
 )
 from polyweather.models.calibration_artifacts import (
     CALIBRATION_MODEL_FAMILY,
@@ -83,3 +84,27 @@ def test_load_rejects_non_object(tmp_path: Path) -> None:
     path.write_text("[]")
     with pytest.raises(ValueError):
         load_calibration_artifact(path)
+
+
+def test_shrink_probabilities_interpolates_and_normalizes() -> None:
+    raw = {"low": 0.7, "high": 0.3}
+    calibrated = {"low": 0.9, "high": 0.1}
+    half = shrink_probabilities(calibrated, raw, weight=0.5)
+    assert half["low"] == pytest.approx(0.8)
+    assert sum(half.values()) == pytest.approx(1.0)
+    assert shrink_probabilities(calibrated, raw, weight=0.0) == raw
+    assert shrink_probabilities(calibrated, raw, weight=1.0) == calibrated
+
+
+def test_apply_calibration_shrinkage_returns_raw_at_zero() -> None:
+    source = IsotonicCalibrator.fit([(0.2, False), (0.8, True)])
+    assert source is not None
+    estimates = {
+        "low": (0.2, 0.15, 0.25),
+        "mid": (0.5, 0.45, 0.55),
+        "high": (0.8, 0.75, 0.85),
+    }
+    shrunk = apply_calibration(estimates, source, shrinkage=0.0)
+    for label, (point, lower, upper) in shrunk.items():
+        assert point == pytest.approx(estimates[label][0])
+        assert lower <= point <= upper

@@ -486,6 +486,7 @@ def main() -> int:
         calibration: CalibrationArtifact | None = None
         calibration_sha256: str | None = None
         calibration_kinds: frozenset[str] | None = None
+        calibration_shrinkage = 1.0
         base_model_version = model_version
         if args.calibration_artifact is not None:
             try:
@@ -542,6 +543,15 @@ def main() -> int:
                         f"{sorted(invalid_kinds)}",
                     )
                     return 1
+            raw_shrinkage = calibration.config.get("shrinkage", 1.0)
+            try:
+                calibration_shrinkage = float(raw_shrinkage)
+            except (TypeError, ValueError):
+                print("calibration artifact has invalid shrinkage")
+                return 1
+            if not 0.0 <= calibration_shrinkage <= 1.0:
+                print("calibration artifact shrinkage must be in [0, 1]")
+                return 1
             if (
                 calibration.config.get("bracket_source") == "market_catalog"
                 and calibration_kinds is None
@@ -609,6 +619,11 @@ def main() -> int:
             + (
                 f" calibration_kinds={sorted(calibration_kinds)}"
                 if calibration_kinds is not None
+                else ""
+            )
+            + (
+                f" calibration_shrinkage={calibration_shrinkage:.2f}"
+                if calibration is not None
                 else ""
             ),
         )
@@ -739,7 +754,11 @@ def main() -> int:
                 probabilities = component_estimates[0]
                 forecast_f = component_forecasts[0][1]
             if calibration is not None:
-                probabilities = apply_calibration(probabilities, calibration.calibrator)
+                probabilities = apply_calibration(
+                    probabilities,
+                    calibration.calibrator,
+                    shrinkage=calibration_shrinkage,
+                )
             features = {
                 "model": model_label,
                 "model_version": model_version,
@@ -776,6 +795,7 @@ def main() -> int:
                     "base_model_version": base_model_version,
                     "artifact_sha256": calibration_sha256,
                     "method": calibration.method,
+                    "shrinkage": calibration_shrinkage,
                     "data_cutoff": calibration.data_cutoff.isoformat(),
                     "kinds": (
                         sorted(calibration_kinds)
@@ -912,6 +932,7 @@ def main() -> int:
                                 "model_family": calibration.model_family,
                                 "artifact_sha256": calibration_sha256,
                                 "method": calibration.method,
+                                "shrinkage": calibration_shrinkage,
                                 "data_cutoff": calibration.data_cutoff.isoformat(),
                                 "kinds": (
                                     sorted(calibration_kinds)
