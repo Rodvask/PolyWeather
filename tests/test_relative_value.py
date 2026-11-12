@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from polyweather.execution.relative_value import pair_capacity, relative_value_edge
+from scripts.relative_value_report import prediction_group_key
 
 
 def test_relative_value_uses_complement_and_both_fees() -> None:
@@ -70,6 +71,17 @@ def test_relative_value_rejects_invalid_inputs() -> None:
             yes_bid_j=Decimal("0.3"),
             fee_rate=Decimal("1"),
         )
+
+
+def test_prediction_groups_are_scoped_to_one_event() -> None:
+    v1 = prediction_group_key("polymarket_global:KMIA", "highest", "1347310")
+    v2 = prediction_group_key("polymarket_global:KMIA", "highest", "1347999")
+
+    assert v1 == ("polymarket_global:KMIA", "highest", "1347310")
+    assert v2 is not None
+    assert v1 != v2
+    assert prediction_group_key("polymarket_global:KMIA", "highest", None) is None
+    assert prediction_group_key("polymarket_global:KMIA", "highest", "") is None
 
 
 def test_pair_capacity_is_the_binding_leg() -> None:

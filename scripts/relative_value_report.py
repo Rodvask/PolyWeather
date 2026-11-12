@@ -4,7 +4,9 @@
 The pair pays 2 if ``k`` settles, 0 if ``j`` settles, and 1 otherwise. It is a
 long-``k``/short-``j`` relative bet, not a hedge. The report uses the persisted
 lower bound for ``k`` and the upper bound for ``j``, mirrors the NO ask from the
-YES bid, and charges both taker fees. It never signs or sends an order.
+YES bid, and charges both taker fees. Pairs are grouped by persisted
+``event_id`` so v1 and v2 ladders can never mix. It never signs or sends an
+order.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ class Book:
 
 @dataclass(frozen=True, slots=True)
 class Prediction:
+    event_id: str
     token_id: str
     bracket: str
     probability_lcb: Decimal
@@ -45,6 +48,7 @@ class Prediction:
 @dataclass(frozen=True, slots=True)
 class PairRow:
     station: str
+    event_id: str
     statistic: str
     k: str
     j: str
@@ -74,6 +78,21 @@ def _json_value(value: Any) -> Any:
 
 def _two_sided(book: Book) -> bool:
     return book.best_ask >= book.best_bid
+
+
+def prediction_group_key(
+    station_id: str,
+    statistic: str,
+    event_id: str | None,
+) -> tuple[str, str, str] | None:
+    """Return the ladder identity for a prediction, or None if it is unknown.
+
+    A station/statistic can have a v1 and a v2 event during the protocol
+    migration. Pairs must never mix brackets from different events.
+    """
+    if not event_id:
+        return None
+    return (station_id, statistic, event_id)
 
 
 def main() -> int:
@@ -123,7 +142,7 @@ def main() -> int:
         target_date, model_version, as_of = run
         predictions = store.conn.execute(
             """
-            SELECT station_id, statistic, yes_token, bracket_label,
+            SELECT station_id, statistic, event_id, yes_token, bracket_label,
                    probability_lcb, probability_ucb
             FROM bracket_predictions
             WHERE run_id = %s
@@ -132,13 +151,30 @@ def main() -> int:
             (args.run_id,),
         ).fetchall()
 
-        groups: dict[tuple[str, str], list[Prediction]] = defaultdict(list)
-        for station_id, statistic, token_id, bracket, p_lcb, p_ucb in predictions:
+        groups: dict[tuple[str, str, str], list[Prediction]] = defaultdict(list)
+        for (
+            station_id,
+            statistic,
+            event_id,
+            token_id,
+            bracket,
+            p_lcb,
+            p_ucb,
+        ) in predictions:
             if token_id is None or p_lcb is None or p_ucb is None:
                 counts["missing_prediction"] += 1
                 continue
-            groups[(str(station_id), str(statistic))].append(
+            key = prediction_group_key(
+                str(station_id),
+                str(statistic),
+                str(event_id) if event_id is not None else None,
+            )
+            if key is None:
+                counts["missing_event_id"] += 1
+                continue
+            groups[key].append(
                 Prediction(
+                    event_id=key[2],
                     token_id=str(token_id),
                     bracket=str(bracket),
                     probability_lcb=Decimal(str(p_lcb)),
@@ -146,7 +182,7 @@ def main() -> int:
                 ),
             )
 
-        for (station_id, statistic), group in groups.items():
+        for (station_id, statistic, event_id), group in groups.items():
             icao = station_id.rsplit(":", 1)[-1]
             station = station_by_icao.get(icao)
             if station is None:
@@ -235,6 +271,7 @@ def main() -> int:
                     rows.append(
                         PairRow(
                             station=icao,
+                            event_id=event_id,
                             statistic=statistic,
                             k=left.bracket,
                             j=right.bracket,
@@ -271,12 +308,13 @@ def main() -> int:
         return 0
 
     print(
-        "station kind k -> j edge capacity yes_ask yes_bid no_ask "
+        "station event kind k -> j edge capacity yes_ask yes_bid no_ask "
         "p_lcb p_ucb age_k_s age_j_s",
     )
     for row in selected:
         print(
-            f"{row.station} {row.statistic:<7} {row.k:>14} -> {row.j:<14} "
+            f"{row.station} {row.event_id} {row.statistic:<7} "
+            f"{row.k:>14} -> {row.j:<14} "
             f"{_fmt(row.edge)} {_fmt(row.capacity, 2)} {_fmt(row.yes_ask_k)} "
             f"{_fmt(row.yes_bid_j)} {_fmt(row.no_ask_j)} "
             f"{_fmt(row.probability_lcb_k)} {_fmt(row.probability_ucb_j)} "
