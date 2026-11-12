@@ -584,3 +584,13 @@ tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 55%, transpa
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--positive) 12%, transparent);
 }
 .login-submit { width: 100%; height: 42px; margin-top: 4px; }
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

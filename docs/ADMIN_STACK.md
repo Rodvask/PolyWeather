@@ -74,7 +74,11 @@ applications, Astro for content, SvelteKit for lean interactive apps
 - `ADMIN_ALLOW_ANONYMOUS` and `ADMIN_PASSWORD` are mutually exclusive; the server
   refuses to start if both are set.
 - Authentication: signed HttpOnly `SameSite=Lax` cookie, 12-hour default lifetime,
-  per-IP login rate limiting, origin checks on login/logout, and no write handlers.
+  per-IP login rate limiting with `Retry-After`, origin checks on login/logout, and
+  no write handlers. HSTS is emitted when `ADMIN_COOKIE_SECURE=1`.
+- Readiness: `/healthz` checks the process, `/readyz` checks Postgres, and all API
+  responses are `Cache-Control: no-store`. SPA HTML is `no-store`; hashed assets are
+  immutable.
   Automation can use `ADMIN_API_TOKEN` as a bearer token.
 
 ## Consequences

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -73,6 +74,7 @@ def test_meta_is_public(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json()["auth_required"] is True
     assert response.json()["version"]
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_api_requires_session(client: TestClient) -> None:
@@ -103,6 +105,7 @@ def test_login_rate_limit(client: TestClient) -> None:
         assert client.post("/api/v1/auth/login", json={"password": "wrong"}).status_code == 401
     response = client.post("/api/v1/auth/login", json={"password": "test-password"})
     assert response.status_code == 429
+    assert response.headers["retry-after"] == "900"
 
 
 def test_logout_clears_session(client: TestClient) -> None:
@@ -206,3 +209,33 @@ def test_admin_database_url_overrides_pipeline_dsn(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("DATABASE_URL", "postgresql://writer@db/polyweather")
     monkeypatch.setenv("ADMIN_DATABASE_URL", "postgresql://reader@db/polyweather")
     assert AdminConfig.from_env().dsn == "postgresql://reader@db/polyweather"
+
+
+def test_readyz_reports_database(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
+    class Connection:
+        def __enter__(self) -> Connection:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def execute(self, statement: str) -> None:
+            assert statement == "SELECT 1"
+
+    monkeypatch.setattr(admin_app.psycopg, "connect", lambda *args, **kwargs: Connection())
+    response = client.get("/readyz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready"}
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_readyz_reports_database_failure(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise psycopg.OperationalError("database down")
+
+    monkeypatch.setattr(admin_app.psycopg, "connect", fail)
+    response = client.get("/readyz")
+    assert response.status_code == 503
+    assert response.json()["status"] == "unavailable"

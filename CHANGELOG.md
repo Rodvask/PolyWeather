@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Added
 
+- Admin ops hardening: `/readyz` checks Postgres, API responses are `Cache-Control:
+  no-store`, secure deployments emit HSTS, login throttling returns `Retry-After`,
+  and the SPA has a manual refresh action plus a route-level error boundary. CI now
+  typechecks and builds the frontend independently of the Docker job.
 - Admin security hardening: `ADMIN_DATABASE_URL` supports a read-only Postgres
   role, `ADMIN_ALLOW_ANONYMOUS` and `ADMIN_PASSWORD` are now mutually exclusive,
   and anonymous mode cannot bypass a configured password. SPA deep links and

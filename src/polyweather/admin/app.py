@@ -130,6 +130,7 @@ def create_app(
     def _is_public(path: str) -> bool:
         return (
             path == "/healthz"
+            or path == "/readyz"
             or path == "/api/v1/meta"
             or path == "/api/v1/auth/login"
             or path == "/favicon.svg"
@@ -143,7 +144,7 @@ def create_app(
         if path == "/login":
             if auth.is_authenticated(request):
                 next_path = _safe_next(request.query_params.get("next"))
-                return _security_headers(RedirectResponse(next_path, status_code=303))
+                return _security_headers(RedirectResponse(next_path, status_code=303), path)
         elif not _is_public(path):
             if not auth.is_authenticated(request):
                 if path.startswith("/api/"):
@@ -156,12 +157,12 @@ def create_app(
                         f"/login?next={quote(target, safe='')}",
                         status_code=303,
                     )
-                return _security_headers(response)
+                return _security_headers(response, path)
             request.state.admin_authenticated = True
         response = await call_next(request)
-        return _security_headers(response)
+        return _security_headers(response, path)
 
-    def _security_headers(response: Response) -> Response:
+    def _security_headers(response: Response, path: str) -> Response:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -169,6 +170,13 @@ def create_app(
             "Permissions-Policy",
             "camera=(), microphone=(), geolocation=()",
         )
+        if config.cookie_secure:
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
+        if path.startswith("/api/") or path in {"/healthz", "/readyz"}:
+            response.headers.setdefault("Cache-Control", "no-store")
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self' 'unsafe-inline'; "
@@ -198,6 +206,18 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok", "service": "polyweather-admin"}
 
+    @app.get("/readyz", include_in_schema=False)
+    def readyz() -> Response:
+        try:
+            with psycopg.connect(config.dsn, connect_timeout=2) as conn:
+                conn.execute("SELECT 1")
+        except psycopg.Error as exc:
+            return JSONResponse(
+                {"status": "unavailable", "detail": str(exc).splitlines()[0][:160]},
+                status_code=503,
+            )
+        return JSONResponse({"status": "ready"})
+
     @app.get("/api/v1/meta", include_in_schema=False)
     def meta() -> dict[str, Any]:
         return _meta()
@@ -214,6 +234,7 @@ def create_app(
             return JSONResponse(
                 {"detail": "Too many attempts. Wait a few minutes and try again."},
                 status_code=429,
+                headers={"Retry-After": str(LOGIN_WINDOW_S)},
             )
         if not auth.verify_password(payload.password):
             _record_failure(request)

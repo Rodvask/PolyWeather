@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 
 const nav = [
@@ -61,6 +61,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  const isFetching = useIsFetching();
   const [menuOpen, setMenuOpen] = useState(false);
   const me = useQuery({
     queryKey: queryKeys.me,
@@ -206,6 +207,29 @@ export function AppShell() {
                 <span className="dot" />
                 paper only
               </span>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => queryClient.invalidateQueries()}
+                disabled={isFetching > 0}
+                aria-label="Refresh data"
+                title="Refresh data"
+              >
+                <svg
+                  className={isFetching > 0 ? "spin" : ""}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M20 11a8.1 8.1 0 0 0-14.8-4.3L3 9" />
+                  <path d="M3 4v5h5" />
+                  <path d="M4 13a8.1 8.1 0 0 0 14.8 4.3L21 15" />
+                  <path d="M21 20v-5h-5" />
+                </svg>
+              </button>
               <button
                 className="icon-button"
                 type="button"
