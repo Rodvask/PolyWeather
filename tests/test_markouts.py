@@ -21,6 +21,7 @@ def _row(
     fee: str = "0.01",
     bid: str | None = "0.12",
     ask: str | None = "0.14",
+    entry_best_ask: str | None = None,
     lag_seconds: int = 10,
 ) -> MarkoutRow:
     return MarkoutRow(
@@ -35,6 +36,9 @@ def _row(
         quote_at=ENTRY + timedelta(seconds=lag_seconds),
         bid=Decimal(bid) if bid is not None else None,
         ask=Decimal(ask) if ask is not None else None,
+        entry_best_ask=(
+            Decimal(entry_best_ask) if entry_best_ask is not None else None
+        ),
     )
 
 
@@ -89,3 +93,22 @@ def test_missing_bid_has_no_net_markout() -> None:
     assert horizon["bid_n"] == 0
     assert horizon["mean_net_bid"] is None
     assert horizon["win_rate"] is None
+
+
+def test_entry_slippage_separates_sweep_from_markout() -> None:
+    row = _row(fill="0.6593487", entry_best_ask="0.44")
+    assert row.entry_slippage() == Decimal("0.2193487")
+    horizon = summarize_markouts([row])["by_horizon"]["5"]  # type: ignore[index]
+    assert horizon["slippage_n"] == 1
+    assert horizon["mean_entry_slippage"] == pytest.approx(0.2193487)
+    assert horizon["max_entry_slippage"] == pytest.approx(0.2193487)
+    assert horizon["swept_entry_n"] == 1
+
+
+def test_entry_slippage_is_absent_without_entry_ask() -> None:
+    row = _row()
+    assert row.entry_slippage() is None
+    horizon = summarize_markouts([row])["by_horizon"]["5"]  # type: ignore[index]
+    assert horizon["slippage_n"] == 0
+    assert horizon["mean_entry_slippage"] is None
+    assert horizon["swept_entry_n"] == 0

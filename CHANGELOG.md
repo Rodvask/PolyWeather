@@ -35,7 +35,12 @@ changes the forward lock.
   read-only 1/5/60-minute post-fill markouts for shadow BUYs. The report uses
   the latest quote near each horizon and separates the gross mid move from the
   net executable-bid move after the recorded entry fee (exit fee not modeled);
-  missing quotes are counted, not imputed. `make markouts` wraps the report.
+  missing quotes are counted, not imputed. It now also reports **entry
+  slippage** (`fill_average_price - best_ask`) and a `swept_entry` flag above
+  one tick, so ask-ladder sweeps are not misread as post-fill adverse
+  selection. KSEA decision 142 (2026-11-10): best ask 0.44, 100-share fill
+  average 0.65935, entry slippage 0.21935; the 1 m net markout −0.3309 is
+  mostly the sweep, not a stale quote. `make markouts` wraps the report.
 - Capital-path cost sensitivity for Gate G3: `--economic-stress` now includes
   `fee_plus_50` and `fill_minus_30`. The fee scenario increases each selected
   trade's fee by 50% and reduces P&L by the extra fee; the fill scenario

@@ -56,7 +56,7 @@ def _rows(
     decisions = store.conn.execute(
         """
         SELECT d.decision_id, d.run_id, r.target_date, d.station_id, d.yes_token,
-               d.book_observed_at, d.fill_average_price, d.fee_per_share
+               d.book_observed_at, d.fill_average_price, d.fee_per_share, d.best_ask
         FROM shadow_decisions d
         JOIN prediction_runs r ON r.run_id = d.run_id
         WHERE d.decision = 'BUY'
@@ -79,6 +79,7 @@ def _rows(
         entry_at,
         fill_price,
         fee_per_share,
+        entry_best_ask,
     ) in decisions:
         if token_id is None:
             for horizon in horizons:
@@ -119,6 +120,11 @@ def _rows(
                     quote_at=quote_at,
                     bid=Decimal(bid) if bid is not None else None,
                     ask=Decimal(ask) if ask is not None else None,
+                    entry_best_ask=(
+                        Decimal(entry_best_ask)
+                        if entry_best_ask is not None
+                        else None
+                    ),
                 ),
             )
     return rows, missing, len(decisions)
@@ -132,7 +138,8 @@ def _text(report: dict[str, object], *, missing: dict[int, int]) -> None:
     )
     print(
         "horizon n mid_n bid_n mean_gross_mid median_gross_mid "
-        "mean_net_bid median_net_bid mean_bps win_rate quote_lag_s missing",
+        "mean_net_bid median_net_bid mean_bps win_rate quote_lag_s "
+        "mean_entry_slip max_entry_slip swept missing",
     )
     for horizon, summary in report["by_horizon"].items():  # type: ignore[union-attr]
         values = summary  # type: ignore[assignment]
@@ -145,6 +152,9 @@ def _text(report: dict[str, object], *, missing: dict[int, int]) -> None:
             f"{_format(values['mean_return_bps'])} "
             f"{_format(values['win_rate'])} "
             f"{_format(values['avg_quote_lag_s'])} "
+            f"{_format(values['mean_entry_slippage'])} "
+            f"{_format(values['max_entry_slippage'])} "
+            f"{values['swept_entry_n']} "
             f"{missing.get(int(horizon), 0)}",
         )
     for station, by_horizon in report["by_station"].items():  # type: ignore[union-attr]
@@ -219,6 +229,19 @@ def main() -> int:
             "quote_at": row.quote_at.isoformat(),
             "fill_price": str(row.fill_price),
             "fee_per_share": str(row.fee_per_share),
+            "entry_best_ask": (
+                str(row.entry_best_ask) if row.entry_best_ask is not None else None
+            ),
+            "entry_slippage": (
+                str(row.entry_slippage())
+                if row.entry_slippage() is not None
+                else None
+            ),
+            "swept_entry": (
+                row.entry_slippage() > Decimal("0.001")
+                if row.entry_slippage() is not None
+                else None
+            ),
             "bid": str(row.bid) if row.bid is not None else None,
             "ask": str(row.ask) if row.ask is not None else None,
             "gross_mid": str(row.gross_mid()) if row.gross_mid() is not None else None,

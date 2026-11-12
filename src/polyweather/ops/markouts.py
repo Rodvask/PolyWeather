@@ -30,11 +30,23 @@ class MarkoutRow:
     quote_at: datetime
     bid: Decimal | None
     ask: Decimal | None
+    entry_best_ask: Decimal | None = None
 
     def mid(self) -> Decimal | None:
         if self.bid is None or self.ask is None:
             return None
         return (self.bid + self.ask) / 2
+
+    def entry_slippage(self) -> Decimal | None:
+        """Fill average minus the contemporaneous best ask.
+
+        A positive value is entry slippage from walking the ask ladder; it is
+        not adverse selection after the fill. ``None`` when the entry ask was
+        not recorded.
+        """
+        if self.entry_best_ask is None:
+            return None
+        return self.fill_price - self.entry_best_ask
 
     def gross_mid(self) -> Decimal | None:
         mid = self.mid()
@@ -65,17 +77,30 @@ def _summary(rows: list[MarkoutRow]) -> dict[str, object]:
     mid_values = [value for row in rows if (value := row.gross_mid()) is not None]
     bid_values = [value for row in rows if (value := row.net_bid()) is not None]
     bps_values = [value for row in rows if (value := row.return_bps()) is not None]
+    slippage_values = [
+        value for row in rows if (value := row.entry_slippage()) is not None
+    ]
     net_mean = _mean(bid_values)
     bps_mean = _mean(bps_values)
     return {
         "n": len(rows),
         "mid_n": len(mid_values),
         "bid_n": len(bid_values),
+        "slippage_n": len(slippage_values),
         "mean_gross_mid": float(_mean(mid_values)) if mid_values else None,
         "median_gross_mid": float(median(mid_values)) if mid_values else None,
         "mean_net_bid": float(net_mean) if net_mean is not None else None,
         "median_net_bid": float(median(bid_values)) if bid_values else None,
         "mean_return_bps": float(bps_mean) if bps_mean is not None else None,
+        "mean_entry_slippage": (
+            float(_mean(slippage_values)) if slippage_values else None
+        ),
+        "max_entry_slippage": (
+            float(max(slippage_values)) if slippage_values else None
+        ),
+        "swept_entry_n": sum(
+            1 for value in slippage_values if value > Decimal("0.001")
+        ),
         "win_rate": (
             sum(1 for value in bid_values if value > 0) / len(bid_values)
             if bid_values
