@@ -293,9 +293,11 @@ route.
 
 These are two targets and a small, non-random market subset. They do **not**
 demonstrate an edge and must not be presented as one. The scorer
-`scripts/forward_score.py` persisted `artifacts/forward/latest.json` with
-status `ok`; `scripts/audit_forward_predictions.py` reports `ok` with no
-missing primary stations.
+`scripts/forward_score.py` persisted the scorer snapshot with `scored_at`
+`2026-11-12T23:14:28Z` and `end` `2026-11-13` as
+`artifacts/forward/latest.json` with status `ok`;
+`scripts/audit_forward_predictions.py` reports `ok` with no missing primary
+stations.
 
 ## 5. Known limitations
 

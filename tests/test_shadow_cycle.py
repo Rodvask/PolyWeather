@@ -93,10 +93,15 @@ def test_dry_run_includes_shadow_report(monkeypatch, capsys) -> None:
             "shadow_cycle.py",
             "--date",
             target.isoformat(),
+            "--horizon",
+            "2",
             "--dry-run",
         ],
     )
     assert main() == 0
     out = capsys.readouterr().out
-    assert "scripts/shadow_report.py" in out
-    assert f"report-{target.isoformat()}.json" in out
+    report_line = next(
+        line for line in out.splitlines() if "scripts/shadow_report.py" in line
+    )
+    assert f"report-{target.isoformat()}.json" in report_line
+    assert f"--end {(target + timedelta(days=1)).isoformat()}" in report_line

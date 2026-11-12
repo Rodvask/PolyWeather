@@ -214,11 +214,12 @@ def main() -> int:
         "--build-only",
     )
     report_path = shadow_report_path(args.date, ROOT)
+    report_end = args.date + timedelta(days=args.horizon - 1)
     report_command = _command(
         sys.executable,
         ROOT / "scripts" / "shadow_report.py",
         "--end",
-        args.date.isoformat(),
+        report_end.isoformat(),
         "--json-out",
         report_path,
     )
