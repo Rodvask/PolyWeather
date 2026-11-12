@@ -34,12 +34,17 @@ services:
       ARTIFACTS_DIR: /app/artifacts
       TZ: UTC
       PYTHONUNBUFFERED: "1"
+      ADMIN_HOST: 0.0.0.0
+      ADMIN_PORT: "8080"
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - polyweather_artifacts:/app/artifacts
       - polyweather_runtime:/app/.runtime
+    ports:
+      # Read-only admin console. Disabled unless ADMIN_PASSWORD is set.
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped
     stop_grace_period: 90s
     security_opt:

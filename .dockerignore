@@ -18,6 +18,8 @@ artifacts
 data
 dist
 build
+web/admin/node_modules
+web/admin/dist
 docs
 deploy
 tests

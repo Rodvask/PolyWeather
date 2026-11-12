@@ -1,0 +1,24 @@
+[Unit]
+PartOf=polyweather.target
+Description=PolyWeather read-only admin console
+After=network-online.target polyweather-db.service
+Wants=network-online.target polyweather-db.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_DIR@
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-@PROJECT_DIR@/.env
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/admin_server.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=default.target

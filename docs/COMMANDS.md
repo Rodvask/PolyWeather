@@ -8,6 +8,10 @@ uv sync --extra dev
 .venv/bin/python -m pytest -q
 .venv/bin/python -m ruff check .
 docker compose --env-file .env -f docker/compose.yaml up -d
+# Read-only admin console (set ADMIN_PASSWORD in .env first):
+cd web/admin && npm ci && npm run build && cd ../..
+.venv/bin/python scripts/admin_server.py
+# or: make web && make admin
 .venv/bin/python scripts/collect.py
 .venv/bin/python scripts/collect_metar.py
 .venv/bin/python scripts/collect_forecasts.py

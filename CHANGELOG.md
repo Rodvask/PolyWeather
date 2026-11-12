@@ -12,6 +12,18 @@ changes the forward lock.
 
 ### Added
 
+- Read-only admin console at `127.0.0.1:8080`: FastAPI JSON API under `/api/v1`
+  backed by `SELECT`-only queries, plus a React 19/TypeScript 7/Vite 8 SPA. It
+  shows system health, prediction runs, the shadow ledger, source freshness and
+  autonomy readiness. Auth is a signed HttpOnly `SameSite=Lax` cookie with
+  per-IP login throttling; automation may use `ADMIN_API_TOKEN`. Docker builds
+  the SPA in a Node stage and removes Node from the runtime image; systemd gets
+  `polyweather-admin.service`. Without `ADMIN_PASSWORD` the admin process exits
+  cleanly and the data/paper jobs continue.
+- Dependency refresh to current releases: FastAPI 0.162.5, uvicorn 0.54,
+  psycopg 3.3.9, httpx 0.28.1, Pydantic 2.14.3, React 19.3, TypeScript 7.0.2,
+  Vite 8.3.8 and TanStack Query 5.107.1. TypeScript 7 required dropping
+  `baseUrl` from `tsconfig.json`.
 - `preflight_orders.py` reports `drift_paused_by_reason` in stdout and JSON.
   This is diagnostic only: the production `nowcast@15` model still has no drift
   scope (10 runs over two dates, so every station/lead scope is below

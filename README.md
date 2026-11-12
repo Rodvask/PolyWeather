@@ -38,6 +38,10 @@ make docker-health
 scheduler and exposes the operations jobs. The first cycle takes a few minutes.
 Use `make docker-logs` to follow it and `make docker-down` to stop it.
 
+Set `ADMIN_PASSWORD` in `.env` to enable the read-only admin console at
+<http://127.0.0.1:8080>. Without a password the admin process exits and the
+automation keeps running; the console never binds publicly.
+
 ### Local Python
 
 ```bash
@@ -56,6 +60,8 @@ No API keys are required for the public collectors; `ALERT_WEBHOOK_URL` is optio
 |---|---|
 | `make docker-health` | Check data freshness inside the Docker stack |
 | `make dashboard` | Render a static HTML/JSON operations dashboard |
+| `make web` | Build the React admin console |
+| `make admin` | Serve the admin console locally on `127.0.0.1:8080` |
 | `make health` | Check freshness and source health |
 | `make gate` | Evaluate the documented G1 evidence gate |
 | `make nowcast` | Run one intraday nowcast tick |
@@ -65,6 +71,10 @@ No API keys are required for the public collectors; `ALERT_WEBHOOK_URL` is optio
 | `make relative RUN_ID=<id>` | Rank read-only relative-value pairs |
 | `make test` / `make lint` | Run tests / lint before a PR |
 | `make status` / `make stop` / `make restart` | Manage the systemd automation target |
+
+The admin console is read-only. It shows live health, recent model runs, the paper
+ledger, data freshness and automation readiness. It uses a signed HttpOnly session
+cookie and has no write routes; see [docs/ADMIN_STACK.md](docs/ADMIN_STACK.md).
 
 The full CLI catalog is in [docs/COMMANDS.md](docs/COMMANDS.md).
 

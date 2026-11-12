@@ -9,7 +9,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     PYTHONDONTWRITEBYTECODE=1
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /bin/
 
 WORKDIR /app
 
@@ -22,6 +22,18 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --extra docker
+
+# Build the React admin console. The output is served by FastAPI in the
+# runtime image; it has no separate Node process.
+FROM node:24-slim AS admin
+
+WORKDIR /app/web/admin
+
+COPY web/admin/package.json web/admin/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY web/admin ./
+RUN npm run build
 
 # Small static scheduler binary; copied into the runtime image.
 FROM debian:bookworm-slim AS supercronic
@@ -66,6 +78,7 @@ COPY --from=builder --chown=polyweather:polyweather /app/.venv /app/.venv
 COPY --chown=polyweather:polyweather src ./src
 COPY --chown=polyweather:polyweather migrations ./migrations
 COPY --chown=polyweather:polyweather scripts ./scripts
+COPY --from=admin --chown=polyweather:polyweather /app/web/admin/dist /app/web/admin/dist
 COPY --chown=polyweather:polyweather docker/supervisord.conf /etc/polyweather/supervisord.conf
 COPY --chown=polyweather:polyweather docker/crontab /etc/polyweather/crontab
 COPY --chown=polyweather:polyweather scripts/docker_entrypoint.sh /usr/local/bin/polyweather-entrypoint

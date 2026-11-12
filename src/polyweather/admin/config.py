@@ -1,0 +1,94 @@
+"""Configuration and safety guards for the admin web app."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass
+
+DEFAULT_DSN = "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather"
+
+
+class AdminConfigError(ValueError):
+    """Raised when the admin server would start in an unsafe state."""
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True, slots=True)
+class AdminConfig:
+    dsn: str
+    password: str | None
+    secret: str
+    host: str
+    port: int
+    cookie_secure: bool
+    session_hours: int
+    allow_anonymous: bool
+    api_token: str | None
+
+    @classmethod
+    def from_env(cls) -> AdminConfig:
+        password = os.getenv("ADMIN_PASSWORD") or None
+        secret = os.getenv("ADMIN_SECRET") or ""
+        if not secret:
+            material = f"{password or 'anonymous'}:polyweather-admin"
+            secret = hashlib.sha256(material.encode("utf-8")).hexdigest()
+        allow_anonymous = _env_bool("ADMIN_ALLOW_ANONYMOUS")
+        if not password and not allow_anonymous:
+            raise AdminConfigError(
+                "ADMIN_PASSWORD is required. Set it in .env, or set "
+                "ADMIN_ALLOW_ANONYMOUS=1 only for a local read-only instance.",
+            )
+        session_hours = int(os.getenv("ADMIN_SESSION_HOURS", "12"))
+        if session_hours < 1 or session_hours > 168:
+            raise AdminConfigError("ADMIN_SESSION_HOURS must be between 1 and 168")
+        port = int(os.getenv("ADMIN_PORT", "8080"))
+        if port < 1 or port > 65535:
+            raise AdminConfigError("ADMIN_PORT must be between 1 and 65535")
+        return cls(
+            dsn=os.getenv("DATABASE_URL", DEFAULT_DSN),
+            password=password,
+            secret=secret,
+            host=os.getenv("ADMIN_HOST", "127.0.0.1"),
+            port=port,
+            cookie_secure=_env_bool("ADMIN_COOKIE_SECURE"),
+            session_hours=session_hours,
+            allow_anonymous=allow_anonymous,
+            api_token=os.getenv("ADMIN_API_TOKEN") or None,
+        )
+
+    @property
+    def auth_required(self) -> bool:
+        return self.password is not None
+
+    @property
+    def mode_label(self) -> str:
+        if self.password:
+            return "password protected"
+        return "anonymous local mode"
+
+    def validate(self) -> None:
+        if not self.host:
+            raise AdminConfigError("ADMIN_HOST cannot be empty")
+        if (
+            self.allow_anonymous
+            and not self.password
+            and self.host
+            not in {
+                "127.0.0.1",
+                "::1",
+                "localhost",
+            }
+        ):
+            raise AdminConfigError(
+                "anonymous admin mode is only allowed on a loopback bind; "
+                "set ADMIN_PASSWORD or bind ADMIN_HOST=127.0.0.1",
+            )
+        if self.api_token is not None and len(self.api_token) < 24:
+            raise AdminConfigError("ADMIN_API_TOKEN must contain at least 24 characters")

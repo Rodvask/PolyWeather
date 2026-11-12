@@ -4,6 +4,7 @@ Documentation=file://@PROJECT_DIR@/README.md
 Wants=network-online.target \
       polyweather-db.service \
       polyweather-collector.service \
+      polyweather-admin.service \
       polyweather-wss.service \
       polyweather-shadow-scheduler.service \
       polyweather-nowcast.timer \
