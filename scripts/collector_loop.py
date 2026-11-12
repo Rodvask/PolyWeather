@@ -59,6 +59,8 @@ def _commands(
                 [
                     sys.executable,
                     str(ROOT / "scripts" / "collect.py"),
+                    "--kind",
+                    "both",
                 ],
             )
         )
@@ -144,6 +146,14 @@ def _run_job(job: CollectorJob, *, timeout: float, env: dict[str, str]) -> bool:
     return True
 
 
+def _next_due(previous_due: float, interval_s: float, now: float) -> float:
+    """Keep a fixed cadence and skip missed slots instead of catching up in a burst."""
+    next_due = previous_due + interval_s
+    if next_due <= now:
+        next_due = now + interval_s
+    return next_due
+
+
 def _install_stop_handlers(stop: threading.Event) -> None:
     def _stop(_signum: int, _frame: object) -> None:
         stop.set()
@@ -155,8 +165,8 @@ def _install_stop_handlers(stop: threading.Event) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
-    parser.add_argument("--book-interval", type=float, default=300.0)
-    parser.add_argument("--metar-interval", type=float, default=600.0)
+    parser.add_argument("--book-interval", type=float, default=240.0)
+    parser.add_argument("--metar-interval", type=float, default=60.0)
     parser.add_argument("--forecast-interval", type=float, default=21_600.0)
     parser.add_argument("--cli-interval", type=float, default=21_600.0)
     parser.add_argument("--job-timeout", type=float, default=900.0)
@@ -224,7 +234,9 @@ def main() -> int:
                     if stop.is_set():
                         break
                     _run_job(job, timeout=args.job_timeout, env=child_env)
-                    due[job.name] = time.monotonic() + job.interval_s
+                    due[job.name] = _next_due(
+                        due[job.name], job.interval_s, time.monotonic()
+                    )
                 continue
             wait_s = min(due.values()) - now
             stop.wait(max(0.1, wait_s))

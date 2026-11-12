@@ -11,6 +11,7 @@ Wants=network-online.target \
       polyweather-drift.timer \
       polyweather-forward-audit.timer \
       polyweather-forward-score.timer \
+      polyweather-dashboard.timer \
       polyweather-health.timer \
       polyweather-labels.timer \
       polyweather-prices.timer

@@ -24,44 +24,15 @@ import os
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
+from polyweather.ops.gaps import gaps as _gaps
+from polyweather.ops.gaps import percentile as _percentile
+from polyweather.ops.gaps import summary as _summary
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-
-
-def _percentile(values: list[float], fraction: float) -> float:
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    index = min(len(ordered) - 1, max(0, int(round(fraction * (len(ordered) - 1)))))
-    return ordered[index]
-
-
-def _gaps(timestamps: list[datetime], *, warmup_minutes: float = 0.0) -> list[float]:
-    ordered = sorted(set(timestamps))
-    if not ordered:
-        return []
-    warmup_end = ordered[0] + timedelta(minutes=warmup_minutes)
-    return [
-        (right - left).total_seconds()
-        for left, right in zip(ordered, ordered[1:], strict=False)
-        if left >= warmup_end
-    ]
-
-
-def _summary(gaps: list[float]) -> dict[str, float | int]:
-    return {
-        "n_gaps": len(gaps),
-        "p50_s": _percentile(gaps, 0.50),
-        "p95_s": _percentile(gaps, 0.95),
-        "p99_s": _percentile(gaps, 0.99),
-        "max_s": max(gaps, default=0.0),
-        "gt_5s": sum(gap > 5.0 for gap in gaps),
-        "gt_120s": sum(gap > 120.0 for gap in gaps),
-    }
 
 
 def _same_timestamp_summary(keys: list[tuple[str, datetime]]) -> dict[str, int]:

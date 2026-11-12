@@ -64,7 +64,7 @@ async def _book_stats(
     semaphore = asyncio.Semaphore(4)
 
     async def one(market):
-        if not market.clob_token_ids:
+        if not market.token_ids:
             return None
         async with semaphore:
             try:

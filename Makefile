@@ -5,7 +5,7 @@ LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit health services status stop restart verify-units test lint format check logs down docker-logs
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard health services status stop restart verify-units test lint format check logs down docker-logs
 
 help:
 	@printf '%s\n' \
@@ -20,6 +20,9 @@ help:
 	  '  make nowcast    Run one intraday nowcast tick' \
 	  '  make shadow     Run one daily shadow cycle' \
 	  '  make audit      Audit forward primary coverage' \
+	  '  make leakage    Audit persisted predictions for point-in-time leakage' \
+	  '  make gate       Evaluate all Gate G1 criteria' \
+	  '  make dashboard  Render the static operations dashboard' \
 	  '  make health     Check freshness (after the first collection cycle)' \
 	  '  make services   Install and enable the Linux systemd automation target' \
 	  '  make status     Show the automation target, timers and health' \
@@ -64,6 +67,15 @@ shadow:
 
 audit:
 	@$(LOAD_ENV) $(PY) scripts/audit_forward_predictions.py --record-health
+
+leakage:
+	@$(LOAD_ENV) $(PY) scripts/leakage_audit.py
+
+gate:
+	@$(LOAD_ENV) $(PY) scripts/gate_g1.py --live-gamma
+
+dashboard:
+	@$(LOAD_ENV) $(PY) scripts/ops_dashboard.py --hours 24
 
 health:
 	@$(LOAD_ENV) $(PY) scripts/healthcheck.py

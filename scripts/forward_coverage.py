@@ -3,9 +3,11 @@
 
 The forward lock starts at ``FORWARD_TEST_START``. This script counts persisted
 predictions, settled label keys, ensemble snapshots, and L2 books for targets
-on or after the lock. It deliberately never selects label values or computes
-Brier/log loss, so running it cannot leak holdout performance into model
-selection.
+on or after the lock. It also separates persisted market prices from the
+latest stored book sides: a one-sided book cannot produce a mid, and its NO
+book is complementary rather than an independent two-sided quote. It
+deliberately never selects label values or computes Brier/log loss, so running
+it cannot leak holdout performance into model selection.
 """
 
 from __future__ import annotations
@@ -89,6 +91,55 @@ def main() -> int:
             """,
             (datetime.combine(args.start, datetime.min.time(), tzinfo=UTC),),
         ).fetchone()
+        market = store.conn.execute(
+            """
+            SELECT r.target_date,
+                   count(p.prediction_id) AS predictions,
+                   count(p.market_price) AS market_prices,
+                   count(*) FILTER (
+                       WHERE p.market_price_source IN ('book', 'book_stale')
+                   ) AS book_quotes,
+                   count(*) FILTER (WHERE b.book_id IS NULL) AS books_missing,
+                   count(*) FILTER (
+                       WHERE b.book_id IS NOT NULL
+                         AND (b.best_bid IS NULL OR b.best_ask IS NULL)
+                   ) AS books_one_sided,
+                   count(*) FILTER (
+                       WHERE b.best_bid IS NOT NULL AND b.best_ask IS NOT NULL
+                   ) AS books_two_sided
+            FROM prediction_runs r
+            JOIN bracket_predictions p ON p.run_id = r.run_id
+            LEFT JOIN LATERAL (
+                SELECT b.book_id, b.best_bid, b.best_ask
+                FROM book_snapshots b
+                WHERE b.token_id = p.yes_token AND b.observed_at <= r.as_of
+                ORDER BY b.observed_at DESC
+                LIMIT 1
+            ) b ON TRUE
+            WHERE r.target_date >= %s AND r.target_date <= %s
+            GROUP BY r.target_date
+            ORDER BY r.target_date
+            """,
+            (args.start, args.end),
+        ).fetchall()
+        market_by_target = {
+            target: {
+                "market_prices": int(market_prices),
+                "book_quotes": int(book_quotes),
+                "books_missing": int(books_missing),
+                "books_one_sided": int(books_one_sided),
+                "books_two_sided": int(books_two_sided),
+            }
+            for (
+                target,
+                _predictions,
+                market_prices,
+                book_quotes,
+                books_missing,
+                books_one_sided,
+                books_two_sided,
+            ) in market
+        }
 
     rows = [
         {
@@ -99,6 +150,16 @@ def main() -> int:
             "stations": int(stations),
             "pairs": int(pairs),
             "labeled_pairs": int(labels.get(target, 0)),
+            **market_by_target.get(
+                target,
+                {
+                    "market_prices": 0,
+                    "book_quotes": 0,
+                    "books_missing": 0,
+                    "books_one_sided": 0,
+                    "books_two_sided": 0,
+                },
+            ),
             "first_as_of": first.isoformat() if first else None,
             "last_as_of": last.isoformat() if last else None,
         }
@@ -126,12 +187,17 @@ def main() -> int:
         return 0
 
     print(f"FORWARD LOCK {FORWARD_TEST_START.isoformat()} window={args.start}..{args.end}")
-    print("target runs versions predictions stations pairs labeled_pairs")
+    print(
+        "target runs versions predictions stations pairs labeled_pairs "
+        "market_prices book_quotes books_missing books_one_sided books_two_sided",
+    )
     for row in rows:
         print(
             f"{row['target_date']} {row['runs']} {row['versions']} "
             f"{row['predictions']} {row['stations']} {row['pairs']} "
-            f"{row['labeled_pairs']}",
+            f"{row['labeled_pairs']} {row['market_prices']} {row['book_quotes']} "
+            f"{row['books_missing']} {row['books_one_sided']} "
+            f"{row['books_two_sided']}",
         )
     print(
         f"ARCHIVE forecasts={archive['forecast_runs']} "
