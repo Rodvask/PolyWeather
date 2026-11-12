@@ -22,6 +22,8 @@ interface RequestOptions extends RequestInit {
   redirectOn401?: boolean;
 }
 
+const REQUEST_TIMEOUT_MS = 15_000;
+
 function redirectToLogin(): void {
   const next = `${window.location.pathname}${window.location.search}`;
   window.location.assign(`/login?next=${encodeURIComponent(next)}`);
@@ -34,26 +36,47 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, {
-    ...init,
-    credentials: "same-origin",
-    headers,
-  });
-  if (response.status === 401) {
-    if (redirectOn401) redirectToLogin();
-    throw new ApiError(401, "Unauthorized");
-  }
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutMessage = "The admin API did not respond. Check the console process and retry.";
+  try {
+    let response: Response;
     try {
-      const body = (await response.json()) as { detail?: string; error?: string };
-      message = body.detail ?? body.error ?? message;
+      response = await fetch(path, {
+        ...init,
+        credentials: "same-origin",
+        headers,
+        signal: controller.signal,
+      });
     } catch {
-      /* keep the status message */
+      throw new ApiError(
+        0,
+        controller.signal.aborted
+          ? timeoutMessage
+          : "Cannot reach the admin API. Check the connection and retry.",
+      );
     }
-    throw new ApiError(response.status, message);
+    if (response.status === 401) {
+      if (redirectOn401) redirectToLogin();
+      throw new ApiError(401, "Unauthorized");
+    }
+    if (!response.ok) {
+      let message = `Request failed (${response.status})`;
+      try {
+        const body = (await response.json()) as { detail?: string; error?: string };
+        message = body.detail ?? body.error ?? message;
+      } catch {
+        /* keep the status message */
+      }
+      throw new ApiError(response.status, message);
+    }
+    return (await response.json()) as T;
+  } catch (error) {
+    if (controller.signal.aborted) throw new ApiError(0, timeoutMessage);
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return (await response.json()) as T;
 }
 
 const json = (body: unknown): RequestInit => ({

@@ -68,6 +68,7 @@ export function AppShell() {
     queryKey: queryKeys.me,
     queryFn: api.me,
     staleTime: 60_000,
+    retry: false,
   });
   const meta = useQuery({
     queryKey: queryKeys.meta,
@@ -106,6 +107,27 @@ export function AppShell() {
           <div className="login-card">
             <div className="skeleton" style={{ minHeight: 120 }} />
             <div className="skeleton" style={{ marginTop: 12, minHeight: 60 }} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (me.isError && me.data === undefined) {
+    return (
+      <div className="login-shell" style={{ gridTemplateColumns: "1fr" }}>
+        <div className="login-panel">
+          <div className="login-card">
+            <h1>Console unavailable</h1>
+            <p className="muted">The admin process did not answer in time.</p>
+            <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+              <button className="button primary" type="button" onClick={() => void me.refetch()}>
+                Retry
+              </button>
+              <a className="button" href="/login">
+                Sign in
+              </a>
+            </div>
           </div>
         </div>
       </div>

@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Fixed
 
+- Admin requests now abort after 15 seconds instead of waiting forever. A stalled
+  `/auth/me` shows a "Console unavailable" card with Retry; a stalled login
+  re-enables the form and reports the timeout. This covers dead keep-alive
+  connections after a container restart.
 - Admin now recovers from a stale post-deploy tab: a missing hashed route chunk
   triggers one reload against the new index, guarded by a 30-second timestamp so
   a persistent 404 falls through to the route error page instead of looping.
