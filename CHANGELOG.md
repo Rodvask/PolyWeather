@@ -22,6 +22,13 @@ changes the forward lock.
   trades lose: a losing trade's P&L is `-cost`, so a higher fee reduces shares
   but not the allocated loss. These are sensitivities, not venue fill
   simulations.
+- `benchmark_closed.py --report-json PATH` writes a versioned Gate G3 JSON
+  report (`schema_version=1`) with window/config, model Brier/log-loss/top-1,
+  G2 RPS/ECE/calibration, economic hit/selection rates and P&L CI, capital-path
+  walk-forward, stress scenarios, and stale-quote results. Baseline-only runs
+  write `nowcast: null`; a missing nowcast after `--nowcast-cutoff` still writes
+  the baseline report before returning. Verified with and without nowcast on
+  2026-11-02→08.
 
 ## [0.2.0] - 2026-11-12
 

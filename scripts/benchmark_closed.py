@@ -26,6 +26,11 @@ The result is a sensitivity analysis, not an executable backtest:
 `/prices-history` has no historical bid/ask depth, so the fill assumption is
 unverified.
 
+With ``--report-json PATH`` it writes a versioned Gate G3 JSON report with the
+model metrics, G2 calibration scores, economic summary, walk-forward summary,
+stress scenarios, and the stale-quote filter. The report is a summary of this
+benchmark; it does not add historical depth or venue fill simulation.
+
 Example:
     .venv/bin/python scripts/benchmark_closed.py \
         --start 2026-11-02 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15
@@ -39,6 +44,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import random
 from collections import Counter, defaultdict
@@ -354,6 +360,33 @@ def _replay_trade_nautilus(
     return float(result.account_pnl), won
 
 
+def _walk_forward_report(
+    summary: WalkForwardSummary,
+    *,
+    bankroll: float,
+    daily_fraction: float,
+    fill_fraction: float = 1.0,
+) -> dict[str, object]:
+    return {
+        "start_bankroll": bankroll,
+        "final_bankroll": summary.final_bankroll,
+        "total_pnl": summary.total_pnl,
+        "roi": summary.total_pnl / bankroll if bankroll else 0.0,
+        "days": summary.days,
+        "trades": summary.trades,
+        "wins": summary.wins,
+        "hit_rate": summary.wins / summary.trades if summary.trades else 0.0,
+        "skipped": summary.skipped,
+        "max_drawdown": summary.max_drawdown,
+        "max_drawdown_fraction": summary.max_drawdown_fraction,
+        "sharpe": summary.sharpe,
+        "halted": summary.halted,
+        "halt_reason": summary.halt_reason,
+        "daily_fraction": daily_fraction,
+        "fill_fraction": fill_fraction,
+    }
+
+
 def _print_walk_forward_summary(
     prefix: str,
     label: str,
@@ -362,7 +395,13 @@ def _print_walk_forward_summary(
     bankroll: float,
     daily_fraction: float,
     fill_fraction: float = 1.0,
-) -> None:
+) -> dict[str, object]:
+    report = _walk_forward_report(
+        summary,
+        bankroll=bankroll,
+        daily_fraction=daily_fraction,
+        fill_fraction=fill_fraction,
+    )
     sharpe = "nan" if summary.sharpe is None else f"{summary.sharpe:.4f}"
     halt_reason = summary.halt_reason or "none"
     print(
@@ -376,6 +415,7 @@ def _print_walk_forward_summary(
         f"sharpe={sharpe} halted={summary.halted} halt_reason={halt_reason} "
         f"daily_fraction={daily_fraction:.3f} fill_fraction={fill_fraction:.3f}",
     )
+    return report
 
 
 def _print_walk_forward_economic(
@@ -386,7 +426,7 @@ def _print_walk_forward_economic(
     daily_fraction: float,
     max_daily_loss_fraction: float | None,
     max_drawdown_fraction: float | None,
-) -> None:
+) -> dict[str, object]:
     summary = walk_forward_bankroll(
         ((row.target_date, row.trade) for row in rows),
         bankroll=bankroll,
@@ -394,7 +434,7 @@ def _print_walk_forward_economic(
         max_daily_loss_fraction=max_daily_loss_fraction,
         max_drawdown_fraction=max_drawdown_fraction,
     )
-    _print_walk_forward_summary(
+    return _print_walk_forward_summary(
         "WALK_FORWARD",
         label,
         summary,
@@ -411,7 +451,7 @@ def _print_walk_forward_stress(
     daily_fraction: float,
     max_daily_loss_fraction: float | None,
     max_drawdown_fraction: float | None,
-) -> None:
+) -> list[dict[str, object]]:
     runs = stress_walk_forward(
         ((row.target_date, row.trade) for row in rows),
         bankroll=bankroll,
@@ -419,8 +459,9 @@ def _print_walk_forward_stress(
         max_daily_loss_fraction=max_daily_loss_fraction,
         max_drawdown_fraction=max_drawdown_fraction,
     )
+    reports = []
     for run in runs:
-        _print_walk_forward_summary(
+        report = _print_walk_forward_summary(
             "STRESS",
             f"{label}/{run.name}",
             run.summary,
@@ -428,6 +469,8 @@ def _print_walk_forward_stress(
             daily_fraction=run.daily_fraction,
             fill_fraction=run.fill_fraction,
         )
+        reports.append({"name": run.name, **report})
+    return reports
 
 
 def _print_walk_forward_stale(
@@ -439,7 +482,7 @@ def _print_walk_forward_stale(
     daily_fraction: float,
     max_daily_loss_fraction: float | None,
     max_drawdown_fraction: float | None,
-) -> None:
+) -> dict[str, object]:
     limit = max_price_age_min / 2.0
     fresh = [row for row in rows if row.price_age_min <= limit]
     summary = walk_forward_bankroll(
@@ -449,7 +492,7 @@ def _print_walk_forward_stale(
         max_daily_loss_fraction=max_daily_loss_fraction,
         max_drawdown_fraction=max_drawdown_fraction,
     )
-    _print_walk_forward_summary(
+    report = _print_walk_forward_summary(
         "STRESS",
         f"{label}/stale_quote",
         summary,
@@ -460,6 +503,82 @@ def _print_walk_forward_stale(
         f"  stale_threshold_min={limit:.1f} gate_min={max_price_age_min:.1f} "
         f"dropped={len(rows) - len(fresh)}",
     )
+    return {
+        "stale_threshold_min": limit,
+        "gate_min": max_price_age_min,
+        "dropped": len(rows) - len(fresh),
+        "walk_forward": report,
+    }
+
+
+def _economic_report(
+    rows: list[EconomicRow],
+    event_counts: Counter[str],
+    *,
+    events: int,
+    min_edge: float,
+    spread: float,
+    fee_rate: float,
+    by_station: bool,
+    bootstrap_seed: int,
+) -> dict[str, object]:
+    summary = summarize_trades(row.trade for row in rows)
+    trades = int(summary["trades"])
+    wins = int(summary["wins"])
+    win_rate = wins / trades if trades else 0.0
+    daily = daily_pnl((row.target_date, row.trade) for row in rows)
+    drawdown = max_drawdown(daily[day] for day in sorted(daily))
+    pnl_low, pnl_high = cluster_bootstrap_pnl(
+        ((row.target_date, row.trade) for row in rows),
+        seed=bootstrap_seed,
+    )
+    report: dict[str, object] = {
+        "events": events,
+        "trades": trades,
+        "wins": wins,
+        "hit_rate": win_rate,
+        "selection_rate": trades / events if events else 0.0,
+        "cost": summary["cost"],
+        "pnl": summary["pnl"],
+        "roi": summary["roi"],
+        "max_drawdown": drawdown,
+        "pnl_ci95": [pnl_low, pnl_high],
+        "bootstrap_seed": bootstrap_seed,
+        "min_edge": min_edge,
+        "spread": spread,
+        "fee_rate": fee_rate,
+    }
+    if by_station:
+        groups: dict[str, list[EconomicRow]] = {}
+        for row in rows:
+            groups.setdefault(row.station, []).append(row)
+        station_reports = []
+        for station in sorted(event_counts):
+            group = groups.get(station, [])
+            station_summary = summarize_trades(row.trade for row in group)
+            station_trades = int(station_summary["trades"])
+            station_wins = int(station_summary["wins"])
+            station_reports.append(
+                {
+                    "station": station,
+                    "events": event_counts[station],
+                    "trades": station_trades,
+                    "wins": station_wins,
+                    "hit_rate": (
+                        station_wins / station_trades if station_trades else 0.0
+                    ),
+                    "selection_rate": (
+                        station_trades / event_counts[station]
+                        if event_counts[station]
+                        else 0.0
+                    ),
+                    "cost": station_summary["cost"],
+                    "pnl": station_summary["pnl"],
+                    "roi": station_summary["roi"],
+                },
+            )
+        report["by_station"] = station_reports
+    return report
 
 
 def _print_economic(
@@ -473,42 +592,41 @@ def _print_economic(
     fee_rate: float,
     by_station: bool,
     bootstrap_seed: int,
-) -> None:
-    summary = summarize_trades(row.trade for row in rows)
-    trades = int(summary["trades"])
-    wins = int(summary["wins"])
-    win_rate = wins / trades if trades else 0.0
-    daily = daily_pnl((row.target_date, row.trade) for row in rows)
-    drawdown = max_drawdown(daily[day] for day in sorted(daily))
-    pnl_low, pnl_high = cluster_bootstrap_pnl(
-        ((row.target_date, row.trade) for row in rows),
-        seed=bootstrap_seed,
+) -> dict[str, object]:
+    report = _economic_report(
+        rows,
+        event_counts,
+        events=events,
+        min_edge=min_edge,
+        spread=spread,
+        fee_rate=fee_rate,
+        by_station=by_station,
+        bootstrap_seed=bootstrap_seed,
     )
     print(
-        f"\nECONOMIC {label} events={events} trades={trades} wins={wins} "
-        f"win_rate={win_rate:.4f} cost={summary['cost']:.4f} "
-        f"pnl={summary['pnl']:.4f} roi={summary['roi'] * 100:.2f}% "
-        f"max_drawdown={drawdown:.4f} pnl_ci95=[{pnl_low:+.4f},{pnl_high:+.4f}] "
+        f"\nECONOMIC {label} events={report['events']} "
+        f"trades={report['trades']} wins={report['wins']} "
+        f"win_rate={report['hit_rate']:.4f} cost={report['cost']:.4f} "
+        f"pnl={report['pnl']:.4f} roi={report['roi'] * 100:.2f}% "
+        f"max_drawdown={report['max_drawdown']:.4f} "
+        f"pnl_ci95=[{report['pnl_ci95'][0]:+.4f},{report['pnl_ci95'][1]:+.4f}] "
         f"bootstrap_seed={bootstrap_seed} "
         f"min_edge={min_edge:.3f} spread={spread:.3f} fee_rate={fee_rate:.3f}",
     )
-    if not by_station:
-        return
-    groups: dict[str, list[EconomicRow]] = {}
-    for row in rows:
-        groups.setdefault(row.station, []).append(row)
-    for station in sorted(event_counts):
-        group = groups.get(station, [])
-        station_summary = summarize_trades(row.trade for row in group)
-        station_trades = int(station_summary["trades"])
-        station_wins = int(station_summary["wins"])
-        station_win_rate = station_wins / station_trades if station_trades else 0.0
+    for station in report.get("by_station", []):
         print(
-            f"  {station} trades={station_trades}/{event_counts[station]} "
-            f"wins={station_wins} win_rate={station_win_rate:.4f} "
-            f"cost={station_summary['cost']:.4f} pnl={station_summary['pnl']:.4f} "
-            f"roi={station_summary['roi'] * 100:.2f}%",
+            f"  {station['station']} trades={station['trades']}/{station['events']} "
+            f"wins={station['wins']} win_rate={station['hit_rate']:.4f} "
+            f"cost={station['cost']:.4f} pnl={station['pnl']:.4f} "
+            f"roi={station['roi'] * 100:.2f}%",
         )
+    return report
+
+
+def _write_report(path: str, report: dict[str, object]) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(report, handle, indent=2, sort_keys=True)
+        handle.write("\n")
 
 
 def _print_economic_sweep(
@@ -552,29 +670,55 @@ def _print_economic_sweep(
                 )
 
 
+def _proper_metrics_report(
+    rps_scores: list[float],
+    calibration_pairs: list[tuple[float, bool]],
+    market_rps_scores: list[float],
+    market_calibration_pairs: list[tuple[float, bool]],
+) -> dict[str, object] | None:
+    if not rps_scores:
+        return None
+    return {
+        "rps": sum(rps_scores) / len(rps_scores),
+        "market_rps": (
+            sum(market_rps_scores) / len(market_rps_scores)
+            if market_rps_scores
+            else None
+        ),
+        "ece": expected_calibration_error(calibration_pairs),
+        "market_ece": expected_calibration_error(market_calibration_pairs),
+        "calibration_slope": calibration_slope(calibration_pairs),
+        "calibration_pairs": len(calibration_pairs),
+    }
+
+
 def _print_proper_metrics(
     label: str,
     rps_scores: list[float],
     calibration_pairs: list[tuple[float, bool]],
     market_rps_scores: list[float],
     market_calibration_pairs: list[tuple[float, bool]],
-) -> None:
-    if not rps_scores:
-        return
-    slope = calibration_slope(calibration_pairs)
+) -> dict[str, object] | None:
+    report = _proper_metrics_report(
+        rps_scores,
+        calibration_pairs,
+        market_rps_scores,
+        market_calibration_pairs,
+    )
+    if report is None:
+        return None
+    slope = report["calibration_slope"]
     slope_text = f"{slope:.4f}" if slope is not None else "nan"
-    market_rps = (
-        f"{sum(market_rps_scores) / len(market_rps_scores):.4f}"
-        if market_rps_scores
-        else "nan"
-    )
-    ece = expected_calibration_error(calibration_pairs)
-    market_ece = expected_calibration_error(market_calibration_pairs)
+    market_rps = report["market_rps"]
+    market_rps_text = f"{market_rps:.4f}" if market_rps is not None else "nan"
     print(
-        f"G2 {label} rps={sum(rps_scores) / len(rps_scores):.4f} "
-        f"market_rps={market_rps} ece={ece:.4f} market_ece={market_ece:.4f} "
-        f"calibration_slope={slope_text} calibration_pairs={len(calibration_pairs)}",
+        f"G2 {label} rps={report['rps']:.4f} "
+        f"market_rps={market_rps_text} ece={report['ece']:.4f} "
+        f"market_ece={report['market_ece']:.4f} "
+        f"calibration_slope={slope_text} "
+        f"calibration_pairs={report['calibration_pairs']}",
     )
+    return report
 
 
 def _group_metrics(
@@ -1273,6 +1417,11 @@ def main() -> int:
         help="report an economic sensitivity grid instead of a single configuration",
     )
     parser.add_argument(
+        "--report-json",
+        default=None,
+        help="write a machine-readable Gate G3 report to this path",
+    )
+    parser.add_argument(
         "--sweep-spread-cents",
         default="0,2,5,10",
         help="comma-separated spread grid for --economic-sweep (default: 0,2,5,10)",
@@ -1481,6 +1630,16 @@ def main() -> int:
     nowcast_rows: list[tuple[object, ...]] = []
     economic_baseline: list[EconomicRow] = []
     economic_nowcast: list[EconomicRow] = []
+    economic_baseline_report: dict[str, object] | None = None
+    economic_nowcast_report: dict[str, object] | None = None
+    walk_forward_baseline_report: dict[str, object] | None = None
+    walk_forward_nowcast_report: dict[str, object] | None = None
+    stress_baseline_report: list[dict[str, object]] | None = None
+    stress_nowcast_report: list[dict[str, object]] | None = None
+    stale_baseline_report: dict[str, object] | None = None
+    stale_nowcast_report: dict[str, object] | None = None
+    g2_baseline_report: dict[str, object] | None = None
+    g2_nowcast_report: dict[str, object] | None = None
     economic_baseline_signals: list[
         tuple[str, dict[str, float], dict[str, float], str]
     ] = []
@@ -1832,7 +1991,7 @@ def main() -> int:
         f"model_top1={means['model_top1']:.4f} market_top1={means['market_top1']:.4f} "
         f"raw_sum={means['raw_sum']:.4f}",
     )
-    _print_proper_metrics(
+    g2_baseline_report = _print_proper_metrics(
         "baseline",
         baseline_rps,
         baseline_calibration_pairs,
@@ -1854,7 +2013,7 @@ def main() -> int:
         )
 
     if args.economic:
-        _print_economic(
+        economic_baseline_report = _print_economic(
             "baseline",
             economic_baseline,
             economic_baseline_events,
@@ -1866,7 +2025,7 @@ def main() -> int:
             bootstrap_seed=args.bootstrap_seed,
         )
         if args.economic_walk_forward:
-            _print_walk_forward_economic(
+            walk_forward_baseline_report = _print_walk_forward_economic(
                 "baseline",
                 economic_baseline,
                 bankroll=args.walk_forward_bankroll,
@@ -1875,7 +2034,7 @@ def main() -> int:
                 max_drawdown_fraction=args.walk_forward_max_drawdown,
             )
         if args.economic_stress:
-            _print_walk_forward_stress(
+            stress_baseline_report = _print_walk_forward_stress(
                 "baseline",
                 economic_baseline,
                 bankroll=args.walk_forward_bankroll,
@@ -1883,7 +2042,7 @@ def main() -> int:
                 max_daily_loss_fraction=args.walk_forward_max_daily_loss,
                 max_drawdown_fraction=args.walk_forward_max_drawdown,
             )
-            _print_walk_forward_stale(
+            stale_baseline_report = _print_walk_forward_stale(
                 "baseline",
                 economic_baseline,
                 max_price_age_min=args.max_price_age_min,
@@ -1901,10 +2060,60 @@ def main() -> int:
             min_edges=sweep_min_edges,
         )
 
+    report: dict[str, object] = {
+        "schema_version": 1,
+        "kind": "polyweather.g3",
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "window": {
+            "start": args.start.isoformat(),
+            "end": args.end.isoformat(),
+            "cutoff_hour": args.cutoff_hour,
+            "nowcast_cutoff": args.nowcast_cutoff,
+            "cities": args.cities,
+            "kinds": args.kinds,
+            "model": args.model,
+            "lead_days": args.lead_days,
+            "price_lag_sec": args.price_lag_sec,
+        },
+        "config": {
+            "economic": args.economic,
+            "economic_walk_forward": args.economic_walk_forward,
+            "economic_stress": args.economic_stress,
+            "min_edge": args.min_edge,
+            "spread": args.spread_cents / 100.0,
+            "fee_rate": args.fee_rate,
+            "bootstrap_seed": args.bootstrap_seed,
+            "max_price_age_min": args.max_price_age_min,
+            "bankroll": args.walk_forward_bankroll,
+            "daily_fraction": args.walk_forward_fraction,
+            "max_daily_loss_fraction": args.walk_forward_max_daily_loss,
+            "max_drawdown_fraction": args.walk_forward_max_drawdown,
+            "fill_model": "assumed_full_at_last_trade_plus_spread",
+            "fee_model": "fee_rate*p*(1-p)",
+        },
+        "skips": {
+            "station_mismatch": station_mismatch_skips,
+            "stale_price": stale_price_skips,
+        },
+        "baseline": {
+            "n": count,
+            "skipped": skipped,
+            "metrics": means,
+            "g2": g2_baseline_report,
+            "economic": economic_baseline_report,
+            "walk_forward": walk_forward_baseline_report,
+            "stress": stress_baseline_report,
+            "stale_quote": stale_baseline_report,
+        },
+        "nowcast": None,
+    }
+
     if args.nowcast_cutoff is not None:
         print(f"\nNOWCAST cutoff={args.nowcast_cutoff}")
         if not nowcast_rows:
             print(f"no nowcast rows skipped={skipped_nowcast}")
+            if args.report_json:
+                _write_report(args.report_json, report)
             return 0
         print(
             "date station kind outcome raw_sum nowcast_brier market_brier "
@@ -1934,7 +2143,7 @@ def main() -> int:
             f"market_top1={nowcast_means['market_top1']:.4f} "
             f"raw_sum={nowcast_means['raw_sum']:.4f}",
         )
-        _print_proper_metrics(
+        g2_nowcast_report = _print_proper_metrics(
             "nowcast",
             nowcast_rps,
             nowcast_calibration_pairs,
@@ -1982,7 +2191,7 @@ def main() -> int:
                 market_top1_index=10,
             )
         if args.economic:
-            _print_economic(
+            economic_nowcast_report = _print_economic(
                 "nowcast",
                 economic_nowcast,
                 economic_nowcast_events,
@@ -1994,7 +2203,7 @@ def main() -> int:
                 bootstrap_seed=args.bootstrap_seed,
             )
             if args.economic_walk_forward:
-                _print_walk_forward_economic(
+                walk_forward_nowcast_report = _print_walk_forward_economic(
                     "nowcast",
                     economic_nowcast,
                     bankroll=args.walk_forward_bankroll,
@@ -2003,7 +2212,7 @@ def main() -> int:
                     max_drawdown_fraction=args.walk_forward_max_drawdown,
                 )
             if args.economic_stress:
-                _print_walk_forward_stress(
+                stress_nowcast_report = _print_walk_forward_stress(
                     "nowcast",
                     economic_nowcast,
                     bankroll=args.walk_forward_bankroll,
@@ -2011,7 +2220,7 @@ def main() -> int:
                     max_daily_loss_fraction=args.walk_forward_max_daily_loss,
                     max_drawdown_fraction=args.walk_forward_max_drawdown,
                 )
-                _print_walk_forward_stale(
+                stale_nowcast_report = _print_walk_forward_stale(
                     "nowcast",
                     economic_nowcast,
                     max_price_age_min=args.max_price_age_min,
@@ -2028,6 +2237,16 @@ def main() -> int:
                 fee_rates=sweep_fee_rates,
                 min_edges=sweep_min_edges,
             )
+        report["nowcast"] = {
+            "n": nowcast_count,
+            "skipped": skipped_nowcast,
+            "metrics": nowcast_means,
+            "g2": g2_nowcast_report,
+            "economic": economic_nowcast_report,
+            "walk_forward": walk_forward_nowcast_report,
+            "stress": stress_nowcast_report,
+            "stale_quote": stale_nowcast_report,
+        }
     if args.nautilus:
         for label, rows_nt in (
             ("baseline", nautilus_baseline),
@@ -2046,6 +2265,8 @@ def main() -> int:
                 f"max_abs_diff={max_diff:.12f} "
                 f"quantity={args.nautilus_quantity}",
             )
+    if args.report_json:
+        _write_report(args.report_json, report)
     return 0
 
 

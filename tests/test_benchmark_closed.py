@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import sys
+from collections import Counter
 from datetime import date
 from decimal import Decimal
 
@@ -9,16 +11,22 @@ import pytest
 from polyweather.domain.models import SettlementStatistic, Venue
 from polyweather.domain.stations import require_station
 from polyweather.models.baseline import ForecastSample
+from polyweather.models.economics import Trade, WalkForwardSummary
 from scripts.benchmark_closed import (
+    EconomicRow,
     _build_nowcast_samples,
     _cluster_bootstrap_delta,
+    _economic_report,
     _logit_blend,
     _market_entropy,
     _print_nowcast_group,
     _print_temperature_groups,
     _print_walk_forward_blend,
     _print_walk_forward_group,
+    _proper_metrics_report,
     _temperature_rows,
+    _walk_forward_report,
+    _write_report,
     main,
 )
 
@@ -338,3 +346,118 @@ def test_temperature_groups_report_station_and_split(capsys) -> None:
     assert "split_date=2026-10-02" in split_output
     assert "early base 1" in split_output
     assert "late base 2" in split_output
+
+
+def test_economic_report_exposes_hit_and_selection_rates() -> None:
+    rows = [
+        EconomicRow(
+            date(2026, 11, 10),
+            "KLAX",
+            Trade(
+                bracket="70-71",
+                model_probability=0.6,
+                market_probability=0.5,
+                fill=0.55,
+                fee=0.01,
+                pnl=0.44,
+                won=True,
+            ),
+            10.0,
+        ),
+        EconomicRow(
+            date(2026, 11, 11),
+            "KSEA",
+            Trade(
+                bracket="50-51",
+                model_probability=0.4,
+                market_probability=0.5,
+                fill=0.55,
+                fee=0.01,
+                pnl=-0.56,
+                won=False,
+            ),
+            20.0,
+        ),
+    ]
+
+    report = _economic_report(
+        rows,
+        Counter({"KLAX": 2, "KSEA": 3}),
+        events=5,
+        min_edge=0.05,
+        spread=0.02,
+        fee_rate=0.05,
+        by_station=True,
+        bootstrap_seed=7,
+    )
+
+    assert report["events"] == 5
+    assert report["trades"] == 2
+    assert report["wins"] == 1
+    assert report["hit_rate"] == pytest.approx(0.5)
+    assert report["selection_rate"] == pytest.approx(0.4)
+    assert report["cost"] == pytest.approx(1.12)
+    assert report["pnl"] == pytest.approx(-0.12)
+    assert report["roi"] == pytest.approx(-0.107142857)
+    assert len(report["pnl_ci95"]) == 2
+    assert [station["station"] for station in report["by_station"]] == ["KLAX", "KSEA"]
+    assert report["by_station"][0]["selection_rate"] == pytest.approx(0.5)
+    assert report["by_station"][1]["selection_rate"] == pytest.approx(1 / 3)
+
+
+def test_walk_forward_report_keeps_none_sharpe_and_fill_fraction() -> None:
+    summary = WalkForwardSummary(
+        days=3,
+        trades=2,
+        wins=1,
+        skipped=0,
+        final_bankroll=1010.0,
+        total_pnl=10.0,
+        max_drawdown=5.0,
+        max_drawdown_fraction=0.005,
+        sharpe=None,
+        halted=False,
+        halt_reason=None,
+    )
+
+    report = _walk_forward_report(
+        summary,
+        bankroll=1000.0,
+        daily_fraction=0.1,
+        fill_fraction=0.7,
+    )
+
+    assert report["roi"] == pytest.approx(0.01)
+    assert report["hit_rate"] == pytest.approx(0.5)
+    assert report["sharpe"] is None
+    assert report["fill_fraction"] == pytest.approx(0.7)
+    assert report["halt_reason"] is None
+
+
+def test_proper_metrics_report_handles_missing_market_scores() -> None:
+    report = _proper_metrics_report(
+        [0.1, 0.3],
+        [(0.5, True), (0.5, False)],
+        [],
+        [],
+    )
+
+    assert report is not None
+    assert report["rps"] == pytest.approx(0.2)
+    assert report["market_rps"] is None
+    assert report["calibration_pairs"] == 2
+    assert _proper_metrics_report([], [], [], []) is None
+
+
+def test_write_report_is_json_serializable(tmp_path) -> None:
+    path = tmp_path / "g3.json"
+    _write_report(
+        str(path),
+        {"kind": "polyweather.g3", "values": [1.0, None], "nested": {"ok": True}},
+    )
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "kind": "polyweather.g3",
+        "nested": {"ok": True},
+        "values": [1.0, None],
+    }

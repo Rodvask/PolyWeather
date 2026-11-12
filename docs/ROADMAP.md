@@ -226,7 +226,8 @@ flowchart LR
 - [ ] Stress tests: forecast bust, stale, API, DST, corrections, liquidity.
 - [ ] Capacity: volume/depth; market impact.
 - [x] Gate G3 cost sensitivity: `--economic-stress` adds `fee_plus_50` and `fill_minus_30`; `walk_forward_bankroll` accepts `fill_fraction`. 2026-11-02→08, +5¢, fee 5%: nowcast base 1,673.4930, fee+50% 1,652.7625, fill−30% 1,446.3559. The baseline is unchanged at 478.2969 because all 29 trades lose (`P&L=-cost`, so fee changes shares, not the allocated loss). This does not simulate venue partial fills or impact.
-- [ ] Report: P&L, DD, Sharpe, hit rate, fill rate, fee sensitivity. **Partial:** fee and fill sensitivities are now in `--economic-stress`; a consolidated report with hit rate/fill rate and markouts is still missing.
+- [x] Machine-readable G3 report: `benchmark_closed.py --report-json PATH` writes `schema_version=1` with window/config, model metrics, G2 RPS/ECE/slope, economic hit/selection rates and P&L CI, walk-forward, stress scenarios, and stale-quote results. Baseline-only runs write `nowcast: null`; a missing nowcast after `--nowcast-cutoff` writes the baseline report before returning. Verified with and without nowcast on 2026-11-02→08.
+- [ ] Report: P&L, DD, Sharpe, hit rate, fill rate, fee sensitivity. **Partial:** the JSON report includes P&L, DD, Sharpe, hit/selection rates, G2, and fee/fill sensitivities; venue fill rate and markouts are still missing.
 
 ### Gate G3
 
