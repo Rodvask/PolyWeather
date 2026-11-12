@@ -192,17 +192,22 @@ def _style_summary(
             if row.maker_net_bps is not None
         ]
         fees: list[float] = [0.0]
+        slippages: list[float] = []
     else:
         filled = rows
         entries = [row.taker_entry for row in rows]
         times = []
         nets = [row.taker_net_bps for row in rows if row.taker_net_bps is not None]
         fees = [row.taker_fee_per_share for row in rows]
+        slippages = [row.taker_slippage for row in rows]
     return {
         "books": len(rows),
         "fills": len(filled),
         "fill_rate": len(filled) / len(rows) if rows else None,
         "mean_entry": _mean(entries),
+        "mean_entry_slippage": _mean(slippages),
+        "median_entry_slippage": _median(slippages),
+        "swept_entries": sum(1 for value in slippages if value > 0.001),
         "mean_fee_per_share": _mean(fees),
         "fee_rate": 0.0 if maker else FEE_RATE,
         "rebate_rate": MAKER_REBATE_RATE if maker else 0.0,

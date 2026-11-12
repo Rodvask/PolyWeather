@@ -330,14 +330,16 @@ def _text(report: dict[str, object]) -> None:
         f"fee_rate={report['fee_rate']}",
     )
     print(
-        "style fills fill_rate mean_entry entry_fee markout_n mean_net_bps "
-        "median_net_bps win_rate fill_time_s",
+        "style fills fill_rate mean_entry entry_slip swept entry_fee markout_n "
+        "mean_net_bps median_net_bps win_rate fill_time_s",
     )
     for style in ("taker", "maker"):
         values = report[style]  # type: ignore[index]
         print(
             f"{style:<6} {values['fills']} {_fmt(values['fill_rate'], 3)} "
             f"{_fmt(values['mean_entry'], 4)} "
+            f"{_fmt(values['mean_entry_slippage'], 5)} "
+            f"{values['swept_entries']} "
             f"{_fmt(values['mean_fee_per_share'], 5)} "
             f"{values['markout_n']} {_fmt(values['mean_net_bps'])} "
             f"{_fmt(values['median_net_bps'])} "

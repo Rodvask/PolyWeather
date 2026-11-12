@@ -120,6 +120,7 @@ def _row(
     maker_filled: bool = True,
     taker_net: float | None = 100.0,
     maker_net: float | None = 150.0,
+    taker_slippage: float = 0.0,
 ) -> ExecutionRow:
     return ExecutionRow(
         token_id=token,
@@ -127,7 +128,7 @@ def _row(
         spread=spread,
         taker_entry=0.44,
         taker_fee_per_share=0.01232,
-        taker_slippage=0.0,
+        taker_slippage=taker_slippage,
         maker_filled=maker_filled,
         maker_entry=0.42 if maker_filled else None,
         maker_time_to_fill_s=60.0 if maker_filled else None,
@@ -149,6 +150,19 @@ def test_summary_pairs_maker_and_taker_at_same_exit() -> None:
     assert paired["n"] == 2
     assert paired["mean_maker_minus_taker_bps"] == pytest.approx(25.0)
     assert paired["positive_delta_rate"] == 0.5
+
+
+def test_summary_reports_taker_sweeps() -> None:
+    summary = summarize_execution(
+        [
+            _row(taker_slippage=0.0),
+            _row(token="other", taker_slippage=0.02),
+        ],
+    )
+    taker = summary["taker"]  # type: ignore[index]
+    assert taker["mean_entry_slippage"] == pytest.approx(0.01)
+    assert taker["swept_entries"] == 1
+    assert summary["maker"]["swept_entries"] == 0  # type: ignore[index]
 
 
 def test_summary_keeps_unfilled_maker_out_of_markouts() -> None:
