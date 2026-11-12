@@ -242,6 +242,7 @@ def main() -> int:
     predictions: dict[str, list[Prediction]] = {name: [] for name in forecasters}
     skipped: dict[str, int] = defaultdict(int)
     calibration_pairs: list[tuple[date, float, bool]] = []
+    calibration_kinds: set[str] = set()
     calibrator: ProbabilityCalibrator | None = None
     calibration_fit_cutoff: date | None = None
     calibration_fit_pairs = 0
@@ -439,6 +440,8 @@ def main() -> int:
                 skipped["climatology"] += 1
 
         if calibration_enabled:
+            if date_calibration_pairs:
+                calibration_kinds.add(samples[args.models[0]].statistic.value)
             calibration_pairs.extend(
                 (target_date, probability, outcome)
                 for probability, outcome in date_calibration_pairs
@@ -499,6 +502,7 @@ def main() -> int:
             "base_model_family": ENSEMBLE_MODEL_FAMILY,
             "base_models": list(args.models),
             "lead_days": args.lead,
+            "kinds": sorted(calibration_kinds),
             "bracket_source": "synthetic_local_ladder",
             "ladder_radius": args.radius,
             "ladder_width": 2,

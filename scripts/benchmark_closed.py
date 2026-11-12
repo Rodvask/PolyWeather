@@ -2388,6 +2388,7 @@ def main() -> int:
             "method": args.calibration_method,
             "bracket_source": "market_catalog",
             "ladder_source": "closed_event_catalog",
+            "kinds": sorted(kinds),
             "data_cutoff": nowcast_calibration_cutoff.isoformat(),
             "n_pairs": len(nowcast_calibration_pairs),
             "n_events": nowcast_count,
@@ -2432,6 +2433,7 @@ def main() -> int:
             "n_pairs": len(nowcast_calibration_pairs),
             "method": args.calibration_method,
             "bracket_source": "market_catalog",
+            "kinds": sorted(kinds),
         }
         print(
             f"\nCALIBRATION model_version={version} method={args.calibration_method} "

@@ -485,6 +485,7 @@ def main() -> int:
             predictors = [(args.model, fitted_model, None, model_version)]
         calibration: CalibrationArtifact | None = None
         calibration_sha256: str | None = None
+        calibration_kinds: frozenset[str] | None = None
         base_model_version = model_version
         if args.calibration_artifact is not None:
             try:
@@ -526,6 +527,30 @@ def main() -> int:
                         f"inference components={inference_models}",
                     )
                     return 1
+            raw_kinds = calibration.config.get("kinds")
+            if raw_kinds is not None:
+                if not isinstance(raw_kinds, list) or not all(
+                    isinstance(kind, str) for kind in raw_kinds
+                ):
+                    print("calibration artifact has invalid kinds")
+                    return 1
+                calibration_kinds = frozenset(raw_kinds)
+                invalid_kinds = calibration_kinds - {"highest", "lowest"}
+                if invalid_kinds:
+                    print(
+                        "calibration artifact has unsupported kinds="
+                        f"{sorted(invalid_kinds)}",
+                    )
+                    return 1
+            if (
+                calibration.config.get("bracket_source") == "market_catalog"
+                and calibration_kinds is None
+            ):
+                print(
+                    "market calibration artifact has no kinds; refusing to apply "
+                    "it to unknown statistics",
+                )
+                return 1
             if calibration.data_cutoff >= args.target:
                 print(
                     f"calibration data_cutoff={calibration.data_cutoff} is not "
@@ -580,6 +605,11 @@ def main() -> int:
                 f" calibration_sha256={calibration_sha256}"
                 if calibration_sha256
                 else ""
+            )
+            + (
+                f" calibration_kinds={sorted(calibration_kinds)}"
+                if calibration_kinds is not None
+                else ""
             ),
         )
         for catalog in catalogs:
@@ -590,6 +620,15 @@ def main() -> int:
                 )
                 continue
             statistic = SettlementStatistic(catalog.ref.kind)
+            if (
+                calibration_kinds is not None
+                and statistic.value not in calibration_kinds
+            ):
+                print(
+                    f"{catalog.station.icao} {statistic.value}: skip calibration "
+                    f"kinds={sorted(calibration_kinds)}"
+                )
+                continue
             component_estimates: list[dict[str, tuple[float, float, float]]] = []
             component_forecasts: list[tuple[str, Decimal]] = []
             component_features: list[dict[str, str | int | None]] = []
@@ -738,6 +777,11 @@ def main() -> int:
                     "artifact_sha256": calibration_sha256,
                     "method": calibration.method,
                     "data_cutoff": calibration.data_cutoff.isoformat(),
+                    "kinds": (
+                        sorted(calibration_kinds)
+                        if calibration_kinds is not None
+                        else None
+                    ),
                 }
             features_hash = payload_hash(features)
 
@@ -869,6 +913,11 @@ def main() -> int:
                                 "artifact_sha256": calibration_sha256,
                                 "method": calibration.method,
                                 "data_cutoff": calibration.data_cutoff.isoformat(),
+                                "kinds": (
+                                    sorted(calibration_kinds)
+                                    if calibration_kinds is not None
+                                    else None
+                                ),
                             },
                         },
                     )

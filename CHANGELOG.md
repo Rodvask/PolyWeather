@@ -26,7 +26,7 @@ changes the forward lock.
   log loss **1.6084→1.5613**, ECE **0.0175→0.0023**, top-1 0.357→0.358.
   Historical/inspected data, not a blind or promotion result. A 2-model
   artifact is rejected against the 3-model bundle. Artifacts written by this path record
-  `bracket_source=synthetic_local_ladder`, `ladder_radius` and `ladder_width`;
+  `bracket_source=synthetic_local_ladder`, `ladder_radius`, `ladder_width` and `kinds`;
   it is fitted on 2 °F synthetic bands, so applying it to live market
   `catalog.brackets` is unvalidated extrapolation.
 - Market-ladder calibration for the nowcast route. `benchmark_closed.py
@@ -36,11 +36,12 @@ changes the forward lock.
   `--end >= 2026-11-10` and requires `--nowcast-cutoff`. The artifact records
   `bracket_source=market_catalog`, `base_model_family=metar_nowcast_empirical_residual`
   and `base_models=[--model]`. Real artifact
-  `calibration-isotonic-nowcast-market-2026-11-08`: 1,936 pairs, cutoff
-  2026-11-08, SHA `eb1f4b119ae0…`; source sample Brier 0.2134 vs market
+  `calibration-isotonic-nowcast-market-2026-11-08-highest`: 1,936 pairs, cutoff
+  2026-11-08, SHA `b726b6c69559…`, `kinds=["highest"]`; source sample Brier 0.2134 vs market
   0.2740, ECE 0.0196, slope 1.4259. The source is in-sample for the fit, not
   an OOS result. `predict_brackets --nowcast-artifact --calibration-artifact`
-  smoke on KLAX 2026-11-10 produced 22 rows. Ensemble calibration remains
+  smoke on KLAX 2026-11-10 calibrated 11 highest brackets and skipped
+  lowest. Market-source artifacts without `kinds` are refused. Ensemble calibration remains
   synthetic-ladder based.
 - Forward scoring now reports **probability calibration slope** and **10-bin
   reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py

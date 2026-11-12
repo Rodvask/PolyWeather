@@ -145,27 +145,37 @@ class _Catalog:
         self.markets = [_MarketRow(bracket=bracket) for bracket in self.brackets]
 
 
-def _calibration() -> CalibrationArtifact:
+def _calibration(
+    *,
+    kinds: list[str] | None = None,
+    bracket_source: str | None = None,
+) -> CalibrationArtifact:
     calibrator = IsotonicCalibrator.fit([(0.2, False), (0.8, True)])
     assert calibrator is not None
+    config: dict[str, object] = {
+        "base_model_family": ENSEMBLE_MODEL_FAMILY,
+        "base_models": ["gfs_seamless", "ecmwf_ifs025", "icon_seamless"],
+        "lead_days": 1,
+    }
+    if kinds is not None:
+        config["kinds"] = kinds
+    if bracket_source is not None:
+        config["bracket_source"] = bracket_source
     return CalibrationArtifact(
         calibrator=calibrator,
         method="isotonic",
         model_version="cal-v1",
         model_family="probability_calibration",
         data_cutoff=date(2026, 11, 10),
-        config={
-            "base_model_family": ENSEMBLE_MODEL_FAMILY,
-            "base_models": ["gfs_seamless", "ecmwf_ifs025", "icon_seamless"],
-            "lead_days": 1,
-        },
+        config=config,
         sha256="cal-sha",
     )
 
 
-def test_champion_and_calibration_artifact_are_compatible(
+def _install_inference_fakes(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    calibration: CalibrationArtifact,
+    catalog: _Catalog,
 ) -> None:
     model = _Model()
     components = [
@@ -185,7 +195,6 @@ def test_champion_and_calibration_artifact_are_compatible(
         )
     ]
     ensemble = _Ensemble(components=components)
-    catalog = _Catalog()
 
     monkeypatch.setattr(predict_brackets, "PostgresStore", _Store)
     monkeypatch.setattr(
@@ -202,12 +211,14 @@ def test_champion_and_calibration_artifact_are_compatible(
     monkeypatch.setattr(
         predict_brackets,
         "load_calibration_artifact",
-        lambda _path: _calibration(),
+        lambda _path: calibration,
     )
     monkeypatch.setattr(predict_brackets, "_forecast_c", lambda *_args, **_kwargs: Decimal(20))
     monkeypatch.setattr(predict_brackets, "build_catalogs", lambda _events: [catalog])
     monkeypatch.setattr(
-        predict_brackets, "select_preferred_catalogs", lambda catalogs: list(catalogs)
+        predict_brackets,
+        "select_preferred_catalogs",
+        lambda catalogs: list(catalogs),
     )
     monkeypatch.setattr(
         "sys.argv",
@@ -229,8 +240,47 @@ def test_champion_and_calibration_artifact_are_compatible(
         ],
     )
 
+
+def test_champion_and_calibration_artifact_are_compatible(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _install_inference_fakes(monkeypatch, _calibration(), _Catalog())
+
     assert predict_brackets.main() == 0
     out = capsys.readouterr().out
     assert "model=ensemble+calibration" in out
     assert "model_version=cal-v1" in out
     assert "calibration_sha256=cal-sha" in out
+
+
+def test_calibration_skips_uncovered_statistic(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    catalog = _Catalog()
+    catalog.ref = _Ref(kind=SettlementStatistic.LOWEST)
+    _install_inference_fakes(
+        monkeypatch,
+        _calibration(kinds=["highest"], bracket_source="market_catalog"),
+        catalog,
+    )
+
+    assert predict_brackets.main() == 0
+    out = capsys.readouterr().out
+    assert "skip calibration kinds=['highest']" in out
+
+
+def test_market_calibration_without_kinds_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _install_inference_fakes(
+        monkeypatch,
+        _calibration(bracket_source="market_catalog"),
+        _Catalog(),
+    )
+
+    assert predict_brackets.main() == 1
+    out = capsys.readouterr().out
+    assert "market calibration artifact has no kinds" in out
