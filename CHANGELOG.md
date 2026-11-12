@@ -12,6 +12,215 @@ changes the forward lock.
 
 ### Added
 
+- Operations dashboard: `scripts/ops_dashboard.py` (`make dashboard`,
+  `polyweather-dashboard.timer` every 15 min) renders a read-only,
+  self-contained `artifacts/dashboard/latest.html` + `.json` with health/real
+  age, core table coverage, latest timestamps and quote/book/receipt gaps.
+- Point-in-time leakage audit: `scripts/leakage_audit.py` (`make leakage`)
+  validates persisted prediction runs and their bracket/shadow quotes against
+  `as_of` (cutoff order, local nowcast cutoff, station-local day end, and quote
+  timestamps). 42 runs / 2,244 bracket predictions: 0 violations. Unit tests
+  cover DST-aware day ends, future cutoffs, and post-close runs.
+- Historical event discovery for 2025+ backfills: `backfill_closed_events.py
+  --discover` walks Gamma's closed `weather` listing with a start-date window,
+  filters daily temperature titles, and takes the target day from the slug, using `endDate` for the missing/stale year and as an unparseable-slug fallback.
+  This bypasses legacy slug changes (`jan-22`, `jan-23-25`, `jan-26-2024`,
+  `new-york-city`) that canonical probes miss. January 2025: 19 events / 133
+  markets / 19,952 price points; January rerun inserted 0. 2025 highest (listing-discovered):
+  853 events / 5,970 markets / 1,385,538 points, 0 failures; all 5,970
+  yes-tokens have price rows at 15 min. A target-date regression (NYC May 12
+  with `endDate` May 13 12:00Z) aligned the target to the slug day and added
+  672 points in the correct window; the full rerun inserted 0.
+- Legacy weather slugs are now accepted by `build_event_catalog` when an
+  event `endDate` is present: abbreviated months, missing/stale years,
+  trailing variants (`jan-23-25`), and `new-york-city` → `nyc`. Canonical
+  parsing is unchanged. Historical backfills also no longer write a
+  `closed_events` data-health row (their lag is not live freshness).
+- Historical data-quality audit: `scripts/data_quality_report.py` counts
+  catalog errors, price coverage/fidelity, snapshot revisions, label coverage,
+  local-date mismatches and DST events. 2025: 5,970 tokens with 0 missing
+  prices (all 15 min), no snapshot revisions, 4,366 labels covering 33/33
+  catalogs on labeled stations; 352 catalogs remain invalid (321 historical
+  London °F-vs-°C unit mismatches, 320 empty ladders, 47 unsupported labels, 3
+  ladder-shape errors), plus 21 `endDate` close-time boundaries outside the station-local target day; target dates align with the slug.
+- Polymarket Data API v2 historical feeds: `src/polyweather/data/data_api.py`
+  has cursor-based `/v2/trades` and `/v2/activity` clients (429/503 retries,
+  `Retry-After`, absolute URLs for injected test clients). Migration 0021 adds
+  `data_api_trades` and `data_api_activity`, keyed by a stable identity hash so
+  enrichment changes and reruns do not duplicate rows. `scripts/backfill_data_api.py`
+  backfills condition-level taker trades and wallet-anchored activity. Smoke
+  2026-08 Miami: 1,902 trades / 244 wallets / 1,902 transactions, 62 activity
+  rows for 10 wallets; rerun inserted 0. Timestamps are block seconds (1 s);
+  449 trades share a second. Kept separate from `trade_ticks` because the Data
+  API `side` is wallet-side, not aggressor-side.
+- HKO daily-temperature support: `src/polyweather/data/hko.py` reads the
+  `CLMMAXT`/`CLMMINT` Open Data CSV, rejects `***`/`#` incomplete rows, and
+  `scripts/backfill_hko.py` writes idempotent `source=hko` settlement labels.
+  Smoke 2026-09: 60 labels (30 highest + 30 lowest); rerun inserted 0. HKO
+  returns only headers for unpublished months (2026-10/11), so this is a
+  historical backfill, not a live collector.
+- Polymarket Protocol V2 dual-read: `polyv2-...` slug parsing (including
+  `atomic`), version-scoped Gamma slug lookup, `positionIds`/`version`/
+  `feeSchedule`/`resolutionStatus` parsing, dual `version=v1`/`version=v2`
+  discovery, version-aware catalog/WSS/book collection/storage, V2
+  `resolutionStatus` in settlement audits, and smoke scripts that assert the
+  native loader's `market_version=v2` and selected position ID. Live audit
+  2026-11-12: 206 current/future events / 2,267 markets (1,903 v1 + 364 v2),
+  0 ladder or metadata anomalies. Current V2 CLOB books are empty, so
+  executable liquidity remains v1 until Polymarket seeds V2.
+- KBKF settlement support and expanded 270-event sample: `KBKF` (Buckley SFB)
+  is now in the station registry with 26,888 IEM METAR reports, 2,050 daily
+  labels and 40,876 Previous Runs rows; `catalog` resolves it from
+  `resolutionSource`, `backfill_labels.py`/`backfill_previous.py` accept it,
+  and `benchmark_closed.py` builds its station map from `all_stations()`.
+  Its `resolutionSource` is Weather Underground, but its METAR labels matched
+  all 38 KBKF market winners and all 38 KBKF event dates have labels.
+  The clean window 2026-09-15→11-08 has **275/275 checked** settlement
+  matches, **0 station mismatches**, and **270** eligible nowcast events
+  (38 KBKF baseline; 37 pass the nowcast filter; 5 skipped: 4 stale and 1 without a 15:00 market ladder, KBKF 2026-09-17). At 15:00: Brier **0.2349** vs market
+  **0.2902**, log loss 0.5223 vs **0.5194**, top-1 **85.2%** vs 77.4%, RPS
+  **0.1514** vs 0.1602, ECE **0.0185** vs 0.0104, slope **1.4065** (fails
+  0.85–1.15). Market-entropy mid (n=90): 0.2348/0.5166/0.1491 vs market
+  0.3485/0.6142/0.1922 (Brier delta CI [−0.2108,−0.0227]); high (n=89) and
+  low (n=91) Brier CIs include zero; high's nowcast point estimates are lower
+  on all three but not significant, while the market wins low's Brier/log loss/RPS. **Not uniformly station-robust:** KBKF n=37 supports on
+  Brier/log loss (0.3302 vs 0.4414; 0.6767 vs 0.7948), KDEN n=17 supports
+  (0.2103 vs 0.4592; 0.5580 vs 0.7989), KMIA supports (0.1140 vs 0.2187;
+  0.3451 vs 0.4100), KHOU is mixed (0.2241 vs 0.2270; 0.4488 vs 0.4066), and
+  KLAX/KSEA lose log loss (0.2136 vs 0.1057; 0.9667 vs 0.8783). The original
+  161-event benchmark remains the G2 headline; this expansion is nested and
+  post-hoc, not independent validation. The August 2026 extension (225
+  events, 583,752 points) remains **rejected** after audit: 14/439 winner
+  mismatches are independent of the station registry; it is not used.
+- Nowcast ladder temperature-scaling diagnostic: `LadderTemperatureCalibrator`
+  fits one positive temperature on complete prior ladders by minimizing mean
+  log loss (grid 0.40–2.00), and `benchmark_closed.py --nowcast-temperature`
+  reports in-sample and walk-forward scaling. On the 270-event post-hoc sample
+  it selects 0.70/0.75 for 236 events and 1.00 for 34; walk-forward Brier
+  **0.2277** (base 0.2349), log loss **0.4741** (base 0.5223; market 0.5194),
+  RPS **0.1426** (base 0.1514), ECE **0.0056** (base 0.0185), slope **1.0115**
+  (base 1.4065), top-1 85.2%. In-sample T=0.75 gives
+  0.2260/0.4656/0.1414/0.0038/1.0019. Date-cluster bootstrap (2,000)
+  temperature-vs-base deltas: Brier **[-0.0154,+0.0010]** (includes zero), log
+  loss **[-0.0763,-0.0176]**, RPS **[-0.0150,-0.0020]**. **Not promotion:**
+  post-hoc and not station-uniform (KSEA Brier 0.5152 vs 0.4968; log loss
+  0.9931 vs 0.9667; ECE 0.0248 vs 0.0185; slope 0.791 vs 1.106; high
+  market-entropy tercile worse; late half CIs include zero; per-station T is
+  worse pooled at 0.2390/0.5129 and is not adopted); forward A/B is missing.
+  Tests cover the calibrator, prior-only selection and grouped output.
+- NBM previous-run lead1 baseline: `backfill_previous.py` ingested 7,630
+  `ncep_nbm_conus` rows (5 stations × 763 days × highest/lowest,
+  2024-10-08→2026-11-09) into `previous_daily_forecasts`; values are stored in
+  °C and converted to °F by `training_samples`. On the 161 closed highest
+  events at cutoff 06:00, `benchmark_closed.py --model ncep_nbm_conus` scores
+  Brier **0.7068**, log loss **1.5617**, top-1 **42.2%**, RPS 0.6348, ECE
+  0.0178, slope 1.2531. This improves on GFS lead1 (0.7783/1.7392/33.5%/
+  0.7106) but **still loses to the market** (0.5549/1.0598/57.8%/0.3654), and
+  the slope fails the 0.85–1.15 gate.
+- Persistence baseline builder (`scripts/build_persistence_baseline.py`):
+  10,440 derived previous-day rows (5 stations × 2 statistics × 1,044 target
+  days, 2024-01-02→2026-11-10) stored as `model='persistence'` with
+  `source='derived_persistence'`; labels use the same
+  `source='metar_routine'` / `input_source='iem_asos'` selection and
+  latest-revision ordering as `training_samples`. The prior-day label is
+  assumed available at local midnight. On the same 161 closed highest events at cutoff 06:00 it
+  scores Brier **0.8778**, log loss **2.1405**, top-1 **19.3%**, RPS 1.0489,
+  ECE 0.0103, slope 0.7686, MAE 3.64°F. It is the weakest baseline and is
+  **not promoted**; `benchmark_closed.py --model persistence`.
+- Student-t residual model with EWMA bias state
+  (`src/polyweather/models/student_t.py`, `benchmark_closed.py
+  --distribution student_t`): `observed = forecast + bias + scale·T(df)`,
+  df 5, 180-day EWMA bias, unweighted scale over all prior residuals,
+  month-specific/pooled groups, min 60 samples, and an `as_of` cutoff that
+  excludes the target/future labels. On the full 161 closed highest events,
+  GFS lead1 scores Brier **0.7670**, log loss **1.7005**, top-1 **34.8%**,
+  RPS 0.7206, ECE 0.0134, slope 0.9127; NBM lead1 scores
+  0.7244/1.5953/36.7%/0.6656, ECE 0.0075, slope 1.0188. The config was
+  selected on the first half (68 events) by log loss under a 0.85–1.15 slope
+  gate; the 93-event second half is the **only blind result**: GFS empirical
+  0.7899/1.7985/32.3%/0.7410, ECE 0.0183, slope 0.9989; GFS t
+  0.7855/1.7883/35.5%/0.7671, ECE 0.0129, slope 0.8344; NBM empirical
+  0.7053/1.5568/45.2%/0.6230, ECE 0.0296, slope 1.3468; NBM t
+  0.7393/1.6417/33.3%/0.6616, ECE 0.0125, slope 1.1291; market
+  0.5415/1.0563/59.1%/0.3692. GFS t vs empirical: ΔBrier −0.0044, Δlog loss
+  −0.0102, Δtop-1 +3.2 pp, ΔRPS +0.0261; its 0.8344 slope fails. NBM t vs
+  empirical: +0.0340/+0.0849/−11.8 pp/+0.0386; its 1.1291 slope passes. On
+  the full sample, GFS t improves Brier/log loss/top-1/ECE versus GFS
+  empirical, and both slopes pass, but loses RPS; NBM t loses
+  Brier/log loss/top-1/RPS and only improves ECE/slope. Not promoted. EMOS
+  remains blocked by the absence of a historical ensemble archive
+  (`forecast_runs` starts 2026-11-10).
+- Blend regime-stability report: `benchmark_closed.py --blend-group regime`
+  groups the walk-forward blend by market-entropy terciles (q1=0.2419,
+  q2=0.7425; n=42/42/41). The split is exploratory/post hoc (thresholds use
+  all rows), so the report adds a date-cluster bootstrap (2,000 resamples).
+  Blend Brier/log loss/RPS is 0.0035/0.0512/0.0025 in low entropy,
+  0.1313/0.3214/0.0855 in mid, and 0.4141/0.7867/0.2717 in high; nowcast is
+  0.0245/0.1542/0.0240, 0.1298/0.3496/0.0946 and 0.4462/0.9092/0.3104;
+  market is 0.0011/0.0240/0.0007, 0.2874/0.5256/0.1616 and
+  0.4900/0.8744/0.3001. High entropy: blend is lower on all three, but the
+  Brier delta CI includes zero vs market [−0.1480,+0.0010] and nowcast
+  [−0.0778,+0.0141]. Mid: blend beats market on all three and nowcast on log
+  loss/RPS, while nowcast Brier is slightly lower (0.1298 vs 0.1313; CI vs
+  nowcast [−0.0282,+0.0296]). Low: blend beats nowcast but loses to market
+  (CI vs market [+0.0016,+0.0031]). The report is descriptive and
+  non-executable (L1 last trade); it is not a production adoption. Tests cover
+  entropy grouping, the tercile output and date-cluster bootstrap.
+- Logit model-market blend evaluation in `benchmark_closed.py`
+  (`--blend-weights`): 157 closed events, 2026-10-04→11-08, max price age 30.
+  Nowcast Brier 0.2010 / log loss 0.4704 / RPS 0.1410; weight 0.5
+  **0.1801 / 0.3753 / 0.1141**, ECE 0.0147, top-1 0.8854; market
+  0.2562 / 0.4598 / 0.1471. The median-date split keeps 0.5 better than both
+  inputs on Brier/log loss/RPS. Walk-forward selection (only prior events,
+  min 30 history, Brier objective) is out of sample: n=125, blend Brier 0.1811,
+  log loss 0.3832, RPS 0.1187 vs same-target nowcast 0.1982/0.4675/0.1417 and
+  market 0.2576/0.4715/0.1530; ECE 0.0137 vs 0.0193/0.0061, top-1 0.8880 vs
+  0.8560/0.8000; 0.5 selected in 113/125 and 0.25 in 12. Grouping
+  (`--blend-group station|month`) shows station-level log loss/RPS wins in
+  5/5 and Brier wins in 3/5 (KDEN 0.2385 vs nowcast 0.2103; KMIA 0.0868 vs
+  0.0831); both months beat both inputs on Brier/log loss/RPS. It is **not
+  adopted**: the market ladder is L1 (normalized last trade) and
+  non-executable; historical L2 and fees/spread are absent, and the 2026
+  closed sample is not blind.
+- Rolling calibration-window support in both walk-forward evaluators:
+  `calibration_window` keeps dated pairs inside the last N days, excludes the
+  target date, and treats `--calibration-window-days=0` as the expanding
+  window. The current-label 3-model ablation (n=6,704) gave 365 d Brier 0.7341
+  vs 0.7345 expanding, log loss 1.5704 vs 1.5709 and ECE 0.0030 vs 0.0032, so
+  the default remains expanding and the option is not adopted. The existing
+  `epsilon=1e-6` clipping before renormalization is unchanged.
+- First settled forward score for 2026-11-10: 110 primary brackets, Brier
+  0.0188, top-1 0.900; only 15 **two-sided** market-quoted brackets, model Brier
+  0.1153 vs market 0.0959 (skill -0.2015). Most stored books are one-sided;
+  the NO book is complementary and cannot supply an independent mid. One
+  target, no edge. Persisted in
+  `artifacts/forward/forward-score-2026-11-11.json`.
+- Production-nowcast regime diagnostic: `benchmark_closed.py --nowcast-group
+  regime` groups the 157 closed nowcast events by market-entropy terciles
+  (q1=0.2365, q2=0.7784; n=53/52/52) with a date-cluster bootstrap. Mid:
+  nowcast Brier 0.1299 vs market 0.2906 (delta CI [-0.2541,-0.0657]) and
+  better log loss/RPS. High: Brier 0.4525 vs 0.4818 but CI includes zero
+  [-0.1223,+0.0627], with worse log loss/RPS. Low: 0.0241 vs 0.0010 (CI
+  [+0.0192,+0.0275]); market wins. The edge is mid-regime and not uniform;
+  exploratory, not a production claim. The later post-hoc 270-event expansion
+  with KBKF does not confirm low (Brier CI [-0.0065,+0.0353] includes zero) and
+  is not uniformly station-robust; the 157-event result remains the primary G2
+  diagnostic.
+  Tests cover the grouped output and bootstrap.
+- `scripts/forward_coverage.py` now reports `market_prices`, `book_quotes`,
+  `books_missing`, `books_one_sided` and `books_two_sided` per target without
+  reading labels or computing metrics. On 2026-11-10 (all 18 runs): 1,012
+  predictions, 762 market prices, 416 book quotes, 121 missing books, 475
+  one-sided and 416 two-sided; only two-sided books can produce a mid.
+- `scripts/forward_microstructure.py` reports the L2 book at each station's
+  forward decision cutoff: visible depth, raw depth at the limit, per-level
+  100-share fill, and policy capacity (10%/25% of visible depth capped by depth
+  within 2 ticks of mid) under the tick-floored `probability_lcb` limit.
+  `paper_fill_asks` now retains its per-level fills for audit. First 2026-11-10
+  highest run: 55/55 fresh books, one raw-depth bracket (KSEA `54-55°F`, 234.84
+  shares at limit) but **0 deployable capacity** because mid 0.412 and no asks
+  within 2 ticks of mid; no missing/stale. The `lowest` audit remains stale at
+  cutoff.
 - Unified `polyweather.target` for the complete paper/shadow automation, with
   `make status`, `make stop` and `make restart`; all units are `PartOf` the
   target so the control plane can be managed as one group.
@@ -20,8 +229,65 @@ changes the forward lock.
 - The installer migrates legacy per-unit boot symlinks to the target and
   restarts the target so changed unit files apply on upgrades.
 
+### Changed
+
+- NautilusTrader is pinned to `2.0.0rc9` (released 2026-11-10), verified with
+  the full test suite, the v1 weather loader, a v2 canary loader and the WSS
+  smoke. rc9 adds Polymarket Protocol V2 data/execution/resolution and fixes
+  binary-option expiry replay, stale matching-engine instruments, IOC/FOK
+  resting orders and L1 slippage limits. V2 is now supported across slug
+  parsing, discovery, catalog, WSS/book collection, storage and metadata
+  audits; the native loader selects the correct V2 position ID. Execution
+  remains v1-gated only because current V2 CLOB books are empty, not because
+  the application rejects V2.
+- The collector loop now runs `collect.py --kind both` every 240 s on a fixed
+  cadence, so `lowest` L2 books are captured on the same schedule as `highest`
+  instead of only during the 12:00 shadow cycle. The cadence is anchored to the
+  previous due time, so a ~12 s collection no longer pushes the next run past
+  the 300 s freshness limit; overruns skip the missed slot instead of bursting.
+  After restarting the daemon, live cycles started at 16:05:40 and 16:09:40
+  local (exactly 240 s apart), each with 110 books (55 highest + 55 lowest) and
+  0 failures. Cutoff validation is still pending.
+- `OrderPolicy` now enforces actionable capacity in `plan_buy_order`: quantity
+  is capped to `max_depth_fraction` (default 10%) of visible depth and to depth
+  within `max_impact_ticks` (default 2) of mid, then must still meet
+  `min_order_size`. Production callers pass `best_bid`; shadow and preflight
+  config hashes include the policy. Shadow logic is now `logic_version=3` and
+  preflight `logic_version=5`. The 2026-11-10 KSEA raw-depth bracket (228-tick
+  spread) would be rejected.
+- `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/MODEL_CARD.md` and
+  `README.md` document the first forward score and the capacity policy.
+
 ### Fixed
 
+- During the v1→v2 overlap, `select_preferred_catalogs` now keeps exactly one
+  ladder per station/date/statistic. V1 remains the fallback until V2 covers at
+  least 25% of its markets with open two-sided Gamma books (minimum two); then
+  the protocol with more two-sided markets wins, with `liquidityNum` as the
+  tiebreak. A V2-only ladder is always accepted, and a single seeded V2
+  bracket cannot displace V1. `predict_brackets`, `benchmark_closed` and
+  `audit_settlement_alignment` consume it. Live check 2026-11-12: the shortlist
+  inference went from **12 to 10** catalogs, removing the duplicate KMIA v1/v2
+  highest and lowest ladders. Historical selector impact is nil in the known
+  windows: all 180 (Oct 4→Nov 8) and all 275 (Sep 15→Nov 8) closed highest
+  catalogs are v1, so the 180/180 and 275/275 audits and the 180-event
+  benchmark are unchanged.
+- `observed_so_far_f` now enforces the point-in-time window
+  (`local_day_start <= observed_at_utc < local_cutoff`) in the feature layer,
+  not only in the storage query. A cache/store returning a later METAR can no
+  longer leak the settlement outcome into the nowcast; regression test covers
+  a report exactly at and after the cutoff and one from the previous day.
+- `shadow_fills` no longer treats a one-sided floor-price ask as executable
+  liquidity: at `book_observed_at` it now requires a two-sided uncrossed YES
+  book plus point-in-time `accepting_orders=true`/`closed=false` (optional
+  `--max-spread-cents`). It validates positive best-level sizes, and the
+  summary now reports `decisions`/`executable_books` instead of the misleading
+  `books=len(decisions)`. The 2026-11-11 run-328 100-share @0.001 “BUY” was a
+  one-sided phantom; the corrected 110-row audit has 85 one-sided rejections,
+  25 `no_fill` and **0 BUY**.
+- `forward_microstructure` now reports a station cutoff in the future as
+  `future_cutoff` and consumes no book for it, instead of loading the latest
+  current book and treating its negative age as usable.
 - Timer units no longer `Requires=` their services, which made every service
   run immediately when the target started instead of waiting for its schedule.
 - Labels refresh after each US regional day close (06:15/07:15/08:15 UTC) with

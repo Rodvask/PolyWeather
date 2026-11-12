@@ -2,16 +2,33 @@
 
 > Closing date: 2026-11-10. Primary sources consulted live (Gamma, CLOB, Polymarket docs, NautilusTrader, PyPI/GitHub, Open-Meteo, Aviation Weather, IEM, HKO) and public literature. Where a data point is an inference, it is marked **[INFERENCE]**.
 
+> **Update 2026-11-12 — NautilusTrader `2.0.0rc9` and Polymarket Protocol V2.**
+> `2.0.0rc9` was released on 2026-11-10; it is the latest v2 pre-release and the
+> project now pins it. Verified locally: the full pytest suite passes, the native
+> loader loads a v1 weather market, the same loader loads a v2 canary weather
+> market, and the WSS dry-run/live smoke complete. Stable is still `1.231.0`;
+> there is no stable 2.0. The material change is Polymarket Protocol V2 support.
+> Polymarket's rollout starts **2026-11-23 08:30 ET** with NYC highest, Warsaw
+> highest and Munich lowest; **2026-11-24** moves the remaining weather markets.
+> Existing CTF v1 markets keep their contracts. The application layer is now
+> dual-read: `parse_weather_event_slug` accepts `polyv2-...` (including
+> `atomic`), Gamma parses `positionIds`/`version`/`feeSchedule`/`resolutionStatus`,
+> discovery queries both protocol versions, and catalog/WSS/book collection and
+> storage select the version-specific outcome ID. Live audit 2026-11-12:
+> 206 current/future events / 2,267 markets (1,903 v1 + 364 v2), 0 ladder or
+> metadata anomalies. V2 current CLOB books are empty (`bids=[]`, `asks=[]`),
+> so executable liquidity remains v1 until Polymarket seeds V2.
+
 ## 1. Summary of findings
 
-1. **Polymarket.com daily temperature markets are CTF v1.** Gamma and CLOB return `version: "v1"` for the London/NYC events of 9-Nov-2026. The native NautilusTrader adapter filters by `version`; `marketProtocol: null` is another field and does **not** prevent loading the instrument.
+1. **Polymarket.com daily temperature markets are transitioning from CTF v1 to Protocol v2.** At the 2026-11-10 probe, Gamma and CLOB returned `version: "v1"` for the London/NYC production events; v2 weather canaries already exist. Production V2 weather starts 2026-11-23 (NYC highest, Warsaw highest, Munich lowest) and the remaining weather markets follow on 2026-11-24. Existing v1 markets keep their contracts. The native NautilusTrader adapter is version-aware; `marketProtocol: null` is another field and does **not** prevent loading the instrument.
 2. **Settlement is not "the actual temperature".** Most Polymarket.com events settle on the **highest** or **lowest** of the **routine METAR** reports for the local day, excluding only the lines that start with SPECI (unlabeled lines count as routine). It uses the tenths from the `T` remark if present; otherwise, the integer from the body. Half-up rounding. If there is no data, the fallback is Weather Underground and, if that also fails, the lowest bracket. **The source/station is declared per event** in `resolutionSource`/description: Denver 2026-10-04→22 used NOAA KBKF, not AWC KDEN. It is a different statistic from the one used by Kalshi (CLI), Weather Underground or public forecasts.
 3. **Polymarket US is another product.** It settles with the NWS Daily Climate Report (CLI), in local standard time, for 5 cities. The Polymarket.com parser cannot be reused.
 4. **Fees could not be confirmed from Gamma in the probe:** `fees` came back empty/null in 2,068 current markets. CLOB exposes `maker_base_fee`/`taker_base_fee` (1000 in the London market consulted), but the exact semantics must be validated with a real fill. The documented formula remains `0.05 × C × p × (1-p)`; one must not assume the fee is zero just because Gamma does not return it.
 5. **The market is larger than the first page suggested:** with full pagination, the 2026-11-10 probe returns **226 active events** (188 current/future), **2,486 brackets** (2,068 current/future), **~$501k in 24 h volume** and **~$3.8M in liquidity** across current/future events. These are lower bounds: `volume24hr` is missing in several markets. Gamma's first page only returns 100 events; confusing it with the full universe was a corrected mistake.
 6. **The tag listing is not complete:** `GET /events?tag_slug=weather` can omit valid events (Nov 10/11 appear by `slug` but not on the first page of the tag). Discovery must paginate and, for target cities/dates, try canonical slugs `highest|lowest-temperature-in-{city}-on-{month}-{day}-{year}`.
 7. **Public evidence suggests the market is hard to beat.** On Kalshi, the mid beat a calibrated EMOS on Brier/log loss/RPS over 7,658 events; a taker backtest with that model lost −6.0% ROI. The edge must be specific (settlement, intraday, microstructure), not generic.
-8. **NautilusTrader:** latest v2 = `2.0.0rc8` (pre-release, 2026-10-29); latest stable = `1.231.0`. The plan pins the exact RC, not "latest". The Polymarket adapter is native and supports data, execution, reconciliation and position ops (split/merge/redeem) for CTF v1/v2. Settlement does not redeem automatically: redemption is an explicit `PolymarketPositionClient` operation (Deposit Wallet). It does not bring weather data.
+8. **NautilusTrader:** latest v2 = `2.0.0rc9` (pre-release, 2026-11-10); latest stable = `1.231.0`. The plan pins the exact RC, not "latest". rc9 adds Polymarket Protocol V2 market data, execution, reporting and resolution, plus V2 split/merge/redeem. The adapter supports data, execution, reconciliation and position ops for CTF v1/v2. Settlement does not redeem automatically: redemption is an explicit `PolymarketPositionClient` operation (Deposit Wallet). It does not bring weather data. **The app layer must still be made v2-aware; see the 2026-11-12 update above.**
 9. **Historical market data is scarce:** prices at coarse granularity and no historical L2. For a serious backtest one must collect books forward and use a conservative spread model for the past.
 
 ## 2. Polymarket: surfaces and mechanics
@@ -193,13 +210,14 @@ The official FAQ:
 
 | Version | Status | Date | Notes |
 |---|---|---|---|
-| `2.0.0rc8` | Pre-release | 2026-10-29 | Latest v2 on PyPI/GitHub; Rust-native core |
+| `2.0.0rc9` | Pre-release | 2026-11-10 | Latest v2 on PyPI/GitHub; Polymarket Protocol V2; Python 3.15 |
+| `2.0.0rc8` | Pre-release | 2026-10-29 | Previous pin; Rust-native core |
 | `2.0.0rc7` | Pre-release | 2026-10-15 | — |
 | `2.0.0rc6` | Pre-release | 2026-10-05 | — |
 | `1.231.0` | Stable | 2026-08-02 | Latest stable; Python ≥3.12,<3.15 |
 
-- There is no stable `2.0.0` as of 2026-11-10.
-- The plan pins `nautilus_trader==2.0.0rc8`; it does not use `latest`.
+- There is no stable `2.0.0` as of 2026-11-12.
+- The plan pins `nautilus_trader==2.0.0rc9`; it does not use `latest`.
 - If the smoke test/Gate 0 fails, fallback: `1.231.0` (verifying the adapter) or a thin execution layer with `polymarket-client` + Nautilus backtest.
 
 ### 3.2 Polymarket adapter
@@ -208,7 +226,7 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 
 - Native integration for Polymarket CLOB, in Rust and Python.
 - Instruments: **BinaryOption**.
-- Classes exported in `2.0.0rc8`: `PolymarketDataClientConfig`, `PolymarketExecutionClientConfig`, `PolymarketDataClientFactory`, `PolymarketExecutionClientFactory`, `PolymarketInstrumentProviderConfig`, `PolymarketDataLoader`, `PolymarketFeeModel`, `PolymarketPositionClient`, `PolymarketSessionKeyClient`.
+- Classes exported in `2.0.0rc9`: `PolymarketDataClientConfig`, `PolymarketExecutionClientConfig`, `PolymarketDataClientFactory`, `PolymarketExecutionClientFactory`, `PolymarketInstrumentProviderConfig`, `PolymarketDataLoader`, `PolymarketFeeModel`, `PolymarketPositionClient`, `PolymarketSessionKeyClient`.
 - Data: L2 books (deltas), quotes, trades, resolution.
 - Execution: LIMIT/MARKET orders; GTC, GTD, FOK, IOC; `post_only`.
 - Auth: API key/secret/passphrase; USDC/pUSD allowance.
@@ -230,6 +248,21 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 - The in-house catalog mapped 188 current/future events and 2,068 brackets with 0 ladder errors; the native instrument was loaded for one London bracket.
 - Metadata audit 2026-11-10: 2,068/2,068 v1 markets, min size 5, tick 0.001/0.01, `negRisk=true`, `feesEnabled=true`, `makerBaseFee=takerBaseFee=1000`, `acceptingOrders=true`; 0 anomalies. `scripts/market_metadata.py`.
 - Spread/depth snapshot 2026-11-10: shortlist 5/5 with median spread ≤5¢ (LA 1.70¢, HOU 1.95¢, DEN 0.60¢, SEA 0.60¢, MIA 1.30¢); median top depth 49-191. It is a single cut, not a multi-day sample. `scripts/spread_report.py`.
+
+2026-11-12 probe with `2.0.0rc9` on a V2 canary market
+(`polyv2-highest-temperature-atomic-in-nyc-on-october-27-2026-52-53f`):
+
+- Gamma: `version: "v2"`, `positionIds` present, `conditionId` with the
+  per-bracket suffix, `feeSchedule` `{rate: 0.05, exponent: 1, takerOnly: true,
+  rebateRate: 0.25}`.
+- `PolymarketDataLoader.from_market_slug` returned a `BinaryOption` with
+  `market_version=v2`, `currency=pUSD`, `price_precision=4`,
+  `price_increment=0.0100`; `instrument.id` uses `{condition_id}-{token_id}`.
+- Our application now matches the adapter: the V2 slug parses, Gamma selects
+  `positionIds`, discovery uses `version=v2` for V2 slug lookup, and the native
+  loader returned the expected `market_version=v2` and position ID. Current V2
+  books are empty, so dual-read is complete for data/catalog but execution still
+  has no V2 liquidity to trade.
 
 **Risk:** it is an RC. The data client/WSS was validated on 2026-11-10 with the London market (quote 0.48/0.51 and managed book). The exec client, resolution, fees and redemption still need to be tested with a real market before building the strategy.
 
@@ -318,7 +351,7 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 - Require statistical and economic significance; do not optimize Brier in isolation.
 - Measure per station/region; the average can hide failures.
 - Correction audit: IEM brings `is_correction` (KDEN 325, KHOU 668, KLAX 623, KMIA 1,725, KSEA 100 over ~30k reports per station). When recomputing the partial maximum at 15:00 for 180 station-days, excluding corrections changed the value in only 2 (KHOU 2026-10-12, KDEN 2026-10-20). There is no historical `fetched_at` of publication, so a correction with a timestamp before the cutoff but published afterwards is still an unmeasurable residual leak; the economic benchmark does not correct it.
-- Settlement alignment: `scripts/audit_settlement_alignment.py --start 2026-10-04 --end 2026-11-08 --kinds highest` compared the 161 market winners against the METAR label value (the `bracket` field of `settlement_labels` is empty because the backfill did not have the ladder, which is why the winning bracket's range is compared): **161/161 match**, 0 mismatches, 19 Denver events excluded due to the KBKF station. This extends the 69/69 UMA validation (2-8 Nov) to the entire benchmark period.
+- Settlement alignment: `scripts/audit_settlement_alignment.py --start 2026-10-04 --end 2026-11-08 --kinds highest` compared the market winners against the METAR label value (the `bracket` field of `settlement_labels` is empty because the backfill did not have the ladder, which is why the winning bracket's range is compared). With KBKF now registered the original window is **180/180 match**, 0 mismatches; the historical pre-KBKF run was **161/161**, excluding 19 Denver events because KBKF was not in the registry. The 161-event benchmark headline is retained separately. This extends the 69/69 UMA validation (2-8 Nov) to the entire benchmark period.
 
 ## 6. Market data: availability and limits
 
@@ -379,6 +412,7 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 - Docs: [Prices History](https://docs.polymarket.com/developers/CLOB/prices-history)
 - Docs: [Data API](https://docs.polymarket.com/api-reference/data-api/overview)
 - Docs: [Polymarket US Weather FAQs](https://docs.polymarket.us/faqs/weather-faqs)
+- Docs: [Migrate to Protocol V2](https://docs.polymarket.com/migrate/polymarket-v2/overview)
 - Resolution/station guide: [wethr.net/market-resolution](https://wethr.net/market-resolution)
 
 ### NautilusTrader
@@ -390,6 +424,7 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 - Code: [Polymarket factories](https://github.com/nautechsystems/nautilus_trader/blob/master/nautilus_trader/adapters/polymarket/factories.py)
 - PyPI: [nautilus_trader](https://pypi.org/project/nautilus_trader/)
 - Releases: [GitHub releases](https://github.com/nautechsystems/nautilus_trader/releases)
+- Release: [NautilusTrader 2.0.0rc9](https://github.com/nautechsystems/nautilus_trader/releases/tag/v2.0.0rc9)
 
 ### Meteorology
 

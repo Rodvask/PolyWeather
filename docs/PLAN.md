@@ -67,9 +67,9 @@ PolyWeather is an event-driven system that:
 
 ### 3.3 NautilusTrader
 
-- Pinned version: `nautilus_trader==2.0.0rc8` (latest v2 on PyPI/GitHub as of 2026-10-29), Python ≥3.13,<3.15. **There is no stable 2.0 as of 2026-11-10**: the latest stable is `1.231.0`. The exact RC is pinned; "latest" is not used without a pin.
-- The Polymarket adapter is native, Rust + Python, for CTF **v1** and **v2**. The daily weather markets observed are `version: "v1"`, so the native adapter is viable.
-- Real classes verified in `2.0.0rc8`: `PolymarketDataClientConfig`, `PolymarketExecutionClientConfig`, `PolymarketDataClientFactory`, `PolymarketExecutionClientFactory`, `PolymarketInstrumentProviderConfig`, `PolymarketDataLoader`, `PolymarketFeeModel`. `PolymarketLiveDataClientFactory`/`PolymarketLiveExecClientFactory`/`PolymarketExecClientConfig` **do not exist** under those names.
+- Pinned version: `nautilus_trader==2.0.0rc9` (latest v2 on PyPI/GitHub as of 2026-11-10), Python ≥3.13,<3.15. **There is no stable 2.0 as of 2026-11-12**: the latest stable is `1.231.0`. The exact RC is pinned; "latest" is not used without a pin.
+- The Polymarket adapter is native, Rust + Python, for CTF **v1** and **v2**. Production weather markets were still `version: "v1"` on 2026-11-10, but Protocol V2 weather starts on 2026-11-23 (NYC/Warsaw/Munich) and the remaining weather markets on 2026-11-24. rc9 is V2-capable; the application now dual-reads v1/v2 across discovery, catalog, WSS/book collection and storage, with the native loader verified on a live V2 market. V2 books are still empty, so execution remains v1-gated until liquidity appears.
+- Real classes verified in `2.0.0rc9`: `PolymarketDataClientConfig`, `PolymarketExecutionClientConfig`, `PolymarketDataClientFactory`, `PolymarketExecutionClientFactory`, `PolymarketInstrumentProviderConfig`, `PolymarketDataLoader`, `PolymarketFeeModel`. `PolymarketLiveDataClientFactory`/`PolymarketLiveExecClientFactory`/`PolymarketExecClientConfig` **do not exist** under those names.
 - `PolymarketDataLoader.from_market_slug(slug)` is **async** and returns a loader; `loader.instrument` is a `BinaryOption` with `currency=pUSD`, `price_precision=4`, `size_precision=6`, `price_increment=0.001`. The `instrument.info` includes `market_version`, `event_id`, `token_id`, `condition_id`, `market_id`, `question_id`, `market_slug`.
 - The adapter supports data, execution, reconciliation, and position ops (split/merge/redeem) for CTF v1/v2; settlement **does not redeem automatically**: redemption is an explicit call to `PolymarketPositionClient` (Deposit Wallet). negRisk conversion/arbitrage is evaluated separately. It does not ship weather data; the model and the data are ours.
 - It is a release candidate: the version is pinned, the instrument is tested, and a thin execution fallback with the official SDK is available if a gate fails.
@@ -647,7 +647,7 @@ See [ROADMAP.md](ROADMAP.md). Summary:
 
 | ID | Decision | Phase | Criterion |
 |---|---|---|---|
-| D1 | Nautilus 2.0.0rc8 vs 1.231.0 | 0 | Smoke test; if RC fails, stable + fallback |
+| D1 | Nautilus 2.0.0rc9 vs 1.231.0 | 0 | Smoke test; if RC fails, stable + fallback |
 | D2 | EMOS vs GBM vs hybrid | 2 | Walk-forward CRPS/Brier |
 | D3 | 5 US as data baseline; international in G3 | 1-2 | 30d volume, international METAR backfill, complexity; London/HK are candidates by volume |
 | D4 | Maker-first vs selective taker | 3 | Fill/markout simulation |
