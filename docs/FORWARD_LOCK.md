@@ -38,8 +38,11 @@ after holdout outcomes appear; `--force` exists only to correct the lock before
 that date.
 
 For automation, `evaluate_predictions --json` returns an object with `status`,
-per-run metrics, aggregates and discard counters; it does not print additional
-text. `status=no_settled_predictions` means that no persisted prediction of the
+per-run metrics (including `calibration_slope`), aggregates, per-aggregate
+10-bin `reliability`, and discard counters; it does not print additional text.
+A single outcome class leaves `calibration_slope` as `null`; near-separation can
+produce a very large finite slope, so read it with the reliability table.
+`status=no_settled_predictions` means that no persisted prediction of the
 target has yet been joined to a settled label; it does not imply an evaluator
 failure.
 

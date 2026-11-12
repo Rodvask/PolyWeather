@@ -12,6 +12,15 @@ changes the forward lock.
 
 ### Added
 
+- Forward scoring now reports **probability calibration slope** and **10-bin
+  reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py
+  --aggregate` includes the bins in `--json`; `--reliability` prints the table
+  (`mean_probability` vs `observed_rate`). A single outcome class yields
+  `null`, not a fake zero; a near-separated fit can return a very large finite
+  slope, so the bins are the companion diagnostic. First reserved target
+  (2026-11-10, primary nowcast, 110 brackets): slope **0.8838**, 98/110
+  brackets in `[0, 0.1)` with mean 0.0065 vs observed 0.0102. This is one
+  target and does not clear G2.
 - One-command Docker Compose deployment: a single supervised `app` container
   (collector, WSS, shadow scheduler and an in-container `supercronic` timer)
   plus Postgres. The entrypoint applies migrations before starting supervisord,

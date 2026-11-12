@@ -276,7 +276,7 @@ edge.
 
 The first reserved target, 2026-11-10, now has settled labels: 5 stations,
 110 brackets, 22 per station. The primary nowcast scores Brier **0.0188**,
-log loss **0.0694**, ECE **0.0190**, top-1 **0.900**. The market comparison is
+log loss **0.0694**, ECE **0.0190**, calibration slope **0.8838**, top-1 **0.900**. The 10-bin reliability table is in the scorer's aggregate JSON; on this target 98/110 brackets are in `[0, 0.1)` with mean probability 0.0065 and observed rate 0.0102. The slope is inside `[0.85, 1.15]` for this single target but cannot clear G2 alone. The market comparison is
 much smaller: only **15 brackets** have a timestamped cutoff book quote. On
 that subset the model Brier is **0.1153** versus market **0.0959**, for a Brier
 skill of **-0.2015** (the model is worse). The secondary ensemble refresh has

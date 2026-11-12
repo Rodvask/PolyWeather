@@ -10,6 +10,7 @@ from datetime import date, datetime
 from statistics import mean
 
 from polyweather.models.baseline import expected_calibration_error
+from polyweather.models.calibrate import calibration_slope
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +22,54 @@ class ScoredBracket:
     market_price: float | None = None
     market_source: str | None = None
     market_observed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReliabilityBin:
+    """Observed frequency versus predicted probability for one bin."""
+
+    lower: float
+    upper: float
+    count: int
+    mean_probability: float
+    observed_rate: float
+
+
+def reliability_bins(
+    rows: Iterable[ScoredBracket],
+    *,
+    bins: int = 10,
+) -> list[ReliabilityBin]:
+    """Return non-empty probability bins for a reliability diagram.
+
+    Bins are left-closed and right-open, matching
+    ``expected_calibration_error``. A well-calibrated model has
+    ``observed_rate`` close to ``mean_probability`` in every populated bin.
+    """
+    if bins < 1:
+        raise ValueError("bins must be positive")
+    counts = [0] * bins
+    probabilities = [0.0] * bins
+    outcomes = [0] * bins
+    for row in rows:
+        probability = float(row.probability)
+        if not 0.0 <= probability <= 1.0:
+            raise ValueError(f"probability out of range: {probability}")
+        index = min(int(probability * bins), bins - 1)
+        counts[index] += 1
+        probabilities[index] += probability
+        outcomes[index] += int(bool(row.outcome))
+    return [
+        ReliabilityBin(
+            lower=index / bins,
+            upper=(index + 1) / bins,
+            count=count,
+            mean_probability=probabilities[index] / count,
+            observed_rate=outcomes[index] / count,
+        )
+        for index, count in enumerate(counts)
+        if count
+    ]
 
 
 def _binary_log_loss(probability: float, outcome: bool, *, epsilon: float = 1e-9) -> float:
@@ -37,6 +86,7 @@ def summarize_predictions(rows: Iterable[ScoredBracket]) -> dict[str, float]:
             "brier": float("nan"),
             "logloss": float("nan"),
             "ece": float("nan"),
+            "calibration_slope": float("nan"),
             "top1": float("nan"),
             "n_market": 0.0,
             "model_brier_market": float("nan"),
@@ -83,11 +133,13 @@ def summarize_predictions(rows: Iterable[ScoredBracket]) -> dict[str, float]:
         market_logloss = float("nan")
         skill = float("nan")
 
+    slope = calibration_slope((row.probability, row.outcome) for row in items)
     return {
         "n": float(len(items)),
         "brier": mean((row.probability - float(row.outcome)) ** 2 for row in items),
         "logloss": mean(_binary_log_loss(row.probability, row.outcome) for row in items),
         "ece": expected_calibration_error((row.probability, row.outcome) for row in items),
+        "calibration_slope": float("nan") if slope is None else slope,
         "top1": top1_hits / top1_groups if top1_groups else float("nan"),
         "n_market": float(market_n),
         "model_brier_market": model_brier_market,

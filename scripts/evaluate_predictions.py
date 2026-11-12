@@ -7,6 +7,10 @@ for the same station/date/statistic. By default snapshots after 15:00 local
 (plus a 15-minute scheduler grace) are rejected, then only the latest remaining
 snapshot per ``(model_version, target_date, lead_days, station)`` is scored;
 ``--all-runs`` scores every eligible duplicate for audit.
+
+Metrics include Brier, log loss, ECE, calibration slope and top-1. With
+``--aggregate`` the JSON also carries 10-bin reliability; ``--reliability``
+prints that table. A single outcome class leaves the slope undefined.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from polyweather.domain.models import Bracket, BracketKind, Unit
 from polyweather.models.evaluation import FORWARD_TEST_START, station_decision_cutoff
 from polyweather.models.prediction_eval import (
     ScoredBracket,
+    reliability_bins,
     select_latest_runs,
     summarize_predictions,
 )
@@ -64,10 +69,15 @@ def _print_json(payload: dict[str, object]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False))
 
 
+def _fmt_value(value: float | None) -> str:
+    return "-" if value is None else f"{value:.4f}"
+
+
 def _format(metrics: dict[str, float]) -> str:
     return (
         f"n={int(metrics['n'])} brier={metrics['brier']:.4f} "
         f"logloss={metrics['logloss']:.4f} ece={metrics['ece']:.4f} "
+        f"slope={_fmt_value(metrics.get('calibration_slope'))} "
         f"top1={metrics['top1']:.3f} market_n={int(metrics['n_market'])} "
         f"model_brier_market={metrics['model_brier_market']:.4f} "
         f"market_brier={metrics['market_brier']:.4f} "
@@ -125,6 +135,17 @@ def main() -> int:
         help="also aggregate metrics by model version (primary/secondary)",
     )
     parser.add_argument(
+        "--reliability",
+        action="store_true",
+        help="print the reliability table for each aggregate version",
+    )
+    parser.add_argument(
+        "--reliability-bins",
+        type=int,
+        default=10,
+        help="number of calibration bins in JSON and --reliability (default: 10)",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="emit one machine-readable JSON report instead of text lines",
@@ -136,6 +157,10 @@ def main() -> int:
         parser.error("--decision-cutoff-hour must be in 0..23")
     if args.cutoff_grace_minutes < 0:
         parser.error("--cutoff-grace-minutes must be non-negative")
+    if args.reliability_bins < 1:
+        parser.error("--reliability-bins must be positive")
+    if args.reliability and not args.aggregate:
+        parser.error("--reliability requires --aggregate")
     lock = None
     if args.forward_lock is not None:
         if args.include_unregistered:
@@ -417,15 +442,36 @@ def main() -> int:
         for model_version in sorted(by_version):
             metrics = summarize_predictions(by_version[model_version])
             role = lock_roles.get(model_version, "-")
+            reliability = reliability_bins(
+                by_version[model_version],
+                bins=args.reliability_bins,
+            )
             aggregate_records.append(
                 {
                     "model_version": model_version,
                     "role": role,
                     "metrics": _clean_metrics(metrics),
+                    "reliability": [
+                        {
+                            "lower": item.lower,
+                            "upper": item.upper,
+                            "n": item.count,
+                            "mean_probability": item.mean_probability,
+                            "observed_rate": item.observed_rate,
+                        }
+                        for item in reliability
+                    ],
                 },
             )
             if not args.json:
                 print(f"aggregate version={model_version} role={role} {_format(metrics)}")
+                if args.reliability:
+                    print("  lower upper n mean_p observed")
+                    for item in reliability:
+                        print(
+                            f"  {item.lower:.2f} {item.upper:.2f} {item.count} "
+                            f"{item.mean_probability:.4f} {item.observed_rate:.4f}",
+                        )
     skipped = {
         "unit_mismatches": skipped_units,
         "incomplete_groups": skipped_groups,
