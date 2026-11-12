@@ -10,6 +10,8 @@ changes the forward lock.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-12
+
 ### Added
 
 - Capital-constrained walk-forward harness:
@@ -404,6 +406,7 @@ changes the forward lock.
 - The pre-registered forward test starts on 2026-11-10; its manifest is
   `docs/forward-lock.json`.
 
-[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.1.0
