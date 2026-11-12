@@ -19,7 +19,7 @@ changes the forward lock.
   imputing when the ladder is incomplete, stale, or non-positive. Default off;
   last-price OOS validation and executable costs are still missing. The
   diagnostic `--calibration-blend-weights` applies a fixed market blend after
-  calibration/shrinkage; beta+0.5+0.5 (n=176) gives Brier 0.1892 vs raw blend
+  calibration/shrinkage; beta+0.5+0.5 on the same 176 signals as the raw-blend in-sample pooled run gives Brier 0.1892 vs raw blend
   0.1907, log loss 0.3931 vs 0.3991, RPS 0.1214 vs 0.1211, ECE 0.0137 vs
   0.0158, top-1 0.8864 vs 0.8807. It is exploratory (weights selected on this
   sample), not promoted.

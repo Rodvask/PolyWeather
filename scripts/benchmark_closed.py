@@ -1380,7 +1380,7 @@ def _print_calibration_walk_forward(
                         (
                             target_date,
                             station,
-                            model,
+                            blend_base,
                             blended,
                             market,
                             outcome,
