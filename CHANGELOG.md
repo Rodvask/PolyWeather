@@ -15,6 +15,7 @@ changes the forward lock.
 - Admin now recovers from a stale post-deploy tab: a missing hashed route chunk
   triggers one reload against the new index, guarded by a 30-second timestamp so
   a persistent 404 falls through to the route error page instead of looping.
+
 ### Added
 
 - Healthcheck admin liveness: when `ADMIN_PASSWORD` is configured, the check

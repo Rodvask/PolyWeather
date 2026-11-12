@@ -11,7 +11,6 @@ const CHUNK_RELOAD_KEY = "polyweather:chunk-reload";
 const CHUNK_RELOAD_WINDOW_MS = 30_000;
 
 window.addEventListener("vite:preloadError", (event) => {
-  event.preventDefault();
   try {
     const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0);
     if (Number.isFinite(last) && Date.now() - last < CHUNK_RELOAD_WINDOW_MS) return;
@@ -19,6 +18,9 @@ window.addEventListener("vite:preloadError", (event) => {
   } catch {
     return;
   }
+  // Let the original import error reach the route boundary when the guard
+  // blocks the reload; suppress it only on the path that recovers.
+  event.preventDefault();
   window.location.reload();
 });
 
