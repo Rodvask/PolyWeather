@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -179,6 +179,8 @@ def _install_inference_fakes(
     monkeypatch: pytest.MonkeyPatch,
     calibration: CalibrationArtifact,
     catalog: _Catalog,
+    *,
+    market_blend_weight: float | None = None,
 ) -> None:
     model = _Model()
     components = [
@@ -223,25 +225,25 @@ def _install_inference_fakes(
         "select_preferred_catalogs",
         lambda catalogs: list(catalogs),
     )
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "predict_brackets.py",
-            "--target",
-            "2026-11-11",
-            "--lead",
-            "1",
-            "--as-of",
-            "2026-11-11T12:00:00Z",
-            "--station",
-            "KLAX",
-            "--champion",
-            "--champion-family",
-            ENSEMBLE_MODEL_FAMILY,
-            "--calibration-artifact",
-            "/tmp/cal.json",
-        ],
-    )
+    argv = [
+        "predict_brackets.py",
+        "--target",
+        "2026-11-11",
+        "--lead",
+        "1",
+        "--as-of",
+        "2026-11-11T12:00:00Z",
+        "--station",
+        "KLAX",
+        "--champion",
+        "--champion-family",
+        ENSEMBLE_MODEL_FAMILY,
+        "--calibration-artifact",
+        "/tmp/cal.json",
+    ]
+    if market_blend_weight is not None:
+        argv.extend(["--market-blend-weight", str(market_blend_weight)])
+    monkeypatch.setattr("sys.argv", argv)
 
 
 def test_champion_and_calibration_artifact_are_compatible(
@@ -309,3 +311,65 @@ def test_calibration_rejects_invalid_shrinkage(
     assert predict_brackets.main() == 1
     out = capsys.readouterr().out
     assert "calibration artifact shrinkage must be in [0, 1]" in out
+
+
+def test_market_blend_uses_complete_book_ladder(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    catalog = _Catalog()
+    for index, market in enumerate(catalog.markets):
+        market.yes_token = f"token-{index}"
+
+    class _QuotedStore(_Store):
+        def latest_book_quote(
+            self,
+            _token: str,
+            *,
+            as_of: object,
+        ) -> tuple[Decimal, Decimal, object] | None:
+            return Decimal("0.4"), Decimal("0.6"), as_of
+
+    _install_inference_fakes(
+        monkeypatch,
+        _calibration(),
+        catalog,
+        market_blend_weight=0.5,
+    )
+    monkeypatch.setattr(predict_brackets, "PostgresStore", _QuotedStore)
+
+    assert predict_brackets.main() == 0
+    out = capsys.readouterr().out
+    assert "market_blend=book weight=0.50" in out
+
+
+def test_book_market_ladder_normalizes_complete_quotes() -> None:
+    catalog = _Catalog()
+    for index, market in enumerate(catalog.markets):
+        market.yes_token = f"token-{index}"
+
+    class _StoreWithQuotes(_Store):
+        def latest_book_quote(
+            self,
+            token: str,
+            *,
+            as_of: object,
+        ) -> tuple[Decimal, Decimal, object] | None:
+            quotes = {
+                "token-0": (Decimal("0.6"), Decimal("0.8"), as_of),
+                "token-1": (Decimal("0.2"), Decimal("0.4"), as_of),
+            }
+            return quotes.get(token)
+
+    as_of = datetime(2026, 11, 11, 12, tzinfo=UTC)
+    ladder, reason = predict_brackets._book_market_ladder(
+        _StoreWithQuotes(""),
+        catalog,
+        as_of=as_of,
+        max_age_seconds=900,
+    )
+    assert reason == "book"
+    assert ladder is not None
+    assert sum(ladder.values()) == pytest.approx(1.0)
+    assert ladder["70-71°F"] == pytest.approx(0.7)
+    assert ladder["72-73°F"] == pytest.approx(0.3)

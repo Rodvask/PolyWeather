@@ -8,6 +8,7 @@ import os
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from polyweather.domain.catalog import build_catalogs, select_preferred_catalogs
 from polyweather.domain.models import SettlementStatistic
@@ -22,6 +23,7 @@ from polyweather.models.artifacts import (
     resolve_artifact_path,
 )
 from polyweather.models.baseline import EmpiricalResidualModel, NoResidualsError, fit_residuals
+from polyweather.models.calibrate import blend_logit_ladders
 from polyweather.models.calibration_artifacts import (
     CalibrationArtifact,
     apply_calibration,
@@ -62,6 +64,41 @@ def _parse_sources(value: str) -> tuple[str, ...]:
     if not sources:
         raise argparse.ArgumentTypeError("--nowcast-sources needs at least one source")
     return sources
+
+
+def _book_market_ladder(
+    store: PostgresStore,
+    catalog: Any,
+    *,
+    as_of: datetime,
+    max_age_seconds: float,
+) -> tuple[dict[str, float] | None, str]:
+    """Build a complete fresh top-of-book mid ladder, or explain why not."""
+    prices: dict[str, float] = {}
+    markets = catalog.markets
+    for item in markets:
+        token = item.yes_token
+        if not token:
+            return None, "missing_token"
+        quote = store.latest_book_quote(token, as_of=as_of)
+        if quote is None or quote[0] is None or quote[1] is None:
+            return None, "missing_book"
+        if book_quote_is_stale(
+            observed_at=quote[2],
+            now=as_of,
+            max_age_seconds=max_age_seconds,
+        ):
+            return None, "stale_book"
+        mid = float((quote[0] + quote[1]) / Decimal(2))
+        if mid <= 0.0:
+            return None, "non_positive"
+        prices[item.bracket.label] = mid
+    if not prices or len(prices) != len(markets):
+        return None, "incomplete_ladder"
+    total = sum(prices.values())
+    if total <= 0.0:
+        return None, "zero_sum"
+    return {label: price / total for label, price in prices.items()}, "book"
 
 
 def _forecast_c(
@@ -174,6 +211,15 @@ def main() -> int:
         type=Path,
         default=None,
         help="apply a registered probability-calibration layer over the base ladder",
+    )
+    parser.add_argument(
+        "--market-blend-weight",
+        type=float,
+        default=None,
+        help=(
+            "blend the calibrated ladder with a fresh full top-of-book mid "
+            "ladder in logit space (0=model, 1=market; default: off)"
+        ),
     )
     parser.add_argument(
         "--nowcast-sources",
@@ -759,6 +805,41 @@ def main() -> int:
                     calibration.calibrator,
                     shrinkage=calibration_shrinkage,
                 )
+            market_blend_info: dict[str, object] | None = None
+            market_blend_status = "off"
+            if args.market_blend_weight is not None:
+                market_ladder, reason = _book_market_ladder(
+                    store,
+                    catalog,
+                    as_of=as_of,
+                    max_age_seconds=args.max_book_age_seconds,
+                )
+                if market_ladder is None:
+                    market_blend_status = f"skip:{reason}"
+                else:
+                    blended = blend_logit_ladders(
+                        {label: value[0] for label, value in probabilities.items()},
+                        market_ladder,
+                        market_weight=args.market_blend_weight,
+                    )
+                    if blended is None:
+                        market_blend_status = "skip:label_mismatch"
+                    else:
+                        for label, (_point, lower, upper) in probabilities.items():
+                            blended_point = blended[label]
+                            probabilities[label] = (
+                                blended_point,
+                                min(lower, blended_point),
+                                max(upper, blended_point),
+                            )
+                        market_blend_info = {
+                            "weight": args.market_blend_weight,
+                            "source": "book_mid",
+                            "brackets": len(market_ladder),
+                        }
+                        market_blend_status = (
+                            f"book weight={args.market_blend_weight:.2f}"
+                        )
             features = {
                 "model": model_label,
                 "model_version": model_version,
@@ -786,6 +867,8 @@ def main() -> int:
             }
             if ensemble is not None:
                 features["components"] = component_features
+            if market_blend_info is not None:
+                features["market_blend"] = market_blend_info
             if nowcast_artifact is not None:
                 features["nowcast"] = component_features[0]
                 features["observation_sources"] = list(args.nowcast_sources)
@@ -819,7 +902,8 @@ def main() -> int:
             print(
                 f"\n{catalog.station.icao} {statistic.value} "
                 f"lead={lead} forecast={forecast_f:.1f}F "
-                f"gamma_sum={gamma_total:.2f} errors={list(catalog.errors)}",
+                f"gamma_sum={gamma_total:.2f} market_blend={market_blend_status} "
+                f"errors={list(catalog.errors)}",
             )
             for item in catalog.markets:
                 estimate = probabilities.get(item.bracket.label)

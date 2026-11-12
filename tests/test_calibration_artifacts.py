@@ -7,6 +7,7 @@ from polyweather.models.calibrate import (
     BetaCalibrator,
     IsotonicCalibrator,
     LadderTemperatureCalibrator,
+    blend_logit_ladders,
     shrink_probabilities,
 )
 from polyweather.models.calibration_artifacts import (
@@ -108,3 +109,11 @@ def test_apply_calibration_shrinkage_returns_raw_at_zero() -> None:
     for label, (point, lower, upper) in shrunk.items():
         assert point == pytest.approx(estimates[label][0])
         assert lower <= point <= upper
+
+
+def test_blend_logit_ladders_endpoints_and_mismatch() -> None:
+    model = {"low": 0.7, "high": 0.3}
+    market = {"low": 0.4, "high": 0.6}
+    assert blend_logit_ladders(model, market, market_weight=0.0) == pytest.approx(model)
+    assert blend_logit_ladders(model, market, market_weight=1.0) == pytest.approx(market)
+    assert blend_logit_ladders(model, {"other": 1.0}, market_weight=0.5) is None

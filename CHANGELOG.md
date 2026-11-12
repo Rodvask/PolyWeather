@@ -12,6 +12,12 @@ changes the forward lock.
 
 ### Added
 
+- Explicit market-blend inference. `predict_brackets.py --market-blend-weight W`
+  blends the calibrated ladder with a complete fresh top-of-book mid ladder in
+  logit space and renormalizes; it requires every bracket quote, respects
+  `--max-book-age-seconds`, and prints `market_blend=skip:<reason>` instead of
+  imputing when the ladder is incomplete, stale, or non-positive. Default off;
+  book-mid OOS validation and executable costs are still missing.
 - Probability-calibration artifacts for the ensemble route. `walk_forward_ensemble.py
   --artifact-out PATH --model-version V` writes and registers the final
   isotonic/beta calibrator with family `probability_calibration`; it refuses

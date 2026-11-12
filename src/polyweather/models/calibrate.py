@@ -336,6 +336,37 @@ def _sigmoid(value: float) -> float:
     return exponent / (1.0 + exponent)
 
 
+def _logit(probability: float) -> float:
+    clipped = min(max(float(probability), 1e-9), 1.0 - 1e-9)
+    return log(clipped / (1.0 - clipped))
+
+
+def blend_logit_ladders(
+    model_probabilities: Mapping[str, float],
+    market_probabilities: Mapping[str, float],
+    *,
+    market_weight: float,
+) -> dict[str, float] | None:
+    """Blend two complete ladders in logit space and renormalize."""
+    if not 0.0 <= market_weight <= 1.0:
+        raise ValueError("market_weight must be in [0, 1]")
+    if set(model_probabilities) != set(market_probabilities):
+        return None
+    if not model_probabilities:
+        return None
+    blended = {
+        label: _sigmoid(
+            (1.0 - market_weight) * _logit(probability)
+            + market_weight * _logit(market_probabilities[label])
+        )
+        for label, probability in model_probabilities.items()
+    }
+    total = sum(blended.values())
+    if total <= 0.0:
+        return None
+    return {label: probability / total for label, probability in blended.items()}
+
+
 def _solve3(
     matrix: list[list[float]],
     vector: list[float],
