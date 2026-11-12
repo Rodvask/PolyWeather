@@ -1,6 +1,9 @@
 #!/usr/bin/env python
-"""Check freshness and collector status from Postgres ``data_health``.
+"""Check data freshness, collector status, and local admin liveness.
 
+Freshness comes from Postgres ``data_health``. When ``ADMIN_PASSWORD`` is set,
+the check also probes the local admin ``/healthz``; override the target with
+``ADMIN_HEALTH_URL``/``--admin-url`` or skip it with ``--no-admin-check``.
 Exit codes: 0 healthy (or only warnings without --strict), 1 unhealthy, 2 DB,
 configuration, or webhook delivery error. The database read is read-only; the
 optional alert deduplication state is written under ``--alert-state``. This
