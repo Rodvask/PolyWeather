@@ -1266,15 +1266,16 @@ def _print_temperature(
         _print_temperature_groups(rows, label="split")
 
 
-def _print_isotonic_walk_forward(
+def _print_calibration_walk_forward(
     signals: list[BlendSignal],
     *,
     min_pairs: int,
+    method: str,
 ) -> dict[str, object] | None:
-    """Report PIT isotonic calibration fitted only on earlier closed events."""
+    """Report PIT calibration fitted only on earlier closed events."""
     print(
-        f"\nNOWCAST isotonic_walk_forward min_pairs={min_pairs} "
-        "market=normalized_last_trade",
+        f"\nNOWCAST calibration_walk_forward method={method} "
+        f"min_pairs={min_pairs} market=normalized_last_trade",
     )
     print("policy n brier logloss rps ece slope top1")
     by_date: dict[date, list[BlendSignal]] = {}
@@ -1288,11 +1289,12 @@ def _print_isotonic_walk_forward(
     prior_pairs: list[tuple[float, bool]] = []
     refits = 0
     for target_date in sorted(by_date):
-        calibrator = (
-            IsotonicCalibrator.fit(prior_pairs)
-            if len(prior_pairs) >= min_pairs
-            else None
-        )
+        if len(prior_pairs) < min_pairs:
+            calibrator = None
+        elif method == "beta":
+            calibrator = BetaCalibrator.fit(prior_pairs)
+        else:
+            calibrator = IsotonicCalibrator.fit(prior_pairs)
         if calibrator is not None:
             refits += 1
         for _, station, model, market, outcome, labels in by_date[target_date]:
@@ -1310,6 +1312,7 @@ def _print_isotonic_walk_forward(
                 for label, probability in model.items()
             )
     report: dict[str, object] = {
+        "method": method,
         "min_pairs": min_pairs,
         "refits": refits,
         "pairs": len(prior_pairs),
@@ -1646,7 +1649,10 @@ def main() -> int:
         "--calibration-method",
         choices=("isotonic", "beta"),
         default="isotonic",
-        help="calibration map for --calibration-artifact-out",
+        help=(
+            "calibration map for --calibration-artifact-out and "
+            "--nowcast-calibration-walk-forward"
+        ),
     )
     parser.add_argument(
         "--calibration-min-pairs",
@@ -2323,9 +2329,10 @@ def main() -> int:
                 min_history=args.temperature_min_history,
             )
         if args.nowcast_calibration_walk_forward and nowcast_signals:
-            nowcast_calibration_wf_report = _print_isotonic_walk_forward(
+            nowcast_calibration_wf_report = _print_calibration_walk_forward(
                 nowcast_signals,
                 min_pairs=args.calibration_min_pairs,
+                method=args.calibration_method,
             )
         if args.nowcast_group and nowcast_signals:
             _print_nowcast_group(args.nowcast_group, nowcast_signals)

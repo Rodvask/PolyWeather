@@ -43,9 +43,15 @@ changes the forward lock.
   smoke on KLAX 2026-11-10 calibrated 11 highest brackets and skipped
   lowest. Market-source artifacts without `kinds` are refused.
   `benchmark_closed --nowcast-calibration-walk-forward` adds a PIT OOS
-  diagnostic (26 refits, min 500 pairs, n=176): Brier 0.2134→0.2337, log
-  loss 0.4949→0.8436, RPS 0.1482→0.1591, ECE 0.0196→0.0099, top-1 0.8580.
-  The artifact is not promoted: ECE improves but log loss/Brier worsen. Ensemble calibration remains
+  diagnostic (26 refits, min 500 pairs, n=176, method selectable via
+  `--calibration-method`). Isotonic: Brier 0.2134→0.2337, log loss
+  0.4949→0.8436, RPS 0.1482→0.1591, ECE 0.0196→0.0099, top-1 0.8580.
+  Beta: Brier 0.2134→0.2143, log loss 0.4949→0.4814, RPS 0.1482→0.1475,
+  ECE 0.0196→0.0087, slope 1.4259→1.0193, top-1 0.8580. Neither is
+  promoted: beta improves log loss/RPS/ECE/slope but every delta CI includes
+  zero and Brier does not improve; the beta artifact
+  `calibration-beta-nowcast-market-2026-11-08-highest` (SHA `ac8ade34…`) is a
+  forward-shadow candidate only. Ensemble calibration remains
   synthetic-ladder based.
 - Forward scoring now reports **probability calibration slope** and **10-bin
   reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py
