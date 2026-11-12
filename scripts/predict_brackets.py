@@ -881,8 +881,9 @@ def main() -> int:
                 if market_blend_info is not None:
                     market_blend_applied += 1
                 else:
-                    market_blend_skips[market_blend_status] = (
-                        market_blend_skips.get(market_blend_status, 0) + 1
+                    reason = market_blend_status.removeprefix("skip:")
+                    market_blend_skips[reason] = (
+                        market_blend_skips.get(reason, 0) + 1
                     )
             features = {
                 "model": model_label,

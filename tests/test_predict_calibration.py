@@ -413,7 +413,7 @@ def test_market_blend_run_config_records_counts() -> None:
         weight=0.5,
         max_age_seconds=900,
         applied_ladders=2,
-        skip_reasons={"skip:stale_price": 1, "skip:missing_price": 3},
+        skip_reasons={"stale_price": 1, "missing_price": 3},
     )
     assert config == {
         "weight": 0.5,
@@ -422,7 +422,19 @@ def test_market_blend_run_config_records_counts() -> None:
         "applied_ladders": 2,
         "skipped_ladders": 4,
         "skip_reasons": {
-            "skip:missing_price": 3,
-            "skip:stale_price": 1,
+            "missing_price": 3,
+            "stale_price": 1,
         },
     }
+
+    all_skipped = predict_brackets._market_blend_run_config(
+        weight=0.5,
+        max_age_seconds=900,
+        applied_ladders=0,
+        skip_reasons={"stale_price": 2},
+    )
+    assert all_skipped["applied_ladders"] == 0
+    assert all_skipped["skipped_ladders"] == 2
+    assert all_skipped["skip_reasons"] == {"stale_price": 2}
+    assert all_skipped["weight"] == 0.5
+    assert all_skipped["max_age_seconds"] == 900
