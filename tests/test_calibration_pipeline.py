@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import date
 
 import pytest
 
@@ -107,3 +108,32 @@ def test_market_calibration_walk_forward_requires_nowcast(
     with pytest.raises(SystemExit) as exc:
         benchmark_closed.main()
     assert exc.value.code == 2
+
+
+def test_shrinkage_selection_uses_prior_score_and_raw_fallback() -> None:
+    def row(probability: float) -> tuple[object, ...]:
+        return (
+            date(2026, 1, 1),
+            "KLAX",
+            {"a": 0.5, "b": 0.5},
+            {"a": probability, "b": 1.0 - probability},
+            {"a": 0.5, "b": 0.5},
+            "a",
+            ("a", "b"),
+        )
+
+    rows = {0.0: [row(0.5)] * 30, 1.0: [row(0.9)] * 30}
+    selected = benchmark_closed._select_shrinkage(
+        rows,
+        min_events=30,
+        objective="brier",
+    )
+    assert selected == 1.0
+    assert (
+        benchmark_closed._select_shrinkage(
+            rows,
+            min_events=31,
+            objective="brier",
+        )
+        == 0.0
+    )

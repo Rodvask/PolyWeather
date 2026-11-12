@@ -1267,12 +1267,32 @@ def _print_temperature(
         _print_temperature_groups(rows, label="split")
 
 
+def _select_shrinkage(
+    rows_by_weight: dict[float, list[TemperatureRow]],
+    *,
+    min_events: int,
+    objective: str,
+) -> float:
+    """Choose the prior-only best shrinkage weight; raw is the fallback."""
+    candidates: list[tuple[float, float]] = []
+    for weight, rows in rows_by_weight.items():
+        if len(rows) < min_events:
+            continue
+        score = _temperature_scores(rows, policy_index=3)[objective]
+        if isfinite(score):
+            candidates.append((score, weight))
+    return min(candidates)[1] if candidates else 0.0
+
+
 def _print_calibration_walk_forward(
     signals: list[BlendSignal],
     *,
     min_pairs: int,
     method: str,
     shrinkages: tuple[float, ...] = (1.0,),
+    select: bool = False,
+    select_min_events: int = 30,
+    select_objective: str = "brier",
 ) -> dict[str, object] | None:
     """Report PIT calibration fitted only on earlier closed events."""
     print(
@@ -1293,6 +1313,8 @@ def _print_calibration_walk_forward(
     rows_by_weight: dict[float, list[TemperatureRow]] = {
         weight: [] for weight in shrinkages
     }
+    selected_rows: list[TemperatureRow] = []
+    selected_weights: list[float] = []
     prior_pairs: list[tuple[float, bool]] = []
     refits = 0
     for target_date in sorted(by_date):
@@ -1304,6 +1326,14 @@ def _print_calibration_walk_forward(
             calibrator = IsotonicCalibrator.fit(prior_pairs)
         if calibrator is not None:
             refits += 1
+        chosen = 0.0
+        if select:
+            chosen = _select_shrinkage(
+                rows_by_weight,
+                min_events=select_min_events,
+                objective=select_objective,
+            )
+            selected_weights.append(chosen)
         for _, station, model, market, outcome, labels in by_date[target_date]:
             calibrated = (
                 calibrate_probabilities(model, calibrator)
@@ -1313,6 +1343,23 @@ def _print_calibration_walk_forward(
             base_rows.append(
                 (target_date, station, model, model, market, outcome, labels),
             )
+            if select:
+                selected_probabilities = shrink_probabilities(
+                    calibrated,
+                    model,
+                    weight=chosen,
+                )
+                selected_rows.append(
+                    (
+                        target_date,
+                        station,
+                        model,
+                        selected_probabilities,
+                        market,
+                        outcome,
+                        labels,
+                    ),
+                )
             for weight in shrinkages:
                 probabilities = shrink_probabilities(
                     calibrated,
@@ -1401,6 +1448,47 @@ def _print_calibration_walk_forward(
             report.update(deltas)
     if len(shrinkages) > 1:
         report["weights"] = weight_reports
+    if select and selected_rows:
+        selected_scores = _temperature_scores(selected_rows, policy_index=3)
+        selected_report = {
+            key: value if isfinite(value) else None
+            for key, value in selected_scores.items()
+        }
+        report["selected"] = selected_report
+        print(
+            f"selected {len(selected_rows)} {selected_scores['brier']:.4f} "
+            f"{selected_scores['logloss']:.4f} {selected_scores['rps']:.4f} "
+            f"{selected_scores['ece']:.4f} {selected_scores['slope']:.4f} "
+            f"{selected_scores['top1']:.4f}",
+        )
+        deltas: dict[str, list[float]] = {}
+        for metric in ("brier", "logloss", "rps"):
+            low, high = _cluster_bootstrap_pair_delta(
+                [
+                    (
+                        row[0],
+                        (row[3], row[5], row[6]),
+                        (row[2], row[5], row[6]),
+                    )
+                    for row in selected_rows
+                ],
+                metric=metric,
+            )
+            deltas[f"{metric}_delta_ci95"] = [low, high]
+            print(
+                f"selected {metric}_delta_vs_base ci95=[{low:+.4f},{high:+.4f}]",
+            )
+        report["selected_deltas"] = deltas
+        counts = Counter(round(weight, 2) for weight in selected_weights)
+        report["selected_weights"] = {
+            f"{weight:.2f}": count for weight, count in sorted(counts.items())
+        }
+        print(
+            "selected_weights "
+            + ",".join(
+                f"{weight:.2f}:{count}" for weight, count in sorted(counts.items())
+            ),
+        )
     print(f"refits={refits} pairs={len(prior_pairs)}")
     return report
 def _print_walk_forward_blend(
@@ -1721,14 +1809,49 @@ def main() -> int:
         default=[1.0],
         help=(
             "blend calibrated ladder toward raw (0=raw, 1=calibrated); "
-            "diagnostic only, requires --nowcast-calibration-walk-forward"
+            "diagnostic or artifact weight"
         ),
+    )
+    parser.add_argument(
+        "--calibration-shrinkage-select",
+        action="store_true",
+        help=(
+            "choose the shrinkage weight on prior dates only before scoring "
+            "each date (requires multiple --calibration-shrinkage weights)"
+        ),
+    )
+    parser.add_argument(
+        "--calibration-shrinkage-min-events",
+        type=int,
+        default=30,
+        help="prior events required before shrinkage selection (default: 30)",
+    )
+    parser.add_argument(
+        "--calibration-shrinkage-objective",
+        choices=("brier", "logloss", "rps"),
+        default="brier",
+        help="prior-only objective for shrinkage selection (default: brier)",
     )
     args = parser.parse_args()
 
     shrinkages = tuple(dict.fromkeys(args.calibration_shrinkage))
     if any(not 0.0 <= weight <= 1.0 for weight in shrinkages):
         parser.error("--calibration-shrinkage weights must be in [0, 1]")
+    if args.calibration_shrinkage_select and not args.nowcast_calibration_walk_forward:
+        parser.error(
+            "--calibration-shrinkage-select requires "
+            "--nowcast-calibration-walk-forward",
+        )
+    if args.calibration_shrinkage_select and len(shrinkages) < 2:
+        parser.error(
+            "--calibration-shrinkage-select requires at least two weights",
+        )
+    if args.calibration_shrinkage_select and args.calibration_artifact_out is not None:
+        parser.error(
+            "--calibration-shrinkage-select is diagnostic; write one fixed weight",
+        )
+    if args.calibration_shrinkage_min_events < 1:
+        parser.error("--calibration-shrinkage-min-events must be positive")
     if len(shrinkages) > 1 and args.calibration_artifact_out is not None:
         parser.error(
             "--calibration-shrinkage accepts one weight when writing an artifact",
@@ -2420,6 +2543,9 @@ def main() -> int:
                 min_pairs=args.calibration_min_pairs,
                 method=args.calibration_method,
                 shrinkages=args.calibration_shrinkage,
+                select=args.calibration_shrinkage_select,
+                select_min_events=args.calibration_shrinkage_min_events,
+                select_objective=args.calibration_shrinkage_objective,
             )
         if args.nowcast_group and nowcast_signals:
             _print_nowcast_group(args.nowcast_group, nowcast_signals)
