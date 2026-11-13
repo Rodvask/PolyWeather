@@ -2,10 +2,11 @@
 """Report forward-test coverage without scoring the blind holdout.
 
 The forward lock starts at ``FORWARD_TEST_START``. This script counts persisted
-predictions, settled label keys, ensemble snapshots, and L2 books for targets
-on or after the lock. It also separates persisted market prices from the
-latest stored book sides: a one-sided book cannot produce a mid, and its NO
-book is complementary rather than an independent two-sided quote. It
+predictions, settled label keys that match a predicted station/statistic pair,
+ensemble snapshots, and L2 books for targets on or after the lock. It also
+separates persisted market prices from the latest stored book sides: a
+one-sided book cannot produce a mid, and its NO book is complementary rather
+than an independent two-sided quote. It
 deliberately never selects label values or computes Brier/log loss, so running
 it cannot leak holdout performance into model selection.
 """
@@ -65,13 +66,22 @@ def main() -> int:
         labels = dict(
             store.conn.execute(
                 """
-                SELECT date_local, count(DISTINCT (station_id, statistic))
-                FROM settlement_labels
-                WHERE date_local >= %s AND date_local <= %s
-                  AND source IN ('nws_cli', 'metar_routine')
-                GROUP BY date_local
+                SELECT l.date_local, count(DISTINCT (l.station_id, l.statistic))
+                FROM settlement_labels l
+                JOIN (
+                    SELECT DISTINCT r.target_date, p.station_id, p.statistic
+                    FROM prediction_runs r
+                    JOIN bracket_predictions p ON p.run_id = r.run_id
+                    WHERE r.target_date >= %s AND r.target_date <= %s
+                ) p
+                  ON p.target_date = l.date_local
+                 AND p.station_id = l.station_id
+                 AND p.statistic = l.statistic
+                WHERE l.date_local >= %s AND l.date_local <= %s
+                  AND l.source IN ('nws_cli', 'metar_routine')
+                GROUP BY l.date_local
                 """,
-                (args.start, args.end),
+                (args.start, args.end, args.start, args.end),
             ).fetchall(),
         )
         forecast = store.conn.execute(
