@@ -85,7 +85,9 @@ def main() -> int:
         rows = store.conn.execute(
             f"""
             WITH candidates AS (
-                SELECT d.decision_id, d.run_id, r.target_date, d.station_id,
+                SELECT d.decision_id, d.run_id,
+                       coalesce((d.config->>'logic_version')::int, 0) AS logic_version,
+                       r.target_date, d.station_id,
                        d.decision, d.outcome, d.fill_notional, d.fill_fee,
                        d.pnl, d.net_edge,
                        coalesce(
@@ -108,11 +110,11 @@ def main() -> int:
                 WHERE decision = 'BUY'
                 ORDER BY event_key, realized DESC, decision_id
             )
-            SELECT run_id, target_date, station_id, decision,
+            SELECT run_id, logic_version, target_date, station_id, decision,
                    outcome, fill_notional, fill_fee, pnl, net_edge
             FROM chosen
             UNION ALL
-            SELECT run_id, target_date, station_id, decision,
+            SELECT run_id, logic_version, target_date, station_id, decision,
                    outcome, fill_notional, fill_fee, pnl, net_edge
             FROM candidates
             WHERE decision <> 'BUY'
@@ -124,6 +126,7 @@ def main() -> int:
     report = summarize_shadow(
         ShadowReportRow(
             run_id=int(run_id),
+            logic_version=int(logic_version),
             target_date=target_date,
             station_id=str(station_id),
             decision=str(decision),
@@ -135,6 +138,7 @@ def main() -> int:
         )
         for (
             run_id,
+            logic_version,
             target_date,
             station_id,
             decision,
@@ -155,6 +159,8 @@ def main() -> int:
 
     print(f"shadow over target dates through {args.end}")
     print(_format(report["overall"]))
+    for version, summary in report["by_logic_version"].items():
+        print(f"  logic v{version} {_format(summary)}")
     for station, summary in report["by_station"].items():
         print(f"  {station:8} {_format(summary)}")
     for target, summary in report["by_target_date"].items():

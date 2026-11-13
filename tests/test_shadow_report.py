@@ -33,6 +33,7 @@ def _row(
 ) -> ShadowReportRow:
     return ShadowReportRow(
         run_id=1,
+        logic_version=4,
         target_date=target,
         station_id=station,
         decision=decision,
@@ -78,6 +79,31 @@ def test_loss_and_no_buys() -> None:
     assert summary["settled_buys"] == 0
     assert summary["roi"] == 0.0
     assert summary["pnl"] == 0.0
+
+
+def test_groups_by_logic_version() -> None:
+    rows = [
+        _row(),
+        _row(outcome=False, pnl="-10.5"),
+    ]
+    rows[1] = ShadowReportRow(
+        run_id=2,
+        logic_version=3,
+        target_date=rows[1].target_date,
+        station_id=rows[1].station_id,
+        decision=rows[1].decision,
+        outcome=rows[1].outcome,
+        fill_notional=rows[1].fill_notional,
+        fill_fee=rows[1].fill_fee,
+        pnl=rows[1].pnl,
+        net_edge=rows[1].net_edge,
+    )
+    report = summarize_shadow(rows)
+    versions = report["by_logic_version"]  # type: ignore[index]
+    assert set(versions) == {"3", "4"}
+    assert versions["4"]["wins"] == 1
+    assert versions["3"]["wins"] == 0
+    assert report["overall"]["decisions"] == 2  # type: ignore[index]
 
 
 def test_groups_by_station_and_date() -> None:

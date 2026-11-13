@@ -23,6 +23,7 @@ def shadow_report_path(target_date: date, root: Path) -> Path:
 @dataclass(frozen=True, slots=True)
 class ShadowReportRow:
     run_id: int
+    logic_version: int
     target_date: date
     station_id: str
     decision: str
@@ -75,11 +76,17 @@ def summarize_shadow(rows: Iterable[ShadowReportRow]) -> dict[str, object]:
     row_list = list(rows)
     by_station: dict[str, list[ShadowReportRow]] = defaultdict(list)
     by_date: dict[str, list[ShadowReportRow]] = defaultdict(list)
+    by_logic: dict[str, list[ShadowReportRow]] = defaultdict(list)
     for row in row_list:
         by_station[row.station_id].append(row)
         by_date[row.target_date.isoformat()].append(row)
+        by_logic[str(row.logic_version)].append(row)
     return {
         "overall": _summary(row_list),
+        "by_logic_version": {
+            version: _summary(group)
+            for version, group in sorted(by_logic.items(), key=lambda item: int(item[0]))
+        },
         "by_station": {station: _summary(group) for station, group in sorted(by_station.items())},
         "by_target_date": {target: _summary(group) for target, group in sorted(by_date.items())},
     }
