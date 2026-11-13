@@ -125,7 +125,7 @@ def _summarize_group(
         },
         "min_order_size": min_order_size,
         "min_order_books": sum(capacity >= min_order_size for capacity in capacities),
-        "book_gaps": _gap_summary(gaps),
+        "rest_book_gaps": _gap_summary(gaps),
     }
 
 

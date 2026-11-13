@@ -146,7 +146,7 @@ def _fmt(value: object, digits: int = 2) -> str:
 
 
 def _line(summary: dict[str, object]) -> str:
-    gaps = summary["book_gaps"]
+    gaps = summary["rest_book_gaps"]
     thresholds = summary["thresholds"]
     assert isinstance(gaps, dict)
     assert isinstance(thresholds, dict)
@@ -165,7 +165,7 @@ def _line(summary: dict[str, object]) -> str:
         f"top_depth p50={_fmt(summary['top_depth_p50'])} "
         f"p95={_fmt(summary['top_depth_p95'])} "
         f"levels_p50={_fmt(summary['levels_p50'], 1)} "
-        f"book_gap p50={_fmt(gaps['p50_s'])}s "
+        f"rest_book_gap p50={_fmt(gaps['p50_s'])}s "
         f"p95={_fmt(gaps['p95_s'])}s p99={_fmt(gaps['p99_s'])}s "
         f"max={_fmt(gaps['max_s'])}s >5s={gaps['gt_5s']} "
         f">120s={gaps['gt_120s']}"

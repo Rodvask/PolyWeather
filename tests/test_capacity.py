@@ -90,7 +90,7 @@ def test_capacity_summary_counts_thresholds_and_token_gaps() -> None:
     assert overall["levels_p50"] == pytest.approx(1.0)
     assert overall["thresholds"] == {"5": 3, "10": 3, "25": 2, "50": 1, "100": 1}
     assert overall["min_order_books"] == 3
-    gaps = overall["book_gaps"]
+    gaps = overall["rest_book_gaps"]
     assert gaps["n_gaps"] == 2
     assert gaps["p50_s"] == pytest.approx(60.0)
     assert gaps["p95_s"] == pytest.approx(120.0)
