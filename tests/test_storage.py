@@ -589,10 +589,10 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             assert store.settle_shadow_decisions([settlement]) == 1
             assert store.settle_shadow_decisions([settlement]) == 0
             assert store.conn.execute(
-                "SELECT outcome, pnl, settlement_label_id FROM shadow_decisions "
-                "WHERE decision_id = %s",
+                "SELECT outcome, pnl, settlement_label_id, settled_at "
+                "FROM shadow_decisions WHERE decision_id = %s",
                 (decision_id,),
-            ).fetchone() == (True, Decimal("46.859"), 123)
+            ).fetchone() == (True, Decimal("46.859"), 123, now)
             revised = ShadowSettlement(
                 decision_id=int(decision_id),
                 label_id=456,
@@ -603,10 +603,24 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             assert store.settle_shadow_decisions([revised]) == 1
             assert store.settle_shadow_decisions([revised]) == 0
             assert store.conn.execute(
-                "SELECT outcome, pnl, settlement_label_id FROM shadow_decisions "
-                "WHERE decision_id = %s",
+                "SELECT outcome, pnl, settlement_label_id, settled_at "
+                "FROM shadow_decisions WHERE decision_id = %s",
                 (decision_id,),
-            ).fetchone() == (False, Decimal("-3.141"), 456)
+            ).fetchone() == (False, Decimal("-3.141"), 456, now)
+            repaired_at = now + timedelta(hours=1)
+            repaired = ShadowSettlement(
+                decision_id=int(decision_id),
+                label_id=456,
+                outcome=False,
+                pnl=-3.141,
+                settled_at=repaired_at,
+            )
+            assert store.settle_shadow_decisions([repaired]) == 1
+            assert store.settle_shadow_decisions([repaired]) == 0
+            assert store.conn.execute(
+                "SELECT settled_at FROM shadow_decisions WHERE decision_id = %s",
+                (decision_id,),
+            ).fetchone() == (repaired_at,)
             positions, pnls = store.shadow_portfolio(
                 as_of=datetime(2031, 1, 2, 12, tzinfo=UTC),
                 run_id=run_id,

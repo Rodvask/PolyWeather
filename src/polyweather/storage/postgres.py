@@ -775,9 +775,10 @@ class PostgresStore:
     def settle_shadow_decisions(self, settlements: Iterable[ShadowSettlement]) -> int:
         """Set outcomes and P&L, or reconcile a revised settlement label.
 
-        The update is idempotent: an unchanged settlement (same outcome and
-        label id) writes nothing. A different label id or result updates the
-        row, so a CLI/METAR revision cannot leave stale paper P&L behind.
+        The update is idempotent: an unchanged settlement (same outcome,
+        label id and label availability time) writes nothing. A different
+        label id, result or timestamp updates the row, so a CLI/METAR revision
+        cannot leave stale paper P&L or a wall-clock timestamp behind.
         """
         settled = 0
         with self.conn.cursor() as cursor:
@@ -791,6 +792,7 @@ class PostgresStore:
                       AND (
                           outcome IS DISTINCT FROM %s
                           OR settlement_label_id IS DISTINCT FROM %s
+                          OR settled_at IS DISTINCT FROM %s
                       )
                     """,
                     (
@@ -801,6 +803,7 @@ class PostgresStore:
                         settlement.decision_id,
                         settlement.outcome,
                         settlement.label_id,
+                        settlement.settled_at,
                     ),
                 ).rowcount
         return settled
