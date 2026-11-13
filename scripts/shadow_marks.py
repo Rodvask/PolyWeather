@@ -16,7 +16,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from polyweather.domain.shadow import ShadowPosition
-from polyweather.ops.shadow_marks import summarize_shadow_marks
+from polyweather.ops.shadow_marks import (
+    mark_age_seconds,
+    mark_state,
+    summarize_shadow_marks,
+)
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -59,11 +63,16 @@ def _write_report(path: Path, report: dict[str, object]) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def _position_payload(position: ShadowPosition, as_of: datetime) -> dict[str, object]:
-    age = (
-        (as_of - position.mark_observed_at).total_seconds()
-        if position.mark_observed_at is not None
-        else None
+def _position_payload(
+    position: ShadowPosition,
+    as_of: datetime,
+    max_book_age_seconds: int,
+) -> dict[str, object]:
+    age = mark_age_seconds(position, as_of=as_of)
+    state = mark_state(
+        position,
+        as_of=as_of,
+        max_book_age_seconds=max_book_age_seconds,
     )
     return {
         "target_date": position.target_date.isoformat(),
@@ -82,6 +91,8 @@ def _position_payload(position: ShadowPosition, as_of: datetime) -> dict[str, ob
             else None
         ),
         "mark_age_seconds": age,
+        "mark_state": state,
+        "included": state == "fresh",
         "unrealized_pnl": position.unrealized_pnl,
     }
 
@@ -117,6 +128,8 @@ def main() -> int:
             "unpriced_positions": summary.unpriced_positions,
             "cost": summary.cost,
             "fees": summary.fees,
+            "marked_cost": summary.marked_cost,
+            "marked_fees": summary.marked_fees,
             "market_value": summary.market_value,
             "unrealized_pnl": summary.unrealized_pnl,
             "realized_pnl": summary.realized_pnl,
@@ -132,7 +145,8 @@ def main() -> int:
             ),
         },
         "positions": [
-            _position_payload(position, as_of) for position in positions
+            _position_payload(position, as_of, args.max_book_age_seconds)
+            for position in positions
         ],
     }
     if args.json_out is not None:
@@ -150,19 +164,19 @@ def main() -> int:
         f"marked={summary.marked_positions} stale={summary.stale_positions} "
         f"unpriced={summary.unpriced_positions} "
         f"cost={summary.cost:.4f} fees={summary.fees:.4f} "
+        f"marked_cost={summary.marked_cost:.4f} "
+        f"marked_fees={summary.marked_fees:.4f} "
         f"market_value={summary.market_value:.4f} "
         f"unrealized={summary.unrealized_pnl:.4f} "
         f"realized={summary.realized_pnl:.4f}"
     )
     for position in positions:
-        age = (
-            (as_of - position.mark_observed_at).total_seconds()
-            if position.mark_observed_at is not None
-            else None
+        age = mark_age_seconds(position, as_of=as_of)
+        state = mark_state(
+            position,
+            as_of=as_of,
+            max_book_age_seconds=args.max_book_age_seconds,
         )
-        state = "unpriced"
-        if age is not None:
-            state = "stale" if age > args.max_book_age_seconds else "fresh"
         mark = "-" if position.mark_bid is None else f"{position.mark_bid:.4f}"
         pnl = (
             "-"

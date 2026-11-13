@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from polyweather.domain.shadow import ShadowPnl, ShadowPosition
-from polyweather.ops.shadow_marks import summarize_shadow_marks
+from polyweather.ops.shadow_marks import mark_state, summarize_shadow_marks
 
 AS_OF = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
 
@@ -56,11 +56,44 @@ def test_summarize_marks_separates_fresh_stale_and_unpriced() -> None:
     assert summary.unpriced_positions == 1
     assert summary.cost == pytest.approx(60.0)
     assert summary.fees == pytest.approx(1.7)
+    assert summary.marked_cost == pytest.approx(30.0)
+    assert summary.marked_fees == pytest.approx(1.0)
     assert summary.market_value == pytest.approx(40.0)
     assert summary.unrealized_pnl == pytest.approx(9.0)
+    assert summary.market_value - summary.marked_cost - summary.marked_fees == pytest.approx(
+        summary.unrealized_pnl,
+    )
     assert summary.realized_pnl == pytest.approx(5.0)
     assert summary.oldest_mark == AS_OF - timedelta(seconds=7200)
     assert summary.newest_mark == AS_OF - timedelta(seconds=60)
+
+
+def test_mark_state_classifies_fresh_stale_and_unpriced() -> None:
+    fresh = _position(
+        notional=10.0,
+        fee=0.2,
+        shares=20.0,
+        mark_bid=0.4,
+        age_seconds=60,
+    )
+    stale = _position(
+        notional=10.0,
+        fee=0.2,
+        shares=20.0,
+        mark_bid=0.4,
+        age_seconds=7200,
+    )
+    unpriced = _position(
+        notional=10.0,
+        fee=0.2,
+        shares=20.0,
+        mark_bid=None,
+        age_seconds=None,
+    )
+
+    assert mark_state(fresh, as_of=AS_OF, max_book_age_seconds=3600) == "fresh"
+    assert mark_state(stale, as_of=AS_OF, max_book_age_seconds=3600) == "stale"
+    assert mark_state(unpriced, as_of=AS_OF, max_book_age_seconds=3600) == "unpriced"
 
 
 def test_missing_mark_is_not_zero() -> None:
