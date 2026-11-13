@@ -65,7 +65,7 @@ flowchart LR
 - [x] Implement discovery guard: accept `version in {"v1","v2"}` and reject unknown versions with no silent fallback.
 - [x] Verify metadata: `scripts/market_metadata.py` → 206 events/2,267 markets (1,903 v1 + 364 v2), 0 anomalies; min 5, tick 0.001/0.01, negRisk, feesEnabled and acceptingOrders; V2 has position IDs and a fee schedule. Real fee with a fill is still pending.
 - [ ] Confirm real fee and min size with a paper fill/order; `takerBaseFee=1000` is not enough to validate the formula. **Partial:** native `PolymarketFeeModel` validated offline with a taker order and Gamma fee schedule (`tests/test_nautilus_fee.py`): matches `0.05·C·p·(1-p)` in pUSD; real fill/reconciliation still missing.
-- [ ] Test paper order or data tester; verify how it reports resolution and redemption (`PolymarketPositionClient`/Deposit Wallet; not automatic).
+- [x] Paper order + resolution reporting (`scripts/paper_order_smoke.py`): live Polymarket data + Nautilus `SandboxExecutionClient` filled one IOC BUY of 5 shares at the best ask (2026-11-13: 5 @ 0.0100, commission 0.002470 pUSD, position opened). A recently closed v2 market reported `closed=true`, the winning `No` token and `resolutionSource`; `umaResolutionStatus` is null on v2. Redemption is **not** automatic: the balance stays in the Deposit Wallet until `PolymarketPositionClient.redeem_position(s)` is called explicitly. This validates the paper lifecycle, not a real fill/reconciliation or a real redemption.
 - [x] Implement `SettlementSpec` + METAR parser (T group, body, `M`, rounding half-up, local day, `statistic`).
 - [x] Implement °F/°C brackets and normalization; edge-case tests.
 - [x] Register 51 city slugs (50 METAR + HKO) + Polymarket US (see `STATIONS.md`).

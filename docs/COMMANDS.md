@@ -121,6 +121,7 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
   --spread-cents 5 --price-lag-sec 900 --nautilus
 .venv/bin/python scripts/reconcile_shadow_l2.py --all
 .venv/bin/python scripts/data_gap_report.py --hours 2 --warmup-minutes 10
+.venv/bin/python scripts/paper_order_smoke.py
 .venv/bin/python scripts/smoke_wss.py --seconds 20
 .venv/bin/python scripts/collect_wss.py --seconds 30
 .venv/bin/python scripts/collect_wss.py
