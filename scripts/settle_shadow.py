@@ -20,6 +20,7 @@ from decimal import Decimal
 
 from polyweather.domain.brackets import bracket_contains
 from polyweather.domain.models import Bracket, BracketKind, Unit
+from polyweather.domain.settlement import convert_temperature
 from polyweather.domain.shadow import (
     ShadowSettlement,
     shadow_pnl,
@@ -96,8 +97,8 @@ def main() -> int:
         outcomes_by_group: dict[tuple[int, str, str, str], list[tuple[int, bool]]] = defaultdict(
             list
         )
-        units_ok_by_group: dict[tuple[int, str, str, str], bool] = defaultdict(lambda: True)
-        skipped_units = 0
+        units_by_group: dict[tuple[int, str, str, str], set[Unit]] = defaultdict(set)
+        converted_units = 0
         for (
             prediction_id,
             run_id,
@@ -119,10 +120,6 @@ def main() -> int:
                 event_id or f"{station_id}:{statistic}",
             )
             outcomes_by_group.setdefault(group_key, [])
-            if bracket_unit != label_unit:
-                skipped_units += 1
-                units_ok_by_group[group_key] = False
-                continue
             bracket = Bracket(
                 label=bracket_label,
                 kind=BracketKind(bracket_kind),
@@ -130,13 +127,18 @@ def main() -> int:
                 high=bracket_high,
                 unit=Unit(bracket_unit),
             )
-            outcome = bracket_contains(bracket, Decimal(label_value))
+            units_by_group[group_key].add(bracket.unit)
+            label = Decimal(label_value)
+            if label_unit != bracket_unit:
+                label = convert_temperature(label, Unit(label_unit), bracket.unit)
+                converted_units += 1
+            outcome = bracket_contains(bracket, label)
             outcomes_by_group[group_key].append((int(prediction_id), outcome))
 
         valid_outcomes: dict[int, bool] = {}
         invalid_groups = 0
         for group_key, outcomes in outcomes_by_group.items():
-            if not units_ok_by_group[group_key]:
+            if len(units_by_group[group_key]) != 1:
                 invalid_groups += 1
                 continue
             group_outcomes = valid_group_outcomes(outcomes)
@@ -198,7 +200,7 @@ def main() -> int:
     print(
         f"shadow_rows={len(shadow_rows)} candidates={len(settlements)} "
         f"settled={settled} skipped_no_outcome={skipped_no_outcome} "
-        f"skipped_units={skipped_units} invalid_groups={invalid_groups} "
+        f"converted_units={converted_units} invalid_groups={invalid_groups} "
         f"buys={buys} wins={wins_text} notional={notional:.4f} "
         f"fee={fee:.4f} pnl={pnl:.4f} roi={roi:.2%}" + (" dry_run=1" if args.dry_run else ""),
     )

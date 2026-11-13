@@ -21,6 +21,7 @@ from decimal import Decimal
 from polyweather.data.clob import OrderBook
 from polyweather.domain.brackets import bracket_contains
 from polyweather.domain.models import Bracket, Unit
+from polyweather.domain.settlement import convert_temperature
 from polyweather.domain.shadow import shadow_pnl
 from polyweather.execution import OrderPolicy, execute_paper, plan_buy_order
 
@@ -72,9 +73,11 @@ def replay_counterfactual(
 ) -> dict[str, dict[str, float | int]]:
     """Return per-version execution economics from settled predictions.
 
-    A ladder is usable only when every bracket has a label in the same unit and
-    exactly one bracket wins. A missing label or a unit mismatch discards the
-    whole event, matching the probabilistic report's fail-closed rule.
+    A ladder is usable only when every bracket has a label, all brackets share
+    one unit, and exactly one bracket wins. A label in the other unit is
+    converted to the bracket unit; a missing label or a mixed-unit ladder
+    discards the whole event, matching the probabilistic report's fail-closed
+    rule.
 
     ``n_decisions`` counts brackets with a fresh point-in-time book;
     ``n_orders`` counts executable candidates above ``policy.min_edge``;
@@ -92,15 +95,19 @@ def replay_counterfactual(
 
     economics: dict[str, dict[str, float | int]] = {}
     for (model_version, _run_id, _event_key_value), group in groups.items():
-        if any(
-            row.label_value is None
-            or row.label_unit is None
-            or row.label_unit != row.bracket.unit
-            for row in group
-        ):
+        if any(row.label_value is None or row.label_unit is None for row in group):
+            continue
+        if len({row.bracket.unit for row in group}) != 1:
             continue
         outcomes = [
-            bracket_contains(row.bracket, row.label_value)
+            bracket_contains(
+                row.bracket,
+                convert_temperature(
+                    row.label_value,
+                    row.label_unit,
+                    row.bracket.unit,
+                ),
+            )
             for row in group
             if row.label_value is not None
         ]

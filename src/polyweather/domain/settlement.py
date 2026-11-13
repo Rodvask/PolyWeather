@@ -180,6 +180,22 @@ def temperature_for_unit(value_c: Decimal, unit: Unit) -> Decimal:
     return convert_c_to_f(value_c) if unit is Unit.F else value_c
 
 
+def convert_temperature(value: Decimal, from_unit: Unit, to_unit: Unit) -> Decimal:
+    """Convert a temperature between C and F without rounding.
+
+    Settlement labels can be reported in a different unit than the market
+    ladder. Conversion is exact; the bracket test remains half-open on the
+    market's own unit boundaries.
+    """
+    if from_unit is to_unit:
+        return value
+    if from_unit is Unit.C and to_unit is Unit.F:
+        return convert_c_to_f(value)
+    if from_unit is Unit.F and to_unit is Unit.C:
+        return (value - Decimal(32)) * Decimal(5) / Decimal(9)
+    raise ValueError(f"unsupported temperature conversion: {from_unit!r} -> {to_unit!r}")
+
+
 def round_half_up(value: Decimal) -> Decimal:
     """Round to the nearest integer, with .5 going toward +infinity.
 

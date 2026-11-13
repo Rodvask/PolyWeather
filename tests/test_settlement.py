@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from polyweather.domain.brackets import assign_bracket, parse_bracket_label
+from polyweather.domain.brackets import assign_bracket, bracket_contains, parse_bracket_label
 from polyweather.domain.models import (
     MetarObservation,
     ReportType,
@@ -18,6 +18,7 @@ from polyweather.domain.models import (
 )
 from polyweather.domain.settlement import (
     convert_c_to_f,
+    convert_temperature,
     day_bounds_utc,
     metar_utc_datetime,
     parse_metar,
@@ -95,6 +96,21 @@ def test_temperature_conversion() -> None:
     assert convert_c_to_f(Decimal("18.3")) == Decimal("64.94")
     assert temperature_for_unit(Decimal("18.3"), Unit.F) == Decimal("64.94")
     assert temperature_for_unit(Decimal("18.3"), Unit.C) == Decimal("18.3")
+    assert convert_temperature(Decimal("12.8"), Unit.C, Unit.F) == Decimal("55.04")
+    assert convert_temperature(Decimal("55.04"), Unit.F, Unit.C) == Decimal("12.8")
+    assert convert_temperature(Decimal("12.8"), Unit.C, Unit.C) == Decimal("12.8")
+
+
+def test_fahrenheit_bracket_accepts_celsius_settlement_label() -> None:
+    bracket = parse_bracket_label("55°F or below")
+    assert bracket_contains(
+        bracket,
+        convert_temperature(Decimal("12.8"), Unit.C, Unit.F),
+    )
+    assert not bracket_contains(
+        bracket,
+        convert_temperature(Decimal("13.1"), Unit.C, Unit.F),
+    )
 
 
 def test_metar_datetime_uses_local_day() -> None:

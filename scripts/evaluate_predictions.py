@@ -26,6 +26,7 @@ from pathlib import Path
 
 from polyweather.domain.brackets import bracket_contains
 from polyweather.domain.models import Bracket, BracketKind, Unit
+from polyweather.domain.settlement import convert_temperature
 from polyweather.models.evaluation import FORWARD_TEST_START, station_decision_cutoff
 from polyweather.models.prediction_eval import (
     ScoredBracket,
@@ -296,7 +297,7 @@ def main() -> int:
                     "end": args.end.isoformat(),
                     "runs": [],
                     "aggregate": [],
-                    "skipped": {"unit_mismatches": 0, "incomplete_groups": 0},
+                    "skipped": {"unit_mismatches": 0, "converted_units": 0, "incomplete_groups": 0},
                 },
             )
         else:
@@ -321,7 +322,8 @@ def main() -> int:
 
     run_meta: dict[int, tuple[date, str, str, int]] = {}
     groups: dict[tuple[int, str, str, str], list[ScoredBracket]] = defaultdict(list)
-    skipped_units = 0
+    converted_units = 0
+    units_by_group: dict[tuple[int, str, str, str], set[Unit]] = defaultdict(set)
     for row in rows:
         (
             run_id,
@@ -345,9 +347,6 @@ def main() -> int:
             label_value,
             label_unit,
         ) = row
-        if bracket_unit != label_unit:
-            skipped_units += 1
-            continue
         bracket = Bracket(
             label=bracket_label,
             kind=BracketKind(bracket_kind),
@@ -355,7 +354,11 @@ def main() -> int:
             high=bracket_high,
             unit=Unit(bracket_unit),
         )
-        outcome = bracket_contains(bracket, Decimal(label_value))
+        label = Decimal(label_value)
+        if label_unit != bracket_unit:
+            label = convert_temperature(label, Unit(label_unit), bracket.unit)
+            converted_units += 1
+        outcome = bracket_contains(bracket, label)
         run_meta[int(run_id)] = (
             target_date,
             model,
@@ -368,6 +371,7 @@ def main() -> int:
             statistic,
             event_id or f"{station_id}:{statistic}",
         )
+        units_by_group[group_key].add(bracket.unit)
         groups[group_key].append(
             ScoredBracket(
                 group=str(group_key),
@@ -382,11 +386,14 @@ def main() -> int:
 
     by_run: dict[int, list[ScoredBracket]] = defaultdict(list)
     skipped_groups = 0
-    for (run_id, *_), group_rows in groups.items():
+    for group_key, group_rows in groups.items():
+        if len(units_by_group[group_key]) != 1:
+            skipped_groups += 1
+            continue
         if sum(row.outcome for row in group_rows) != 1:
             skipped_groups += 1
             continue
-        by_run[run_id].extend(group_rows)
+        by_run[group_key[0]].extend(group_rows)
 
     if not by_run:
         if args.json:
@@ -398,7 +405,8 @@ def main() -> int:
                     "runs": [],
                     "aggregate": [],
                     "skipped": {
-                        "unit_mismatches": skipped_units,
+                        "unit_mismatches": 0,
+                        "converted_units": converted_units,
                         "incomplete_groups": skipped_groups,
                         "snapshot_runs": skipped_snapshot_runs,
                         "cutoff_runs": cutoff_skipped_runs,
@@ -409,7 +417,7 @@ def main() -> int:
         else:
             print(
                 f"no complete settled ladders through {args.end} "
-                f"(unit_mismatches={skipped_units} incomplete_groups={skipped_groups})",
+                f"(converted_units={converted_units} incomplete_groups={skipped_groups})",
             )
         return 0
 
@@ -473,7 +481,8 @@ def main() -> int:
                             f"{item.mean_probability:.4f} {item.observed_rate:.4f}",
                         )
     skipped = {
-        "unit_mismatches": skipped_units,
+        "unit_mismatches": 0,
+        "converted_units": converted_units,
         "incomplete_groups": skipped_groups,
         "snapshot_runs": skipped_snapshot_runs,
         "cutoff_runs": cutoff_skipped_runs,
@@ -492,7 +501,7 @@ def main() -> int:
         )
     else:
         print(
-            f"skipped unit_mismatches={skipped_units} incomplete_groups={skipped_groups} "
+            f"skipped converted_units={converted_units} incomplete_groups={skipped_groups} "
             f"snapshot_runs={skipped_snapshot_runs} cutoff_runs={cutoff_skipped_runs} "
             f"unlocked_runs={len(unlocked_runs)}",
         )

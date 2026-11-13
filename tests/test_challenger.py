@@ -269,6 +269,64 @@ def test_counterfactual_replay_selects_best_edge_and_settles() -> None:
     assert stale == {}
 
 
+def test_counterfactual_converts_celsius_label_to_fahrenheit_bracket() -> None:
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from polyweather.data.clob import BookLevel, OrderBook
+    from polyweather.domain.models import Bracket, BracketKind, Unit
+    from polyweather.execution import OrderPolicy
+    from polyweather.models.counterfactual import ReplayPrediction, replay_counterfactual
+
+    as_of = datetime(2026, 11, 10, 15, tzinfo=UTC)
+    bracket = Bracket(
+        label="70-71F",
+        kind=BracketKind.CLOSED,
+        low=Decimal("69.5"),
+        high=Decimal("70.5"),
+        unit=Unit.F,
+    )
+    row = ReplayPrediction(
+        run_id=1,
+        model_version="v1",
+        target_date=as_of.date(),
+        run_as_of=as_of,
+        prediction_id=1,
+        station_id="EGLC",
+        statistic="highest",
+        event_id="event-1",
+        market_id="market-1",
+        token_id="token-1",
+        bracket=bracket,
+        probability_lcb=0.80,
+        label_value=Decimal("21.2"),  # 70.16 F, inside the bracket
+        label_unit=Unit.C,
+    )
+    book = OrderBook(
+        token_id="token-1",
+        market="market-1",
+        bids=(),
+        asks=(BookLevel(price=Decimal("0.70"), size=Decimal("100")),),
+        tick_size=Decimal("0.01"),
+        min_order_size=Decimal("5"),
+        neg_risk=False,
+        timestamp=None,
+    )
+    result = replay_counterfactual(
+        [row],
+        load_book=lambda token, at: (as_of, book),
+        policy=OrderPolicy(
+            max_shares=10.0,
+            min_order_size=5.0,
+            min_edge=0.05,
+            fee_rate=0.05,
+        ),
+    )["v1"]
+    assert result["n_settled"] == 1
+    assert result["wins"] == 1
+    assert result["net_pnl"] == pytest.approx(2.895)
+
+
 def test_counterfactual_selects_one_best_edge_trade_per_event() -> None:
     from datetime import UTC, datetime
     from decimal import Decimal
