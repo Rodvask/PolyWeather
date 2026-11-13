@@ -275,6 +275,7 @@ def main() -> int:
         print(f"no ensemble prediction runs for target={args.date} horizon={args.horizon}")
         return 1
 
+    fill_error: RuntimeError | None = None
     for run_id in run_ids:
         fill_command = _command(
             sys.executable,
@@ -303,7 +304,17 @@ def main() -> int:
                     str(args.max_drift_age_days),
                 ]
             )
-        _run(fill_command, env=env)
+        try:
+            _run(fill_command, env=env)
+        except RuntimeError as exc:
+            # A missing/stale drift snapshot blocks new paper fills, but must
+            # not prevent settling or reporting decisions already recorded.
+            fill_error = exc
+            print(
+                f"shadow_fills failed for run_id={run_id}; continuing with settlement/report",
+                file=sys.stderr,
+            )
+            break
 
     if not args.skip_settle:
         _run(
@@ -320,6 +331,8 @@ def main() -> int:
         _run(report_command, env=env)
 
     print(f"shadow_cycle target={args.date} runs={run_ids}")
+    if fill_error is not None:
+        raise fill_error
     return 0
 
 

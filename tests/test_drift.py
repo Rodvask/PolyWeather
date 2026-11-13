@@ -6,10 +6,7 @@ from polyweather.models.drift import ResidualPoint, detect_residual_drift
 
 
 def _series(end: date, *, days: int, error: float) -> list[ResidualPoint]:
-    return [
-        ResidualPoint(end - timedelta(days=offset), error)
-        for offset in range(days)
-    ]
+    return [ResidualPoint(end - timedelta(days=offset), error) for offset in range(days)]
 
 
 def test_drift_stable_residuals_keep_full_risk() -> None:
@@ -30,8 +27,7 @@ def test_drift_warning_halves_risk_and_severe_pauses() -> None:
     end = date(2026, 11, 9)
     # Reference MAE 3, recent MAE 4 -> ratio 1.33 and delta 1.0: warning.
     points = _series(end, days=14, error=4.0) + [
-        ResidualPoint(end - timedelta(days=14 + offset), 3.0)
-        for offset in range(28)
+        ResidualPoint(end - timedelta(days=14 + offset), 3.0) for offset in range(28)
     ]
     warning = detect_residual_drift(points, end_date=end)
     assert warning.status == "warning"
@@ -39,10 +35,7 @@ def test_drift_warning_halves_risk_and_severe_pauses() -> None:
 
     severe = detect_residual_drift(
         _series(end, days=14, error=5.0)
-        + [
-            ResidualPoint(end - timedelta(days=14 + offset), 1.0)
-            for offset in range(28)
-        ],
+        + [ResidualPoint(end - timedelta(days=14 + offset), 1.0) for offset in range(28)],
         end_date=end,
     )
     assert severe.status == "drift"
@@ -75,10 +68,7 @@ def test_drift_insufficient_multiplier_is_configurable() -> None:
 
 def test_drift_duplicate_dates_use_last_observation() -> None:
     end = date(2026, 11, 9)
-    points = [
-        ResidualPoint(end - timedelta(days=offset), 1.0)
-        for offset in range(42)
-    ]
+    points = [ResidualPoint(end - timedelta(days=offset), 1.0) for offset in range(42)]
     points.append(ResidualPoint(end, 20.0))
     result = detect_residual_drift(points, end_date=end)
     # The duplicate day is counted once, so the window still has 14 days.
@@ -89,8 +79,7 @@ def test_drift_duplicate_dates_use_last_observation() -> None:
 def test_drift_bias_toward_zero_is_not_a_risk_signal() -> None:
     end = date(2026, 11, 9)
     points = _series(end, days=14, error=1.0) + [
-        ResidualPoint(end - timedelta(days=14 + offset), 5.0)
-        for offset in range(28)
+        ResidualPoint(end - timedelta(days=14 + offset), 5.0) for offset in range(28)
     ]
     result = detect_residual_drift(points, end_date=end)
     assert result.bias_shift_f == pytest.approx(4.0)
@@ -149,6 +138,30 @@ def test_drift_index_uses_exact_model_and_lead() -> None:
         statistic="highest",
         lead_days=2,
     ) == (1.0, "drift_ok")
+
+
+def test_drift_index_strips_calibration_suffix() -> None:
+    from polyweather.models.drift import DriftMultiplierIndex
+
+    index = DriftMultiplierIndex(
+        [
+            _scope(model="gfs_seamless", multiplier=0.5, status="warning"),
+            _scope(model="ecmwf_ifs025", multiplier=1.0),
+            _scope(model="icon_seamless", multiplier=1.0),
+        ]
+    )
+    assert index.multiplier(
+        station_id="NYC",
+        model="gfs_seamless+calibration",
+        statistic="highest",
+        lead_days=1,
+    ) == (0.5, "drift_warning")
+    assert index.multiplier(
+        station_id="NYC",
+        model="ensemble+calibration",
+        statistic="highest",
+        lead_days=1,
+    ) == (0.5, "drift_warning")
 
 
 def test_drift_index_ensemble_takes_worst_member() -> None:

@@ -220,6 +220,22 @@ def _drift_config(
     }
 
 
+def _all_rows_missing_drift_scope(
+    *,
+    drift_candidates: int,
+    drift_paused: int,
+    decisions: int,
+    paused_by_reason: dict[str, int],
+) -> bool:
+    """Return whether every evaluated row failed only for missing scopes."""
+    return (
+        drift_candidates > 0
+        and drift_paused == drift_candidates
+        and decisions == 0
+        and paused_by_reason == {"drift_scope_missing": drift_paused}
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -449,6 +465,7 @@ def main() -> int:
         executable_books = 0
         drift_paused = 0
         drift_reduced = 0
+        drift_candidates = 0
         drift_paused_by_reason: dict[str, int] = {}
         rejected_books: dict[str, int] = {
             "one_sided_book": 0,
@@ -524,6 +541,7 @@ def main() -> int:
             if tick_size <= 0.0 or venue_min_order_size <= 0.0:
                 missing_metadata += 1
                 continue
+            drift_candidates += 1
             drift_multiplier, drift_reason = _drift_multiplier(
                 drift_report,
                 station_id=str(station_id),
@@ -720,6 +738,17 @@ def main() -> int:
             encoding="utf-8",
         )
         print(f"wrote {args.json_out}")
+    if _all_rows_missing_drift_scope(
+        drift_candidates=drift_candidates,
+        drift_paused=drift_paused,
+        decisions=len(decisions),
+        paused_by_reason=drift_paused_by_reason,
+    ):
+        print(
+            "error: every executable row was paused because the drift report "
+            "has no matching scope; regenerate the report",
+        )
+        return 3
     return 0
 
 

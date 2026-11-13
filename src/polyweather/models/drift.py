@@ -117,9 +117,7 @@ def detect_residual_drift(
     reference_start = reference_end - timedelta(days=reference_days - 1)
     recent_start = reference_end + timedelta(days=1)
     recent_points = [
-        ResidualPoint(day, error)
-        for day, error in by_date.items()
-        if recent_start <= day <= last
+        ResidualPoint(day, error) for day, error in by_date.items() if recent_start <= day <= last
     ]
     reference_points = [
         ResidualPoint(day, error)
@@ -133,8 +131,7 @@ def detect_residual_drift(
             status="insufficient",
             risk_multiplier=insufficient_multiplier,
             reason=(
-                f"insufficient_samples recent={recent.n} "
-                f"reference={reference.n} min={min_samples}"
+                f"insufficient_samples recent={recent.n} reference={reference.n} min={min_samples}"
             ),
             recent=recent,
             reference=reference,
@@ -151,9 +148,7 @@ def detect_residual_drift(
     # can detect either direction; for sizing we only act on worsening bias.
     bias_worsening = max(0.0, abs(recent.bias) - abs(reference.bias))
     severe = (
-        mae_delta >= severe_mae_delta_f
-        and mae_ratio is not None
-        and mae_ratio >= severe_mae_ratio
+        mae_delta >= severe_mae_delta_f and mae_ratio is not None and mae_ratio >= severe_mae_ratio
     ) or bias_worsening >= severe_bias_worsening_f
     warning = (
         mae_delta >= warning_mae_delta_f
@@ -251,13 +246,17 @@ class DriftMultiplierIndex:
         lead_days: int,
     ) -> tuple[float, str]:
         """Return ``(multiplier, reason)``; missing evidence returns 0.0."""
-        if model == "ensemble":
+        # ``daily_refresh`` persists calibrated variants as ``<model>+calibration``.
+        # Calibration changes probabilities, not the forecast residuals that
+        # drift measures, so resolve the suffix to its base model.
+        base_model = model.removesuffix("+calibration")
+        if base_model == "ensemble":
             candidates = self._contexts.get((station_id, lead_days, statistic))
             if not candidates or set(candidates) != self._models:
                 return 0.0, "drift_scope_missing"
             multiplier, status = min(candidates.values(), key=lambda item: item[0])
             return multiplier, f"drift_{status}"
-        entry = self._exact.get((station_id, model, lead_days, statistic))
+        entry = self._exact.get((station_id, base_model, lead_days, statistic))
         if entry is None:
             return 0.0, "drift_scope_missing"
         multiplier, status = entry

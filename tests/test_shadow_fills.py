@@ -6,6 +6,7 @@ from polyweather.execution import OrderPolicy
 from polyweather.models.drift import DriftMultiplierIndex
 from polyweather.models.drift_source import DriftReport
 from scripts.shadow_fills import (
+    _all_rows_missing_drift_scope,
     _book_rejection_reason,
     _drift_multiplier,
     _is_late_decision,
@@ -215,3 +216,30 @@ def test_drift_policy_scales_only_the_share_cap() -> None:
     assert reduced.max_shares == 50.0
     assert reduced.min_order_size == 5.0
     assert reduced.max_depth_fraction == policy.max_depth_fraction
+
+
+def test_all_rows_missing_drift_scope_is_an_error() -> None:
+    assert _all_rows_missing_drift_scope(
+        drift_candidates=3,
+        drift_paused=3,
+        decisions=0,
+        paused_by_reason={"drift_scope_missing": 3},
+    )
+    assert not _all_rows_missing_drift_scope(
+        drift_candidates=3,
+        drift_paused=2,
+        decisions=0,
+        paused_by_reason={"drift_scope_missing": 2},
+    )
+    assert not _all_rows_missing_drift_scope(
+        drift_candidates=3,
+        drift_paused=3,
+        decisions=1,
+        paused_by_reason={"drift_scope_missing": 3},
+    )
+    assert not _all_rows_missing_drift_scope(
+        drift_candidates=3,
+        drift_paused=3,
+        decisions=0,
+        paused_by_reason={"drift_drift": 3},
+    )

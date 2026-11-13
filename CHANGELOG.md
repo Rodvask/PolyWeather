@@ -37,6 +37,10 @@ changes the forward lock.
   station/model/lead/statistic, pauses at ×0, and is recorded on
   `shadow_decisions` (`drift_multiplier`, `drift_reason`, migration 0023) for
   audit. `--no-drift` restores full size; missing or stale reports fail closed.
+  Calibrated run models resolve to their base drift scope, and a cycle whose
+  fills fail still settles and reports existing decisions; a report with no
+  matching scope for any executable row exits non-zero instead of silently
+  producing zero trades.
 - The daily refresh now retrains and registers one point-in-time METAR nowcast
   residual artifact per cutoff (`nowcast-<hour>-<date>-<base>-lead<N>`) and
   verifies its family, config and SHA before reuse. The intraday nowcast
