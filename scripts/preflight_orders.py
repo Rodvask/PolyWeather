@@ -14,12 +14,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import json
 import os
 from collections import Counter
 from dataclasses import asdict, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -37,7 +36,12 @@ from polyweather.execution import (
     preflight_plans,
     size_order,
 )
-from polyweather.models.drift import DriftMultiplierIndex
+from polyweather.models.drift_source import (
+    DriftReport,
+    load_drift_report,
+    load_latest_drift_report,
+    validate_drift_age,
+)
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 
@@ -75,49 +79,6 @@ def _live_book_time(raw: str | None) -> datetime:
         except (OverflowError, OSError, ValueError):
             pass
     return datetime.now(UTC)
-
-
-def _load_drift_index(
-    path: Path,
-) -> tuple[DriftMultiplierIndex, str, date, date]:
-    raw = path.read_bytes()
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ValueError("drift report must be a JSON object")
-    if payload.get("complete") is not True:
-        raise ValueError(
-            "drift report is filtered/incomplete; regenerate without "
-            "--only-degraded, --station, --model or --lead",
-        )
-    scopes = payload.get("scopes")
-    if not isinstance(scopes, list):
-        raise ValueError("drift report must contain a scopes list")
-    try:
-        start = date.fromisoformat(str(payload["start"]))
-        end = date.fromisoformat(str(payload["end"]))
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("drift report needs valid start/end dates") from exc
-    if start > end:
-        raise ValueError("drift report start is after end")
-    return DriftMultiplierIndex(scopes), hashlib.sha256(raw).hexdigest(), start, end
-
-
-def _validate_drift_age(
-    *,
-    report_end: date,
-    as_of: date,
-    max_age_days: int,
-) -> None:
-    if report_end >= as_of:
-        raise ValueError(
-            f"drift report end {report_end} is not before run as_of {as_of}",
-        )
-    age_days = (as_of - report_end).days
-    if age_days > max_age_days:
-        raise ValueError(
-            f"drift report is stale: end={report_end} age={age_days}d "
-            f"max={max_age_days}d",
-        )
 
 
 def _sizing_for_drift(
@@ -250,18 +211,10 @@ def main() -> int:
         parser.error("--size-multiplier must be in [0, 1]")
     if args.max_drift_age_days < 0:
         parser.error("--max-drift-age-days must be non-negative")
-    drift_index: DriftMultiplierIndex | None = None
-    drift_report_hash: str | None = None
-    drift_report_start: date | None = None
-    drift_report_end: date | None = None
+    drift_report: DriftReport | None = None
     if args.drift_json is not None:
         try:
-            (
-                drift_index,
-                drift_report_hash,
-                drift_report_start,
-                drift_report_end,
-            ) = _load_drift_index(args.drift_json)
+            drift_report = load_drift_report(args.drift_json)
         except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
             parser.error(f"--drift-json: {exc}")
     for name in ("daily_loss_fraction", "max_drawdown_fraction"):
@@ -331,28 +284,25 @@ def main() -> int:
             return 1
         as_of, target_date, model, model_version, lead_days = run
         if args.drift_latest:
-            latest = store.latest_complete_drift_report(
-                as_of=as_of.date(),
-                max_age_days=args.max_drift_age_days,
-            )
-            if latest is None:
+            try:
+                drift_report = load_latest_drift_report(
+                    store,
+                    as_of=as_of.date(),
+                    max_age_days=args.max_drift_age_days,
+                )
+            except ValueError as exc:
+                print(f"drift-latest rejected: {exc}")
+                return 2
+            if drift_report is None:
                 print(
                     "no complete drift report within PIT/freshness bounds "
                     f"for as_of={as_of.date()} max_age_days={args.max_drift_age_days}",
                 )
                 return 2
-            drift_payload, drift_report_hash = latest
+        if drift_report is not None and not args.drift_latest:
             try:
-                drift_report_start = date.fromisoformat(str(drift_payload["start"]))
-                drift_report_end = date.fromisoformat(str(drift_payload["end"]))
-                drift_index = DriftMultiplierIndex(drift_payload["scopes"])
-            except (KeyError, TypeError, ValueError) as exc:
-                print(f"drift-latest rejected: {exc}")
-                return 2
-        if drift_report_end is not None:
-            try:
-                _validate_drift_age(
-                    report_end=drift_report_end,
+                validate_drift_age(
+                    report_end=drift_report.end,
                     as_of=as_of.date(),
                     max_age_days=args.max_drift_age_days,
                 )
@@ -370,20 +320,14 @@ def main() -> int:
             "kelly_fraction": args.kelly_fraction,
             "size_multiplier": args.size_multiplier,
             "drift_source": (
-                "json"
-                if args.drift_json is not None
-                else "latest"
-                if args.drift_latest
-                else "none"
+                "json" if args.drift_json is not None else "latest" if args.drift_latest else "none"
             ),
             "drift_json": None if args.drift_json is None else str(args.drift_json),
-            "drift_report_hash": drift_report_hash,
-            "drift_report_start": None
-            if drift_report_start is None
-            else drift_report_start.isoformat(),
-            "drift_report_end": None
-            if drift_report_end is None
-            else drift_report_end.isoformat(),
+            "drift_report_hash": (None if drift_report is None else drift_report.report_hash),
+            "drift_report_start": (
+                None if drift_report is None else drift_report.start.isoformat()
+            ),
+            "drift_report_end": (None if drift_report is None else drift_report.end.isoformat()),
             "max_drift_age_days": args.max_drift_age_days,
             "shadow_state": args.shadow_state,
             "daily_loss_fraction": args.daily_loss_fraction,
@@ -438,8 +382,8 @@ def main() -> int:
         ) in rows:
             drift_multiplier = 1.0
             drift_reason: str | None = None
-            if drift_index is not None:
-                drift_multiplier, drift_reason = drift_index.multiplier(
+            if drift_report is not None:
+                drift_multiplier, drift_reason = drift_report.index.multiplier(
                     station_id=str(station_id),
                     model=str(model),
                     statistic=str(statistic),
@@ -498,9 +442,7 @@ def main() -> int:
                 tick_size=tick_size,
                 config_hash=config_hash,
                 created_at=observed_at,
-                best_bid=(
-                    None if book.best_bid is None else float(book.best_bid.price)
-                ),
+                best_bid=(None if book.best_bid is None else float(book.best_bid.price)),
             )
 
             row_policy, row_sizing = _sizing_for_drift(
@@ -553,8 +495,7 @@ def main() -> int:
         )
         if drift_paused_by_reason:
             reasons = ",".join(
-                f"{reason}:{count}"
-                for reason, count in sorted(drift_paused_by_reason.items())
+                f"{reason}:{count}" for reason, count in sorted(drift_paused_by_reason.items())
             )
             print(f"  drift_paused_reasons={reasons}")
         if paper is not None:
@@ -639,9 +580,7 @@ def main() -> int:
                 "no_fill": no_fill,
                 "no_size": no_size,
                 "drift_paused": drift_paused,
-                "drift_paused_by_reason": dict(
-                    sorted(drift_paused_by_reason.items())
-                ),
+                "drift_paused_by_reason": dict(sorted(drift_paused_by_reason.items())),
                 "drift_reduced": drift_reduced,
             },
             "live_book_errors": live_errors,

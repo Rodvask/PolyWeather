@@ -11,6 +11,8 @@ unless ``--allow-existing-buys`` is given for independent research. Run
 evaluates the persisted run. By default it rejects decisions taken after the
 station-local 15:00 cutoff plus the scheduler grace, so paper fills stay
 point-in-time; ``--no-decision-cutoff`` keeps late books for audit only.
+``--drift-latest``/``--drift-json`` apply the scope-local drift multiplier to
+the share cap; a missing scope pauses that row and a stale report is rejected.
 
 Example:
     .venv/bin/python scripts/shadow_fills.py --run-id 27 \
@@ -22,11 +24,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 
 from polyweather.domain.shadow import ShadowDecision
 from polyweather.execution import OrderPolicy, execute_paper, plan_buy_order
+from polyweather.models.drift_source import (
+    DriftReport,
+    load_drift_report,
+    load_latest_drift_report,
+    validate_drift_age,
+)
 from polyweather.models.evaluation import station_decision_cutoff
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
@@ -158,12 +167,57 @@ def _book_rejection_reason(
         return "one_sided_book"
     if best_bid >= best_ask:
         return "crossed_book"
-    if (
-        max_spread_cents is not None
-        and (best_ask - best_bid) * 100.0 > max_spread_cents
-    ):
+    if max_spread_cents is not None and (best_ask - best_bid) * 100.0 > max_spread_cents:
         return "wide_spread"
     return None
+
+
+def _drift_multiplier(
+    drift_report: DriftReport | None,
+    *,
+    station_id: str,
+    model: str,
+    statistic: str,
+    lead_days: int,
+) -> tuple[float, str | None]:
+    """Return the scope-local drift multiplier and reason.
+
+    No report means full size. A supplied report fails closed for a missing
+    scope, matching preflight.
+    """
+    if drift_report is None:
+        return 1.0, None
+    return drift_report.index.multiplier(
+        station_id=station_id,
+        model=model,
+        statistic=statistic,
+        lead_days=lead_days,
+    )
+
+
+def _policy_for_drift(policy: OrderPolicy, multiplier: float) -> OrderPolicy:
+    """Scale the fixed share cap; never exceed the configured maximum."""
+    if multiplier >= 1.0:
+        return policy
+    return replace(policy, max_shares=policy.max_shares * multiplier)
+
+
+def _drift_config(
+    drift_report: DriftReport,
+    *,
+    source: str,
+    path: str | None,
+    max_age_days: int,
+) -> dict[str, object]:
+    """Describe the applied drift snapshot in the persisted decision config."""
+    return {
+        "drift_source": source,
+        "drift_json": path,
+        "drift_report_hash": drift_report.report_hash,
+        "drift_report_start": drift_report.start.isoformat(),
+        "drift_report_end": drift_report.end.isoformat(),
+        "max_drift_age_days": max_age_days,
+    }
 
 
 def main() -> int:
@@ -198,6 +252,24 @@ def main() -> int:
     parser.add_argument("--min-order-size", type=float, default=5.0)
     parser.add_argument("--min-edge", type=float, default=0.05)
     parser.add_argument("--fee-rate", type=float, default=0.05)
+    drift_source = parser.add_mutually_exclusive_group()
+    drift_source.add_argument(
+        "--drift-json",
+        type=Path,
+        default=None,
+        help="drift report JSON; scope-local multiplier, fail closed on missing scopes",
+    )
+    drift_source.add_argument(
+        "--drift-latest",
+        action="store_true",
+        help="load the latest complete PIT-safe drift snapshot from Postgres",
+    )
+    parser.add_argument(
+        "--max-drift-age-days",
+        type=int,
+        default=3,
+        help="maximum age of the drift report end versus run as_of (default: 3)",
+    )
     parser.add_argument(
         "--statistics",
         default="highest",
@@ -239,12 +311,21 @@ def main() -> int:
         parser.error("--min-edge must be non-negative")
     if args.fee_rate < 0:
         parser.error("--fee-rate must be non-negative")
+    if args.max_drift_age_days < 0:
+        parser.error("--max-drift-age-days must be non-negative")
     statistics = {value.strip() for value in args.statistics.split(",") if value.strip()}
     invalid_statistics = statistics - {"highest", "lowest"}
     if invalid_statistics:
         parser.error(f"invalid statistics: {sorted(invalid_statistics)}")
     if not statistics:
         parser.error("--statistics cannot be empty")
+
+    drift_report: DriftReport | None = None
+    if args.drift_json is not None:
+        try:
+            drift_report = load_drift_report(args.drift_json)
+        except (OSError, TypeError, ValueError) as exc:
+            parser.error(f"--drift-json: {exc}")
 
     policy = OrderPolicy(
         max_shares=args.max_shares,
@@ -253,7 +334,7 @@ def main() -> int:
         fee_rate=args.fee_rate,
     )
     config: dict[str, object] = {
-        "logic_version": 4,
+        "logic_version": 5,
         "max_book_age_seconds": args.max_book_age_seconds,
         "max_spread_cents": args.max_spread_cents,
         "max_shares": args.max_shares,
@@ -273,6 +354,15 @@ def main() -> int:
         "decision_cutoff_hour": args.decision_cutoff_hour,
         "cutoff_grace_minutes": args.cutoff_grace_minutes,
     }
+    if drift_report is not None:
+        config.update(
+            _drift_config(
+                drift_report,
+                source="json",
+                path=str(args.drift_json),
+                max_age_days=args.max_drift_age_days,
+            )
+        )
     config_hash = payload_hash(config)
 
     with PostgresStore(args.dsn) as store:
@@ -288,7 +378,7 @@ def main() -> int:
             return 0
         run = store.conn.execute(
             """
-            SELECT as_of, target_date, model, model_version
+            SELECT as_of, target_date, model, model_version, lead_days
             FROM prediction_runs
             WHERE run_id = %s
             """,
@@ -297,7 +387,42 @@ def main() -> int:
         if run is None:
             print(f"run_id={run_id} not found")
             return 1
-        as_of, target_date, model, model_version = run
+        as_of, target_date, model, model_version, lead_days = run
+        if args.drift_latest:
+            try:
+                drift_report = load_latest_drift_report(
+                    store,
+                    as_of=as_of.date(),
+                    max_age_days=args.max_drift_age_days,
+                )
+            except ValueError as exc:
+                print(f"drift-latest rejected: {exc}")
+                return 2
+            if drift_report is None:
+                print(
+                    "no complete drift report within PIT/freshness bounds "
+                    f"for as_of={as_of.date()} max_age_days={args.max_drift_age_days}",
+                )
+                return 2
+            config.update(
+                _drift_config(
+                    drift_report,
+                    source="latest",
+                    path=None,
+                    max_age_days=args.max_drift_age_days,
+                )
+            )
+            config_hash = payload_hash(config)
+        if drift_report is not None and not args.drift_latest:
+            try:
+                validate_drift_age(
+                    report_end=drift_report.end,
+                    as_of=as_of.date(),
+                    max_age_days=args.max_drift_age_days,
+                )
+            except ValueError as exc:
+                print(f"drift report rejected: {exc}")
+                return 2
         rows = store.conn.execute(
             """
             SELECT prediction_id, station_id, statistic, market_id, yes_token,
@@ -322,6 +447,9 @@ def main() -> int:
         missing_metadata = 0
         no_fill = 0
         executable_books = 0
+        drift_paused = 0
+        drift_reduced = 0
+        drift_paused_by_reason: dict[str, int] = {}
         rejected_books: dict[str, int] = {
             "one_sided_book": 0,
             "crossed_book": 0,
@@ -371,22 +499,12 @@ def main() -> int:
                 """,
                 (book.market, observed_at),
             ).fetchone()
-            accepting_orders, market_closed = (
-                (None, None) if market_meta is None else market_meta
-            )
+            accepting_orders, market_closed = (None, None) if market_meta is None else market_meta
             rejection = _book_rejection_reason(
-                best_bid=(
-                    None if book.best_bid is None else float(book.best_bid.price)
-                ),
-                best_bid_size=(
-                    0.0 if book.best_bid is None else float(book.best_bid.size)
-                ),
-                best_ask=(
-                    None if book.best_ask is None else float(book.best_ask.price)
-                ),
-                best_ask_size=(
-                    0.0 if book.best_ask is None else float(book.best_ask.size)
-                ),
+                best_bid=(None if book.best_bid is None else float(book.best_bid.price)),
+                best_bid_size=(0.0 if book.best_bid is None else float(book.best_bid.size)),
+                best_ask=(None if book.best_ask is None else float(book.best_ask.price)),
+                best_ask_size=(0.0 if book.best_ask is None else float(book.best_ask.size)),
                 accepting_orders=accepting_orders,
                 closed=market_closed,
                 max_spread_cents=args.max_spread_cents,
@@ -406,6 +524,20 @@ def main() -> int:
             if tick_size <= 0.0 or venue_min_order_size <= 0.0:
                 missing_metadata += 1
                 continue
+            drift_multiplier, drift_reason = _drift_multiplier(
+                drift_report,
+                station_id=str(station_id),
+                model=str(model),
+                statistic=str(statistic),
+                lead_days=int(lead_days),
+            )
+            if drift_multiplier <= 0.0:
+                drift_paused += 1
+                reason = drift_reason or "unknown"
+                drift_paused_by_reason[reason] = drift_paused_by_reason.get(reason, 0) + 1
+                continue
+            if drift_multiplier < 1.0:
+                drift_reduced += 1
             executable_books += 1
             plan = plan_buy_order(
                 prediction_id=int(prediction_id),
@@ -419,13 +551,11 @@ def main() -> int:
                 probability_lcb=float(lcb),
                 venue_min_order_size=venue_min_order_size,
                 asks=asks,
-                policy=policy,
+                policy=_policy_for_drift(policy, drift_multiplier),
                 tick_size=tick_size,
                 config_hash=config_hash,
                 created_at=as_of,
-                best_bid=(
-                    None if book.best_bid is None else float(book.best_bid.price)
-                ),
+                best_bid=(None if book.best_bid is None else float(book.best_bid.price)),
             )
             if plan is None:
                 no_fill += 1
@@ -465,6 +595,8 @@ def main() -> int:
                 "fee_per_share": fill.fee_per_share,
                 "net_edge": net_edge,
                 "decision": decision,
+                "drift_multiplier": (None if drift_report is None else drift_multiplier),
+                "drift_reason": drift_reason,
             }
             decisions.append(record)
 
@@ -527,6 +659,14 @@ def main() -> int:
                     fee_per_share=float(record["fee_per_share"]),
                     net_edge=float(record["net_edge"]),
                     decision=str(record["decision"]),
+                    drift_multiplier=(
+                        None
+                        if record["drift_multiplier"] is None
+                        else float(record["drift_multiplier"])
+                    ),
+                    drift_reason=(
+                        None if record["drift_reason"] is None else str(record["drift_reason"])
+                    ),
                 )
                 for record in decisions
             ]
@@ -548,6 +688,8 @@ def main() -> int:
         f"no_fill={no_fill} buys={buys} "
         f"duplicate_brackets={duplicate_brackets} "
         f"cross_run_duplicates={cross_run_duplicates} persisted={persisted} "
+        f"drift_paused={drift_paused} drift_reduced={drift_reduced} "
+        f"drift_paused_reasons={drift_paused_by_reason} "
         f"notional={total_notional:.4f} fee={total_fee:.4f}",
     )
     if args.json_out is not None:
@@ -567,6 +709,9 @@ def main() -> int:
                     "rejected_books": rejected_books,
                     "late_book": late_book,
                     "cross_run_duplicates": cross_run_duplicates,
+                    "drift_paused": drift_paused,
+                    "drift_reduced": drift_reduced,
+                    "drift_paused_by_reason": drift_paused_by_reason,
                     "decisions": decisions,
                 },
                 indent=2,

@@ -31,6 +31,12 @@ changes the forward lock.
 
 ### Added
 
+- Shadow fills now apply the persisted drift multiplier by default in
+  `shadow_cycle.py` (`shadow_fills.py --drift-latest`; `--drift-json` supports
+  replay). The multiplier scales only `max_shares` per
+  station/model/lead/statistic, pauses at ×0, and is recorded on
+  `shadow_decisions` (`drift_multiplier`, `drift_reason`, migration 0023) for
+  audit. `--no-drift` restores full size; missing or stale reports fail closed.
 - The daily refresh now retrains and registers one point-in-time METAR nowcast
   residual artifact per cutoff (`nowcast-<hour>-<date>-<base>-lead<N>`) and
   verifies its family, config and SHA before reuse. The intraday nowcast

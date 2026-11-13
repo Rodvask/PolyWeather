@@ -54,6 +54,8 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --economic-sweep --max-price-age-min 30 --price-lag-sec 900 --sweep-spread-cents 2,5,10 --sweep-fee-rates 0.05 --sweep-min-edges 0.02,0.05,0.10
 .venv/bin/python scripts/audit_settlement_alignment.py --start 2026-10-04 --end 2026-11-08 --kinds highest
 .venv/bin/python scripts/shadow_fills.py --run-id 27 --max-book-age-seconds 300 --statistics highest --persist
+.venv/bin/python scripts/shadow_fills.py --run-id 27 --drift-latest --persist
+.venv/bin/python scripts/shadow_fills.py --run-id 27 --drift-json artifacts/drift.json --persist
 .venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-10
 .venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-13 --resettle --dry-run
 .venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-13 --resettle
@@ -66,6 +68,8 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/execution_style_report.py --start 2026-11-10 --end 2026-11-11 --shares 5 --horizons 1,5,60
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --dry-run
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2
+# --no-drift disables the latest drift snapshot; --max-drift-age-days bounds its age.
+.venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --no-drift
 .venv/bin/python scripts/shadow_scheduler.py --once --dry-run
 .venv/bin/python scripts/shadow_scheduler.py --once
 .venv/bin/python scripts/shadow_scheduler.py --at 12:00

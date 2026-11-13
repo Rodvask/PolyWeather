@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
+from polyweather.execution import OrderPolicy
+from polyweather.models.drift import DriftMultiplierIndex
+from polyweather.models.drift_source import DriftReport
 from scripts.shadow_fills import (
     _book_rejection_reason,
+    _drift_multiplier,
     _is_late_decision,
+    _policy_for_drift,
     _select_event_winners,
     _suppress_prior_buys,
 )
@@ -153,3 +158,60 @@ def test_late_decision_uses_each_station_timezone() -> None:
         target_date=date(2026, 11, 11),
         station_id="polymarket_global:KLAX",
     )
+
+
+def _drift_report(*scopes: dict[str, object]) -> DriftReport:
+    return DriftReport(
+        index=DriftMultiplierIndex(scopes),
+        report_hash="a" * 64,
+        start=date(2026, 11, 1),
+        end=date(2026, 11, 9),
+    )
+
+
+def test_drift_multiplier_is_scope_local_and_fails_closed() -> None:
+    report = _drift_report(
+        {
+            "station_id": "KLAX",
+            "model": "nowcast@15",
+            "lead_days": 1,
+            "statistic": "highest",
+            "risk_multiplier": 0.5,
+            "status": "warning",
+        }
+    )
+    assert _drift_multiplier(
+        None,
+        station_id="KLAX",
+        model="nowcast@15",
+        statistic="highest",
+        lead_days=1,
+    ) == (1.0, None)
+    assert _drift_multiplier(
+        report,
+        station_id="KLAX",
+        model="nowcast@15",
+        statistic="highest",
+        lead_days=1,
+    ) == (0.5, "drift_warning")
+    assert _drift_multiplier(
+        report,
+        station_id="KLAX",
+        model="nowcast@15",
+        statistic="highest",
+        lead_days=2,
+    ) == (0.0, "drift_scope_missing")
+
+
+def test_drift_policy_scales_only_the_share_cap() -> None:
+    policy = OrderPolicy(
+        max_shares=100.0,
+        min_order_size=5.0,
+        min_edge=0.05,
+        fee_rate=0.05,
+    )
+    assert _policy_for_drift(policy, 1.0) is policy
+    reduced = _policy_for_drift(policy, 0.5)
+    assert reduced.max_shares == 50.0
+    assert reduced.min_order_size == 5.0
+    assert reduced.max_depth_fraction == policy.max_depth_fraction

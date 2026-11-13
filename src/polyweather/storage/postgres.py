@@ -736,10 +736,11 @@ class PostgresStore:
                         station_id, statistic, market_id, yes_token, bracket_label,
                         probability, probability_lcb, book_observed_at, best_ask,
                         fill_shares, fill_average_price, fill_notional, fill_fee,
-                        fee_per_share, net_edge, decision
+                        fee_per_share, net_edge, decision, drift_multiplier,
+                        drift_reason
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (run_id, prediction_id, config_hash) DO NOTHING
                     RETURNING decision_id
@@ -766,6 +767,8 @@ class PostgresStore:
                         decision.fee_per_share,
                         decision.net_edge,
                         decision.decision,
+                        decision.drift_multiplier,
+                        decision.drift_reason,
                     ),
                 ).fetchone()
                 if row is not None:
@@ -1145,12 +1148,8 @@ class PostgresStore:
                     Jsonb(recent),
                     Jsonb(reference),
                     None if scope.get("mae_ratio") is None else float(scope["mae_ratio"]),
-                    None
-                    if scope.get("mae_delta_f") is None
-                    else float(scope["mae_delta_f"]),
-                    None
-                    if scope.get("bias_shift_f") is None
-                    else float(scope["bias_shift_f"]),
+                    None if scope.get("mae_delta_f") is None else float(scope["mae_delta_f"]),
+                    None if scope.get("bias_shift_f") is None else float(scope["bias_shift_f"]),
                     None
                     if scope.get("bias_worsening_f") is None
                     else float(scope["bias_worsening_f"]),

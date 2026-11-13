@@ -116,6 +116,17 @@ def main() -> int:
     parser.add_argument("--min-order-size", type=float, default=5.0)
     parser.add_argument("--min-edge", type=float, default=0.05)
     parser.add_argument("--fee-rate", type=float, default=0.05)
+    parser.add_argument(
+        "--no-drift",
+        action="store_true",
+        help="do not apply the latest drift report to shadow sizing",
+    )
+    parser.add_argument(
+        "--max-drift-age-days",
+        type=int,
+        default=3,
+        help="maximum drift report age versus run as_of (default: 3)",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.horizon < 1 or args.horizon > 7:
@@ -134,6 +145,8 @@ def main() -> int:
         parser.error("--min-edge must be non-negative")
     if args.fee_rate < 0:
         parser.error("--fee-rate must be non-negative")
+    if args.max_drift_age_days < 0:
+        parser.error("--max-drift-age-days must be non-negative")
     statistics = {value.strip() for value in args.statistics.split(",") if value.strip()}
     if statistics - {"highest", "lowest"}:
         parser.error("--statistics must contain highest and/or lowest")
@@ -237,9 +250,7 @@ def main() -> int:
         print("$ " + " ".join(shlex.quote(part) for part in refresh_command))
         if not args.skip_report:
             print("$ " + " ".join(shlex.quote(part) for part in report_command))
-        print(
-            "dry-run: skipping run discovery, shadow_fills, settle_shadow, shadow_report"
-        )
+        print("dry-run: skipping run discovery, shadow_fills, settle_shadow, shadow_report")
         return 0
 
     if not args.skip_label_refresh:
@@ -265,28 +276,34 @@ def main() -> int:
         return 1
 
     for run_id in run_ids:
-        _run(
-            _command(
-                sys.executable,
-                ROOT / "scripts" / "shadow_fills.py",
-                "--run-id",
-                run_id,
-                "--max-book-age-seconds",
-                args.max_book_age_seconds,
-                "--max-shares",
-                args.max_shares,
-                "--min-order-size",
-                args.min_order_size,
-                "--min-edge",
-                args.min_edge,
-                "--fee-rate",
-                args.fee_rate,
-                "--statistics",
-                args.statistics,
-                "--persist",
-            ),
-            env=env,
+        fill_command = _command(
+            sys.executable,
+            ROOT / "scripts" / "shadow_fills.py",
+            "--run-id",
+            run_id,
+            "--max-book-age-seconds",
+            args.max_book_age_seconds,
+            "--max-shares",
+            args.max_shares,
+            "--min-order-size",
+            args.min_order_size,
+            "--min-edge",
+            args.min_edge,
+            "--fee-rate",
+            args.fee_rate,
+            "--statistics",
+            args.statistics,
+            "--persist",
         )
+        if not args.no_drift:
+            fill_command.extend(
+                [
+                    "--drift-latest",
+                    "--max-drift-age-days",
+                    str(args.max_drift_age_days),
+                ]
+            )
+        _run(fill_command, env=env)
 
     if not args.skip_settle:
         _run(

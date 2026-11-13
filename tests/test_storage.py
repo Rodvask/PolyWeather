@@ -560,6 +560,8 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
                 fee_per_share=0.00282,
                 net_edge=0.05,
                 decision="BUY",
+                drift_multiplier=0.5,
+                drift_reason="drift_warning",
             )
             assert store.record_shadow_decisions([decision]) == 1
             assert store.record_shadow_decisions([decision]) == 0
@@ -567,6 +569,11 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
                 "SELECT decision_id FROM shadow_decisions WHERE run_id = %s",
                 (run_id,),
             ).fetchone()[0]
+            assert store.conn.execute(
+                "SELECT drift_multiplier, drift_reason "
+                "FROM shadow_decisions WHERE decision_id = %s",
+                (decision_id,),
+            ).fetchone() == (0.5, "drift_warning")
             book = OrderBook(
                 token_id="yes-shadow-test",
                 market="0xshadow",

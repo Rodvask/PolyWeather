@@ -36,6 +36,8 @@ class ShadowDecision:
     fee_per_share: float
     net_edge: float
     decision: str
+    drift_multiplier: float | None = None
+    drift_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

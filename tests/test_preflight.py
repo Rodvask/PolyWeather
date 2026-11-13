@@ -16,6 +16,7 @@ from polyweather.execution import (
 )
 from polyweather.execution.preflight import preflight_plans
 from polyweather.execution.risk import RiskLimits, RiskState
+from polyweather.models.drift_source import load_drift_report, validate_drift_age
 from polyweather.models.economics import PaperFill
 
 
@@ -137,20 +138,16 @@ def test_sizing_for_drift_halves_fixed_cap_but_not_kelly_probe() -> None:
 
 
 def test_load_drift_index_rejects_filtered_report(tmp_path) -> None:
-    from scripts.preflight_orders import _load_drift_index
-
     path = tmp_path / "filtered.json"
     path.write_text(
         json.dumps({"complete": False, "scopes": []}),
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="filtered/incomplete"):
-        _load_drift_index(path)
+        load_drift_report(path)
 
 
 def test_load_drift_index_accepts_complete_report(tmp_path) -> None:
-    from scripts.preflight_orders import _load_drift_index
-
     path = tmp_path / "complete.json"
     path.write_text(
         json.dumps(
@@ -172,11 +169,11 @@ def test_load_drift_index_accepts_complete_report(tmp_path) -> None:
         ),
         encoding="utf-8",
     )
-    index, digest, start, end = _load_drift_index(path)
-    assert len(digest) == 64
-    assert start == date(2026, 8, 1)
-    assert end == date(2026, 11, 9)
-    assert index.multiplier(
+    report = load_drift_report(path)
+    assert len(report.report_hash) == 64
+    assert report.start == date(2026, 8, 1)
+    assert report.end == date(2026, 11, 9)
+    assert report.index.multiplier(
         station_id="NYC",
         model="gfs_seamless",
         statistic="highest",
@@ -185,24 +182,22 @@ def test_load_drift_index_accepts_complete_report(tmp_path) -> None:
 
 
 def test_drift_report_pit_and_freshness_guards() -> None:
-    from scripts.preflight_orders import _validate_drift_age
-
     as_of = date(2026, 11, 10)
-    _validate_drift_age(report_end=date(2026, 11, 9), as_of=as_of, max_age_days=3)
+    validate_drift_age(report_end=date(2026, 11, 9), as_of=as_of, max_age_days=3)
     with pytest.raises(ValueError, match="not before run as_of"):
-        _validate_drift_age(
+        validate_drift_age(
             report_end=date(2026, 11, 11),
             as_of=as_of,
             max_age_days=3,
         )
     with pytest.raises(ValueError, match="not before run as_of"):
-        _validate_drift_age(
+        validate_drift_age(
             report_end=date(2026, 11, 10),
             as_of=as_of,
             max_age_days=3,
         )
     with pytest.raises(ValueError, match="stale"):
-        _validate_drift_age(
+        validate_drift_age(
             report_end=date(2026, 11, 1),
             as_of=as_of,
             max_age_days=3,
@@ -210,12 +205,10 @@ def test_drift_report_pit_and_freshness_guards() -> None:
 
 
 def test_load_drift_index_requires_dates(tmp_path) -> None:
-    from scripts.preflight_orders import _load_drift_index
-
     path = tmp_path / "no-dates.json"
     path.write_text(
         json.dumps({"complete": True, "scopes": []}),
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="valid start/end dates"):
-        _load_drift_index(path)
+        load_drift_report(path)
