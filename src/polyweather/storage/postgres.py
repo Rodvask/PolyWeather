@@ -837,6 +837,9 @@ class PostgresStore:
                     d.station_id,
                     d.statistic,
                     d.event_id,
+                    d.yes_token,
+                    d.fill_shares,
+                    d.fill_fee,
                     d.fill_notional,
                     d.settled_at,
                     d.pnl,
@@ -867,13 +870,24 @@ class PostgresStore:
         positions = self.conn.execute(
             chosen
             + """
-            SELECT target_date, station_id, statistic, event_id, fill_notional
-            FROM chosen
-            WHERE realized = 0
-            ORDER BY target_date, station_id, statistic,
-                     event_id NULLS LAST, decision_id
+            SELECT c.target_date, c.station_id, c.statistic, c.event_id,
+                   c.fill_notional, c.decision_id, c.yes_token,
+                   c.fill_shares, c.fill_fee, b.best_bid, b.observed_at
+            FROM chosen c
+            LEFT JOIN LATERAL (
+                SELECT bs.best_bid, bs.observed_at
+                FROM book_snapshots bs
+                WHERE bs.token_id = c.yes_token
+                  AND c.yes_token IS NOT NULL
+                  AND bs.observed_at <= %s
+                ORDER BY bs.observed_at DESC
+                LIMIT 1
+            ) b ON TRUE
+            WHERE c.realized = 0
+            ORDER BY c.target_date, c.station_id, c.statistic,
+                     c.event_id NULLS LAST, c.decision_id
             """,
-            (as_of, run_id, run_id, exclude_run_id, exclude_run_id, as_of),
+            (as_of, run_id, run_id, exclude_run_id, exclude_run_id, as_of, as_of),
         ).fetchall()
         settled = self.conn.execute(
             chosen
@@ -893,6 +907,12 @@ class PostgresStore:
                     statistic=str(row[2]),
                     event_id=None if row[3] is None else str(row[3]),
                     notional=float(row[4]),
+                    decision_id=int(row[5]),
+                    token_id=None if row[6] is None else str(row[6]),
+                    shares=float(row[7]),
+                    fee=float(row[8]),
+                    mark_bid=None if row[9] is None else float(row[9]),
+                    mark_observed_at=row[10],
                 )
                 for row in positions
             ],

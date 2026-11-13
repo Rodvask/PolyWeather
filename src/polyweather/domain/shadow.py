@@ -49,13 +49,39 @@ class ShadowSettlement:
 
 @dataclass(frozen=True, slots=True)
 class ShadowPosition:
-    """One unresolved paper BUY at its original cost basis."""
+    """One unresolved paper BUY at its original cost basis.
+
+    ``mark_bid`` is the latest stored YES best bid at or before the
+    portfolio cutoff; it is an indicative liquidation mark, not a fill.
+    A missing bid is left as ``None`` and must never be treated as zero.
+    """
 
     target_date: date
     station_id: str
     statistic: str
     event_id: str | None
     notional: float
+    decision_id: int | None = None
+    token_id: str | None = None
+    shares: float = 0.0
+    fee: float = 0.0
+    mark_bid: float | None = None
+    mark_observed_at: datetime | None = None
+
+    @property
+    def marked_value(self) -> float | None:
+        """Return best-bid liquidation value, or ``None`` without a bid."""
+        if self.mark_bid is None:
+            return None
+        return self.shares * self.mark_bid
+
+    @property
+    def unrealized_pnl(self) -> float | None:
+        """Return value net of entry cost and entry fee, or ``None``."""
+        value = self.marked_value
+        if value is None:
+            return None
+        return value - self.notional - self.fee
 
 
 @dataclass(frozen=True, slots=True)

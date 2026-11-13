@@ -563,11 +563,40 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             )
             assert store.record_shadow_decisions([decision]) == 1
             assert store.record_shadow_decisions([decision]) == 0
+            decision_id = store.conn.execute(
+                "SELECT decision_id FROM shadow_decisions WHERE run_id = %s",
+                (run_id,),
+            ).fetchone()[0]
+            book = OrderBook(
+                token_id="yes-shadow-test",
+                market="0xshadow",
+                bids=(BookLevel(price=Decimal("0.40"), size=Decimal("10")),),
+                asks=(BookLevel(price=Decimal("0.42"), size=Decimal("10")),),
+                tick_size=Decimal("0.01"),
+                min_order_size=Decimal("1"),
+                neg_risk=False,
+                timestamp="1",
+            )
+            book_at = datetime(2031, 1, 2, 11, tzinfo=UTC)
+            assert store.record_book("market-shadow-test", book_at, book) is True
+            before, _ = store.shadow_portfolio(
+                as_of=datetime(2031, 1, 2, 10, tzinfo=UTC),
+                run_id=run_id,
+            )
+            assert len(before) == 1
+            assert before[0].mark_bid is None
             as_of = datetime(2031, 1, 2, 12, tzinfo=UTC)
             positions, pnls = store.shadow_portfolio(as_of=as_of, run_id=run_id)
             assert len(positions) == 1
             assert positions[0].event_id == "event-shadow-test"
             assert positions[0].notional == pytest.approx(3.0)
+            assert positions[0].decision_id == int(decision_id)
+            assert positions[0].token_id == "yes-shadow-test"
+            assert positions[0].shares == pytest.approx(50.0)
+            assert positions[0].fee == pytest.approx(0.141)
+            assert positions[0].mark_bid == pytest.approx(0.40)
+            assert positions[0].mark_observed_at == book_at
+            assert positions[0].unrealized_pnl == pytest.approx(50.0 * 0.40 - 3.0 - 0.141)
             assert pnls == []
             excluded, _ = store.shadow_portfolio(
                 as_of=as_of,
@@ -575,10 +604,6 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
                 exclude_run_id=run_id,
             )
             assert excluded == []
-            decision_id = store.conn.execute(
-                "SELECT decision_id FROM shadow_decisions WHERE run_id = %s",
-                (run_id,),
-            ).fetchone()[0]
             settlement = ShadowSettlement(
                 decision_id=int(decision_id),
                 label_id=123,

@@ -5,7 +5,7 @@ LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative markouts execution health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative markouts execution shadow-marks health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
 
 help:
 	@printf '%s\n' \
@@ -22,6 +22,7 @@ help:
 	  '  make collect    Run one collector cycle and exit' \
 	  '  make nowcast    Run one intraday nowcast tick' \
 	  '  make shadow     Run one daily shadow cycle' \
+	  '  make shadow-marks Report indicative marks for open paper positions (ARGS for options)' \
 	  '  make audit      Audit forward primary coverage' \
 	  '  make leakage    Audit persisted predictions for point-in-time leakage' \
 	  '  make gate       Evaluate all Gate G1 criteria' \
@@ -90,6 +91,9 @@ nowcast:
 
 shadow:
 	@$(LOAD_ENV) $(PY) scripts/shadow_scheduler.py --once
+
+shadow-marks:
+	@$(LOAD_ENV) $(PY) scripts/shadow_marks.py $(ARGS)
 
 audit:
 	@$(LOAD_ENV) $(PY) scripts/audit_forward_predictions.py --record-health
