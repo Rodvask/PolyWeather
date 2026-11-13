@@ -7,7 +7,9 @@ routine METAR. Outcomes are computed for every bracket in a run/event group and
 only groups with exactly one winning bracket are settled; zero or multiple
 winners mean the ladder is incomplete or overlapping. P&L is recorded only for
 the selected ``BUY``; ``NO_EDGE`` and ``DUPLICATE_EVENT`` rows keep their
-counterfactual outcome but no P&L.
+counterfactual outcome but no P&L. The chosen ``label_id`` is persisted on the
+decision; ``--resettle`` recomputes already-settled decisions so a later CLI or
+METAR correction cannot leave stale paper P&L.
 """
 
 from __future__ import annotations
@@ -39,6 +41,11 @@ def main() -> int:
     parser.add_argument("--dsn", default=DEFAULT_DSN)
     parser.add_argument("--start", type=date.fromisoformat, default=None)
     parser.add_argument("--end", type=date.fromisoformat, default=date.today())
+    parser.add_argument(
+        "--resettle",
+        action="store_true",
+        help="recompute all decisions in range; also repairs revised labels",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.start is not None and args.start > args.end:
@@ -57,10 +64,10 @@ def main() -> int:
                    d.fill_shares, d.fill_notional, d.fill_fee
             FROM shadow_decisions d
             JOIN prediction_runs r ON r.run_id = d.run_id
-            WHERE d.outcome IS NULL AND {date_filter}
+            WHERE (%s OR d.outcome IS NULL) AND {date_filter}
             ORDER BY d.decision_id
             """,
-            params,
+            [args.resettle, *params],
         ).fetchall()
 
         if not shadow_rows:
@@ -72,7 +79,7 @@ def main() -> int:
             """
             WITH latest_labels AS (
                 SELECT DISTINCT ON (station_id, date_local, statistic)
-                    station_id, date_local, statistic, value, unit
+                    station_id, date_local, statistic, label_id, value, unit
                 FROM settlement_labels
                 WHERE source IN ('nws_cli', 'metar_routine')
                 ORDER BY station_id, date_local, statistic,
@@ -81,7 +88,7 @@ def main() -> int:
             )
             SELECT p.prediction_id, p.run_id, p.station_id, p.statistic,
                    p.event_id, p.bracket_label, p.bracket_kind, p.bracket_low,
-                   p.bracket_high, p.bracket_unit, l.value, l.unit
+                   p.bracket_high, p.bracket_unit, l.label_id, l.value, l.unit
             FROM bracket_predictions p
             JOIN prediction_runs r ON r.run_id = p.run_id
             JOIN latest_labels l
@@ -98,6 +105,7 @@ def main() -> int:
             list
         )
         units_by_group: dict[tuple[int, str, str, str], set[Unit]] = defaultdict(set)
+        label_by_group: dict[tuple[int, str, str, str], int] = {}
         converted_units = 0
         for (
             prediction_id,
@@ -110,6 +118,7 @@ def main() -> int:
             bracket_low,
             bracket_high,
             bracket_unit,
+            label_id,
             label_value,
             label_unit,
         ) in bracket_rows:
@@ -128,6 +137,7 @@ def main() -> int:
                 unit=Unit(bracket_unit),
             )
             units_by_group[group_key].add(bracket.unit)
+            label_by_group[group_key] = int(label_id)
             label = Decimal(label_value)
             if label_unit != bracket_unit:
                 label = convert_temperature(label, Unit(label_unit), bracket.unit)
@@ -136,6 +146,7 @@ def main() -> int:
             outcomes_by_group[group_key].append((int(prediction_id), outcome))
 
         valid_outcomes: dict[int, bool] = {}
+        valid_label_ids: dict[int, int] = {}
         invalid_groups = 0
         for group_key, outcomes in outcomes_by_group.items():
             if len(units_by_group[group_key]) != 1:
@@ -146,6 +157,8 @@ def main() -> int:
                 invalid_groups += 1
                 continue
             valid_outcomes.update(group_outcomes)
+            for prediction_id in group_outcomes:
+                valid_label_ids[prediction_id] = label_by_group[group_key]
 
     settled_at = datetime.now(UTC)
     settlements: list[ShadowSettlement] = []
@@ -181,6 +194,7 @@ def main() -> int:
         settlements.append(
             ShadowSettlement(
                 decision_id=int(decision_id),
+                label_id=valid_label_ids[int(prediction_id)],
                 outcome=outcome,
                 pnl=row_pnl,
                 settled_at=settled_at,
@@ -202,7 +216,9 @@ def main() -> int:
         f"settled={settled} skipped_no_outcome={skipped_no_outcome} "
         f"converted_units={converted_units} invalid_groups={invalid_groups} "
         f"buys={buys} wins={wins_text} notional={notional:.4f} "
-        f"fee={fee:.4f} pnl={pnl:.4f} roi={roi:.2%}" + (" dry_run=1" if args.dry_run else ""),
+        f"fee={fee:.4f} pnl={pnl:.4f} roi={roi:.2%}"
+        + (" resettle=1" if args.resettle else "")
+        + (" dry_run=1" if args.dry_run else ""),
     )
     return 0
 

@@ -581,6 +581,7 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             ).fetchone()[0]
             settlement = ShadowSettlement(
                 decision_id=int(decision_id),
+                label_id=123,
                 outcome=True,
                 pnl=46.859,
                 settled_at=now,
@@ -588,9 +589,24 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             assert store.settle_shadow_decisions([settlement]) == 1
             assert store.settle_shadow_decisions([settlement]) == 0
             assert store.conn.execute(
-                "SELECT outcome, pnl FROM shadow_decisions WHERE decision_id = %s",
+                "SELECT outcome, pnl, settlement_label_id FROM shadow_decisions "
+                "WHERE decision_id = %s",
                 (decision_id,),
-            ).fetchone() == (True, Decimal("46.859"))
+            ).fetchone() == (True, Decimal("46.859"), 123)
+            revised = ShadowSettlement(
+                decision_id=int(decision_id),
+                label_id=456,
+                outcome=False,
+                pnl=-3.141,
+                settled_at=now,
+            )
+            assert store.settle_shadow_decisions([revised]) == 1
+            assert store.settle_shadow_decisions([revised]) == 0
+            assert store.conn.execute(
+                "SELECT outcome, pnl, settlement_label_id FROM shadow_decisions "
+                "WHERE decision_id = %s",
+                (decision_id,),
+            ).fetchone() == (False, Decimal("-3.141"), 456)
             positions, pnls = store.shadow_portfolio(
                 as_of=datetime(2031, 1, 2, 12, tzinfo=UTC),
                 run_id=run_id,
@@ -603,7 +619,7 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             )
             assert positions == []
             assert len(pnls) == 1
-            assert pnls[0].pnl == pytest.approx(46.859)
+            assert pnls[0].pnl == pytest.approx(-3.141)
 
             duplicate_config = {**config, "variant": "duplicate"}
             duplicate_run = replace(
@@ -643,7 +659,7 @@ def test_shadow_decisions_are_idempotent_and_settle() -> None:
             )
             assert positions == []
             assert len(pnls) == 1
-            assert pnls[0].pnl == pytest.approx(46.859)
+            assert pnls[0].pnl == pytest.approx(-3.141)
         finally:
             store.conn.rollback()
 

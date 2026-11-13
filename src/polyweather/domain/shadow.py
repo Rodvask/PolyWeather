@@ -41,6 +41,7 @@ class ShadowDecision:
 @dataclass(frozen=True, slots=True)
 class ShadowSettlement:
     decision_id: int
+    label_id: int
     outcome: bool
     pnl: float | None
     settled_at: datetime

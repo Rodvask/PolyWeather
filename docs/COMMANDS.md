@@ -55,6 +55,8 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/audit_settlement_alignment.py --start 2026-10-04 --end 2026-11-08 --kinds highest
 .venv/bin/python scripts/shadow_fills.py --run-id 27 --max-book-age-seconds 300 --statistics highest --persist
 .venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-10
+.venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-13 --resettle --dry-run
+.venv/bin/python scripts/settle_shadow.py --start 2026-11-10 --end 2026-11-13 --resettle
 .venv/bin/python scripts/shadow_report.py
 .venv/bin/python scripts/shadow_report.py --json
 .venv/bin/python scripts/shadow_report.py --end 2026-11-11 --json-out artifacts/shadow/report-2026-11-11.json

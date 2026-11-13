@@ -773,21 +773,34 @@ class PostgresStore:
         return inserted
 
     def settle_shadow_decisions(self, settlements: Iterable[ShadowSettlement]) -> int:
-        """Set outcomes and P&L once; repeated settlements are ignored."""
+        """Set outcomes and P&L, or reconcile a revised settlement label.
+
+        The update is idempotent: an unchanged settlement (same outcome and
+        label id) writes nothing. A different label id or result updates the
+        row, so a CLI/METAR revision cannot leave stale paper P&L behind.
+        """
         settled = 0
         with self.conn.cursor() as cursor:
             for settlement in settlements:
                 settled += cursor.execute(
                     """
                     UPDATE shadow_decisions
-                    SET outcome = %s, pnl = %s, settled_at = %s
-                    WHERE decision_id = %s AND outcome IS NULL
+                    SET outcome = %s, pnl = %s, settled_at = %s,
+                        settlement_label_id = %s
+                    WHERE decision_id = %s
+                      AND (
+                          outcome IS DISTINCT FROM %s
+                          OR settlement_label_id IS DISTINCT FROM %s
+                      )
                     """,
                     (
                         settlement.outcome,
                         settlement.pnl,
                         settlement.settled_at,
+                        settlement.label_id,
                         settlement.decision_id,
+                        settlement.outcome,
+                        settlement.label_id,
                     ),
                 ).rowcount
         return settled
