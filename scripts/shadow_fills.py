@@ -8,7 +8,9 @@ kept as ``BUY``; correlated alternatives are marked ``DUPLICATE_EVENT``. A BUY
 already held for the same event/target in any run or model is also suppressed
 unless ``--allow-existing-buys`` is given for independent research. Run
 ``collect.py`` and ``predict_brackets.py --persist`` first; this script only
-evaluates the persisted run.
+evaluates the persisted run. By default it rejects decisions taken after the
+station-local 15:00 cutoff plus the scheduler grace, so paper fills stay
+point-in-time; ``--no-decision-cutoff`` keeps late books for audit only.
 
 Example:
     .venv/bin/python scripts/shadow_fills.py --run-id 27 \
@@ -25,6 +27,7 @@ from pathlib import Path
 
 from polyweather.domain.shadow import ShadowDecision
 from polyweather.execution import OrderPolicy, execute_paper, plan_buy_order
+from polyweather.models.evaluation import station_decision_cutoff
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 
@@ -105,6 +108,24 @@ def _prior_buy_event_keys(
     return {str(row[0]) for row in rows}
 
 
+def _is_late_decision(
+    *,
+    as_of: datetime,
+    target_date: date,
+    station_id: str,
+    cutoff_hour: int = 15,
+    grace_minutes: int = 15,
+) -> bool:
+    """Return whether a paper decision was taken after the station cutoff."""
+    cutoff = station_decision_cutoff(
+        target_date,
+        station_id,
+        cutoff_hour=cutoff_hour,
+        grace_minutes=grace_minutes,
+    )
+    return as_of > cutoff
+
+
 def _book_rejection_reason(
     *,
     best_bid: float | None,
@@ -151,6 +172,23 @@ def main() -> int:
     parser.add_argument("--run-id", type=int, default=None)
     parser.add_argument("--max-book-age-seconds", type=float, default=300.0)
     parser.add_argument(
+        "--decision-cutoff-hour",
+        type=int,
+        default=15,
+        help="station-local decision cutoff hour (default: 15)",
+    )
+    parser.add_argument(
+        "--cutoff-grace-minutes",
+        type=int,
+        default=15,
+        help="minutes after the cutoff accepted for scheduler latency (default: 15)",
+    )
+    parser.add_argument(
+        "--no-decision-cutoff",
+        action="store_true",
+        help="keep late books for audit; never use for the paper portfolio",
+    )
+    parser.add_argument(
         "--max-spread-cents",
         type=float,
         default=None,
@@ -187,6 +225,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.max_book_age_seconds <= 0:
         parser.error("--max-book-age-seconds must be positive")
+    if not 0 <= args.decision_cutoff_hour <= 23:
+        parser.error("--decision-cutoff-hour must be in 0..23")
+    if args.cutoff_grace_minutes < 0:
+        parser.error("--cutoff-grace-minutes must be non-negative")
     if args.max_spread_cents is not None and args.max_spread_cents < 0:
         parser.error("--max-spread-cents must be non-negative")
     if args.max_shares <= 0:
@@ -227,6 +269,9 @@ def main() -> int:
         "max_impact_ticks": policy.max_impact_ticks,
         "statistics": sorted(statistics),
         "allow_existing_buys": args.allow_existing_buys,
+        "decision_cutoff": not args.no_decision_cutoff,
+        "decision_cutoff_hour": args.decision_cutoff_hour,
+        "cutoff_grace_minutes": args.cutoff_grace_minutes,
     }
     config_hash = payload_hash(config)
 
@@ -273,6 +318,7 @@ def main() -> int:
         decisions: list[dict[str, object]] = []
         no_book = 0
         stale_book = 0
+        late_book = 0
         missing_metadata = 0
         no_fill = 0
         executable_books = 0
@@ -295,6 +341,15 @@ def main() -> int:
         ) in rows:
             if not token_id:
                 no_book += 1
+                continue
+            if not args.no_decision_cutoff and _is_late_decision(
+                as_of=as_of,
+                target_date=target_date,
+                station_id=station_id,
+                cutoff_hour=args.decision_cutoff_hour,
+                grace_minutes=args.cutoff_grace_minutes,
+            ):
+                late_book += 1
                 continue
             book_row = store.latest_book(token_id, as_of=as_of)
             if book_row is None:
@@ -484,7 +539,8 @@ def main() -> int:
     print(
         f"summary rows={len(rows)} decisions={len(decisions)} "
         f"executable_books={executable_books} no_book={no_book} "
-        f"stale_book={stale_book} missing_metadata={missing_metadata} "
+        f"stale_book={stale_book} late_book={late_book} "
+        f"missing_metadata={missing_metadata} "
         f"one_sided_book={rejected_books['one_sided_book']} "
         f"crossed_book={rejected_books['crossed_book']} "
         f"market_not_accepting={rejected_books['market_not_accepting']} "
@@ -509,6 +565,7 @@ def main() -> int:
                     "persisted": persisted,
                     "executable_books": executable_books,
                     "rejected_books": rejected_books,
+                    "late_book": late_book,
                     "cross_run_duplicates": cross_run_duplicates,
                     "decisions": decisions,
                 },

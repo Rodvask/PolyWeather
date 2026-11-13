@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from scripts.shadow_fills import _book_rejection_reason, _select_event_winners, _suppress_prior_buys
+from datetime import UTC, date, datetime, timedelta
+
+from scripts.shadow_fills import (
+    _book_rejection_reason,
+    _is_late_decision,
+    _select_event_winners,
+    _suppress_prior_buys,
+)
 
 
 def test_select_event_winners_keeps_best_buy_per_event() -> None:
@@ -116,3 +123,33 @@ def test_suppress_prior_buys_blocks_only_already_held_events() -> None:
         "BUY",
         "NO_EDGE",
     ]
+
+
+def test_late_decision_rejects_only_after_station_cutoff() -> None:
+    # KLAX on 2026-11-11 is PST (UTC-8): 15:00 + 15 min grace = 23:15 UTC.
+    cutoff = datetime(2026, 11, 11, 23, 15, tzinfo=UTC)
+    assert not _is_late_decision(
+        as_of=cutoff,
+        target_date=date(2026, 11, 11),
+        station_id="polymarket_global:KLAX",
+    )
+    assert _is_late_decision(
+        as_of=cutoff + timedelta(seconds=1),
+        target_date=date(2026, 11, 11),
+        station_id="polymarket_global:KLAX",
+    )
+
+
+def test_late_decision_uses_each_station_timezone() -> None:
+    # KHOU is CST (UTC-6): its cutoff is 21:15 UTC, earlier than KLAX.
+    as_of = datetime(2026, 11, 11, 21, 16, tzinfo=UTC)
+    assert _is_late_decision(
+        as_of=as_of,
+        target_date=date(2026, 11, 11),
+        station_id="polymarket_global:KHOU",
+    )
+    assert not _is_late_decision(
+        as_of=as_of,
+        target_date=date(2026, 11, 11),
+        station_id="polymarket_global:KLAX",
+    )
