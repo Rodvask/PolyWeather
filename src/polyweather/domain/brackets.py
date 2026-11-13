@@ -14,20 +14,31 @@ _TAIL_RE = re.compile(
 )
 _CLOSED_RE = re.compile(rf"^(?P<low>{_NUM})\s*(?:-|TO)\s*(?P<high>{_NUM})$")
 _SINGLE_RE = re.compile(rf"^(?P<value>{_NUM})$")
+_COMPARISON_RE = re.compile(rf"^(?P<op>[<>≤≥])\s*(?P<value>{_NUM})$")
+_DASHES = str.maketrans({"–": "-", "—": "-", "−": "-"})
 
 
-def _infer_unit(text: str, default_unit: Unit | None) -> Unit:
+def bracket_unit_hint(text: str) -> Unit | None:
+    """Return the unit explicitly written in a bracket label, if any."""
     if re.search(r"°?\s*F\b", text, flags=re.IGNORECASE):
         return Unit.F
     if re.search(r"°?\s*C\b", text, flags=re.IGNORECASE):
         return Unit.C
+    return None
+
+
+def _infer_unit(text: str, default_unit: Unit | None) -> Unit:
+    explicit = bracket_unit_hint(text)
+    if explicit is not None:
+        return explicit
     if default_unit is None:
         raise ValueError(f"cannot infer unit from bracket label: {text!r}")
     return default_unit
 
 
 def _strip_unit(text: str) -> str:
-    cleaned = text.replace("°", " ").replace("º", " ")
+    cleaned = text.translate(_DASHES)
+    cleaned = cleaned.replace("°", " ").replace("º", " ")
     cleaned = re.sub(r"\b[CF]\b", " ", cleaned, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", cleaned).strip().upper()
 
@@ -57,6 +68,27 @@ def parse_bracket_label(label: str, default_unit: Unit | None = None) -> Bracket
             kind=BracketKind.LOWER_TAIL,
             low=None,
             high=value + Decimal("0.5"),
+            unit=unit,
+        )
+
+    comparison = _COMPARISON_RE.match(text)
+    if comparison:
+        value = Decimal(comparison.group("value"))
+        # Market labels such as ``<29°F`` mean the tail ending at 29.5,
+        # matching ``29°F or below`` and keeping the ladder contiguous.
+        if comparison.group("op") in {"<", "≤"}:
+            return Bracket(
+                label=label,
+                kind=BracketKind.LOWER_TAIL,
+                low=None,
+                high=value + Decimal("0.5"),
+                unit=unit,
+            )
+        return Bracket(
+            label=label,
+            kind=BracketKind.UPPER_TAIL,
+            low=value - Decimal("0.5"),
+            high=None,
             unit=unit,
         )
 

@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 
 from polyweather.data.gamma import GammaEvent, GammaMarket
-from polyweather.domain.brackets import parse_bracket_label
+from polyweather.domain.brackets import bracket_unit_hint, parse_bracket_label
 from polyweather.domain.models import (
     Bracket,
     BracketKind,
     SettlementSource,
     SettlementSpec,
     SettlementStatistic,
+    Unit,
     Venue,
 )
 from polyweather.domain.slugs import WeatherEventRef, parse_weather_event_slug
@@ -130,6 +132,28 @@ def _event_reference_date(event: GammaEvent) -> date | None:
         return None
 
 
+def _default_market_unit(event: GammaEvent, station_unit: Unit) -> Unit:
+    """Use the ladder's explicit unit for labels that omit it.
+
+    Some markets mix explicit and implicit labels, for example
+    ``57 or higher`` next to ``56°F``. A unique explicit unit is the ladder's
+    unit; otherwise the station unit remains the fallback.
+    """
+    hints = {
+        hint
+        for market in event.markets
+        if (hint := bracket_unit_hint(market.label)) is not None
+    }
+    return hints.pop() if len(hints) == 1 else station_unit
+
+
+def _modal_width(brackets: tuple[Bracket, ...]) -> Decimal | None:
+    widths = Counter(
+        bracket.width for bracket in brackets if bracket.width is not None
+    )
+    return widths.most_common(1)[0][0] if widths else None
+
+
 def build_event_catalog(event: GammaEvent) -> EventCatalog | None:
     ref = parse_weather_event_slug(
         event.slug,
@@ -151,10 +175,11 @@ def build_event_catalog(event: GammaEvent) -> EventCatalog | None:
             errors.append(
                 f"resolution station {settlement_station} != catalog station {station.icao}"
             )
-    markets: list[CatalogMarket] = []
+    parsed: list[tuple[GammaMarket, Bracket, str]] = []
     fallbacks: tuple[SettlementSource, ...] = ()
     if station.source is SettlementSource.METAR_ROUTINE:
         fallbacks = (SettlementSource.WEATHER_UNDERGROUND,)
+    default_unit = _default_market_unit(event, station.unit)
 
     for market in event.markets:
         if _is_non_bracket_label(market.label):
@@ -167,14 +192,9 @@ def build_event_catalog(event: GammaEvent) -> EventCatalog | None:
             errors.append(f"{label}: unsupported version {market.version!r}")
             continue
         try:
-            bracket = parse_bracket_label(market.label, default_unit=station.unit)
+            bracket = parse_bracket_label(market.label, default_unit=default_unit)
         except ValueError as exc:
             errors.append(f"{market.slug or market.market_id}: {exc}")
-            continue
-        if bracket.unit is not station.unit:
-            errors.append(
-                f"{market.slug or market.market_id}: unit {bracket.unit} != station {station.unit}"
-            )
             continue
         if not market.market_id:
             errors.append(f"{market.slug or '?'}: missing market_id")
@@ -184,30 +204,43 @@ def build_event_catalog(event: GammaEvent) -> EventCatalog | None:
             )
             continue
         description = market.description or str(event.raw.get("description") or "")
-        spec = SettlementSpec(
-            venue=Venue.POLYMARKET_GLOBAL,
-            market_id=market.market_id,
-            station_id=station.station_id,
-            date_local=ref.date,
-            timezone=station.timezone,
-            source=station.source,
-            statistic=SettlementStatistic(ref.kind),
-            unit=station.unit,
-            bracket_width=station.bracket_width,
-            fallback_sources=fallbacks,
-            rule_hash=_rule_hash(description),
-        )
-        markets.append(CatalogMarket(market=market, bracket=bracket, spec=spec))
+        parsed.append((market, bracket, description))
 
-    ladder_errors = validate_ladder(
-        tuple(item.bracket for item in markets),
-        expected_width=station.bracket_width,
+    brackets = tuple(bracket for _, bracket, _ in parsed)
+    units = {bracket.unit for bracket in brackets}
+    ladder_unit = next(iter(units)) if len(units) == 1 else station.unit
+    expected_width = station.bracket_width
+    if len(units) == 1 and ladder_unit is not station.unit:
+        # Cross-unit markets (for example London °F labels on a °C station)
+        # keep their market-native ladder. Validate the ladder in the unit the
+        # venue actually quotes instead of rejecting every bracket.
+        expected_width = _modal_width(brackets) or station.bracket_width
+    ladder_errors = validate_ladder(brackets, expected_width=expected_width)
+    markets = tuple(
+        CatalogMarket(
+            market=market,
+            bracket=bracket,
+            spec=SettlementSpec(
+                venue=Venue.POLYMARKET_GLOBAL,
+                market_id=market.market_id or "",
+                station_id=station.station_id,
+                date_local=ref.date,
+                timezone=station.timezone,
+                source=station.source,
+                statistic=SettlementStatistic(ref.kind),
+                unit=ladder_unit,
+                bracket_width=expected_width,
+                fallback_sources=fallbacks,
+                rule_hash=_rule_hash(description),
+            ),
+        )
+        for market, bracket, description in parsed
     )
     return EventCatalog(
         event=event,
         ref=ref,
         station=station,
-        markets=tuple(markets),
+        markets=markets,
         errors=tuple(errors) + ladder_errors,
     )
 

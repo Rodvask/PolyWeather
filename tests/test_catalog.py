@@ -98,6 +98,28 @@ def test_build_event_catalog_maps_station_and_spec() -> None:
     assert len(first.spec.rule_hash) == 64
 
 
+def test_build_event_catalog_keeps_cross_unit_market_ladder() -> None:
+    labels = ["55°F or below"] + [
+        f"{value}-{value + 1}°F" for value in range(56, 66, 2)
+    ] + ["66°F or higher"]
+    catalog = build_event_catalog(_event(labels))
+    assert catalog is not None
+    assert catalog.station.unit is Unit.C
+    assert catalog.errors == ()
+    assert catalog.markets[0].bracket.unit is Unit.F
+    assert catalog.markets[0].spec.unit is Unit.F
+    assert catalog.markets[0].spec.bracket_width == Decimal(2)
+
+
+def test_build_event_catalog_infers_unit_for_implicit_tail_label() -> None:
+    labels = ["55°F or below", "56-57°F", "58 or higher"]
+    catalog = build_event_catalog(_event(labels))
+    assert catalog is not None
+    assert catalog.errors == ()
+    assert all(item.bracket.unit is Unit.F for item in catalog.markets)
+    assert catalog.markets[-1].bracket.kind is BracketKind.UPPER_TAIL
+
+
 def test_catalog_flags_resolution_station_mismatch() -> None:
     assert resolution_icao("https://www.weather.gov/wrh/timeseries?site=kbkf") == "KBKF"
     assert resolution_icao("https://aviationweather.gov/api/data/metar?ids=EGLC") == "EGLC"

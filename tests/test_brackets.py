@@ -41,6 +41,22 @@ def test_parse_closed_range_celsius_with_to() -> None:
     assert bracket.width == Decimal("2")
 
 
+def test_parse_closed_range_with_unicode_dash() -> None:
+    bracket = parse_bracket_label("50–51 °F")
+    assert bracket.kind is BracketKind.CLOSED
+    assert bracket.low == Decimal("49.5")
+    assert bracket.high == Decimal("51.5")
+    assert bracket.unit is Unit.F
+
+
+def test_parse_less_than_comparison_as_lower_tail() -> None:
+    bracket = parse_bracket_label("<29°F")
+    assert bracket.kind is BracketKind.LOWER_TAIL
+    assert bracket.low is None
+    assert bracket.high == Decimal("29.5")
+    assert bracket.unit is Unit.F
+
+
 def test_parse_single_value() -> None:
     bracket = parse_bracket_label("13°C")
     assert bracket.kind is BracketKind.CLOSED

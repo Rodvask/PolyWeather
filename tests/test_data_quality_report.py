@@ -59,3 +59,9 @@ def test_dst_day_detection_for_us_transitions() -> None:
     assert _is_dst_day(date(2025, 3, 9), "America/New_York")
     assert _is_dst_day(date(2025, 11, 2), "America/New_York")
     assert not _is_dst_day(date(2025, 3, 10), "America/New_York")
+
+
+def test_dst_day_detection_for_london_transitions() -> None:
+    assert _is_dst_day(date(2025, 3, 30), "Europe/London")
+    assert _is_dst_day(date(2025, 10, 26), "Europe/London")
+    assert not _is_dst_day(date(2025, 3, 31), "Europe/London")
