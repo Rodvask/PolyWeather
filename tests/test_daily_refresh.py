@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
+
 import pytest
 
-from scripts.daily_refresh import _champion_version
+from polyweather.domain.models import SettlementStatistic
+from polyweather.models.artifacts import (
+    NOWCAST_MODEL_FAMILY,
+    write_model_artifact,
+)
+from polyweather.models.baseline import ForecastSample, fit_residuals
+from scripts.daily_refresh import _champion_version, _nowcast_version, _verified_nowcast
 
 
 class _Cursor:
@@ -56,4 +65,111 @@ def test_champion_version_rejects_duplicate_scope() -> None:
             _Store([("a",), ("b",)]),  # type: ignore[arg-type]
             family="equal_weight_residual_ensemble",
             lead_days=1,
+        )
+
+
+def test_nowcast_version_is_stable_and_sortable() -> None:
+    assert (
+        _nowcast_version(
+            date(2026, 11, 12),
+            "gfs_seamless",
+            1,
+            15,
+        )
+        == "nowcast-15-2026-11-12-gfs_seamless-lead1"
+    )
+
+
+class _ArtifactStore:
+    def __init__(self, sha256: str | None) -> None:
+        self.sha256 = sha256
+
+    def model_version_sha256(self, _version: str) -> str | None:
+        return self.sha256
+
+
+def test_verified_nowcast_accepts_registered_artifact(tmp_path) -> None:
+    sample = ForecastSample(
+        station_id="KLAX",
+        date_local=date(2026, 11, 10),
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        forecast_f=Decimal("70"),
+        observed_f=Decimal("71"),
+    )
+    model = fit_residuals([sample], min_samples=1, seasonal=False)
+    config = {
+        "model": "gfs_seamless",
+        "base_model": "gfs_seamless",
+        "model_version": "nowcast-v1",
+        "model_family": NOWCAST_MODEL_FAMILY,
+        "lead_days": 1,
+        "cutoff_hour": 15,
+        "late_high_hour": 15,
+        "min_samples": 1,
+    }
+    path = tmp_path / "nowcast.json"
+    sha256 = write_model_artifact(
+        path,
+        model=model,
+        model_version="nowcast-v1",
+        data_cutoff=date(2026, 11, 10),
+        config=config,
+        model_family=NOWCAST_MODEL_FAMILY,
+    )
+
+    _verified_nowcast(
+        store=_ArtifactStore(sha256),  # type: ignore[arg-type]
+        version="nowcast-v1",
+        path=path,
+        cutoff=date(2026, 11, 12),
+        base_model="gfs_seamless",
+        lead=1,
+        cutoff_hour=15,
+        late_high_hour=15,
+        min_samples=1,
+    )
+
+
+def test_verified_nowcast_rejects_future_cutoff(tmp_path) -> None:
+    sample = ForecastSample(
+        station_id="KLAX",
+        date_local=date(2026, 11, 12),
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        forecast_f=Decimal("70"),
+        observed_f=Decimal("71"),
+    )
+    model = fit_residuals([sample], min_samples=1, seasonal=False)
+    config = {
+        "model": "gfs_seamless",
+        "model_family": NOWCAST_MODEL_FAMILY,
+        "lead_days": 1,
+        "cutoff_hour": 15,
+        "late_high_hour": 15,
+        "min_samples": 1,
+    }
+    path = tmp_path / "nowcast.json"
+    sha256 = write_model_artifact(
+        path,
+        model=model,
+        model_version="nowcast-v1",
+        data_cutoff=date(2026, 11, 12),
+        config=config,
+        model_family=NOWCAST_MODEL_FAMILY,
+    )
+
+    with pytest.raises(RuntimeError, match="cutoff=.* > requested"):
+        _verified_nowcast(
+            store=_ArtifactStore(sha256),  # type: ignore[arg-type]
+            version="nowcast-v1",
+            path=path,
+            cutoff=date(2026, 11, 11),
+            base_model="gfs_seamless",
+            lead=1,
+            cutoff_hour=15,
+            late_high_hour=15,
+            min_samples=1,
         )

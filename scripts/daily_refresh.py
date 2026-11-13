@@ -7,10 +7,11 @@ builders and inference CLI:
 1. take the latest settled label date as the common data cutoff;
 2. build (or reuse) GFS/ECMWF/ICON baseline artifacts for each lead;
 3. build (or reuse) the equal-weight ensemble bundle for each lead;
-4. persist one prediction run per target/model version/lead using the
+4. build (or reuse) the point-in-time METAR nowcast residual artifact;
+5. persist one prediction run per target/model version/lead using the
    registered ensemble champion when present, otherwise the fresh bundle.
 
-``--build-only`` stops after step 3 so a caller can refresh market books
+``--build-only`` stops after step 4 so a caller can refresh market books
 immediately before the final fast prediction pass.
 
 Re-running after a partial failure is safe: registered artifacts are verified
@@ -30,7 +31,7 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-from polyweather.models.artifacts import load_model_artifact
+from polyweather.models.artifacts import NOWCAST_MODEL_FAMILY, load_model_artifact
 from polyweather.models.calibration_artifacts import (
     CalibrationArtifact,
     load_calibration_artifact,
@@ -77,6 +78,15 @@ def _ensemble_version(
 ) -> str:
     suffix = _min_samples_suffix(min_samples)
     return f"ensemble-equal-weight-refresh-{cutoff.isoformat()}-lead{lead}{suffix}"
+
+
+def _nowcast_version(
+    cutoff: date,
+    base_model: str,
+    lead: int,
+    cutoff_hour: int,
+) -> str:
+    return f"nowcast-{cutoff_hour:02d}-{cutoff.isoformat()}-{base_model}-lead{lead}"
 
 
 def _command(*parts: object) -> list[str]:
@@ -188,6 +198,47 @@ def _verified_bundle(
         raise RuntimeError(f"bundle {version} min_samples mismatch")
 
 
+def _verified_nowcast(
+    *,
+    store: PostgresStore,
+    version: str,
+    path: Path,
+    cutoff: date,
+    base_model: str,
+    lead: int,
+    cutoff_hour: int,
+    late_high_hour: int,
+    min_samples: int,
+) -> None:
+    artifact = load_model_artifact(
+        path,
+        allowed_families=(NOWCAST_MODEL_FAMILY,),
+    )
+    registered = store.model_version_sha256(version)
+    if registered is None:
+        raise RuntimeError(f"model_version={version} is not registered")
+    if artifact.model_version != version:
+        raise RuntimeError(f"nowcast version mismatch for {version}")
+    if artifact.sha256 != registered:
+        raise RuntimeError(f"nowcast sha256 mismatch for {version}")
+    if artifact.data_cutoff > cutoff:
+        raise RuntimeError(
+            f"nowcast {version} cutoff={artifact.data_cutoff} > requested {cutoff}",
+        )
+    if artifact.config.get("model_family") != NOWCAST_MODEL_FAMILY:
+        raise RuntimeError(f"nowcast {version} family mismatch")
+    if artifact.config.get("model") != base_model:
+        raise RuntimeError(f"nowcast {version} base model mismatch")
+    if int(artifact.config.get("lead_days", 0)) != lead:
+        raise RuntimeError(f"nowcast {version} lead mismatch")
+    if int(artifact.config.get("cutoff_hour", -1)) != cutoff_hour:
+        raise RuntimeError(f"nowcast {version} cutoff_hour mismatch")
+    if int(artifact.config.get("late_high_hour", -1)) != late_high_hour:
+        raise RuntimeError(f"nowcast {version} late_high_hour mismatch")
+    if int(artifact.config.get("min_samples", 0)) != min_samples:
+        raise RuntimeError(f"nowcast {version} min_samples mismatch")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -215,6 +266,34 @@ def main() -> int:
         help="use the freshly built ensemble bundle instead of the registered champion",
     )
     parser.add_argument(
+        "--skip-nowcast",
+        action="store_true",
+        help="do not build/verify the daily point-in-time nowcast artifact",
+    )
+    parser.add_argument(
+        "--nowcast-base-model",
+        default="gfs_seamless",
+        help="base forecast model for the nowcast residual artifact",
+    )
+    parser.add_argument(
+        "--nowcast-lead",
+        type=int,
+        default=1,
+        help="base forecast lead for the nowcast residual artifact (1..7)",
+    )
+    parser.add_argument(
+        "--nowcast-cutoff-hour",
+        type=int,
+        default=15,
+        help="station-local observation cutoff hour for the nowcast artifact",
+    )
+    parser.add_argument(
+        "--nowcast-late-high-hour",
+        type=int,
+        default=15,
+        help="hour after which the nowcast treats the day's high as settled",
+    )
+    parser.add_argument(
         "--calibration-artifact",
         type=Path,
         action="append",
@@ -228,6 +307,12 @@ def main() -> int:
         parser.error("--horizon must be in 1..7")
     if args.min_samples < 1:
         parser.error("--min-samples must be positive")
+    if args.nowcast_lead < 1 or args.nowcast_lead > 7:
+        parser.error("--nowcast-lead must be in 1..7")
+    if not 0 <= args.nowcast_cutoff_hour <= 23:
+        parser.error("--nowcast-cutoff-hour must be in 0..23")
+    if not 0 <= args.nowcast_late_high_hour <= 23:
+        parser.error("--nowcast-late-high-hour must be in 0..23")
 
     calibration_by_lead: dict[int, tuple[CalibrationArtifact, Path]] = {}
     for path in args.calibration_artifact:
@@ -267,6 +352,53 @@ def main() -> int:
             print(f"no usable cutoff before {args.date}")
             return 1
         print(f"date={args.date} horizon={args.horizon} cutoff={cutoff}")
+
+        if not args.skip_nowcast:
+            nowcast_version = _nowcast_version(
+                cutoff,
+                args.nowcast_base_model,
+                args.nowcast_lead,
+                args.nowcast_cutoff_hour,
+            )
+            nowcast_path = ARTIFACT_DIR / f"{nowcast_version}.json"
+            if store.model_version_sha256(nowcast_version) is None:
+                _run(
+                    _command(
+                        sys.executable,
+                        ROOT / "scripts" / "build_nowcast_artifact.py",
+                        "--model",
+                        args.nowcast_base_model,
+                        "--lead",
+                        args.nowcast_lead,
+                        "--cutoff-hour",
+                        args.nowcast_cutoff_hour,
+                        "--late-high-hour",
+                        args.nowcast_late_high_hour,
+                        "--end",
+                        cutoff.isoformat(),
+                        "--min-samples",
+                        args.min_samples,
+                        "--model-version",
+                        nowcast_version,
+                        "--artifact",
+                        nowcast_path,
+                    ),
+                    dry_run=args.dry_run,
+                    env=child_env,
+                )
+            if not args.dry_run:
+                _verified_nowcast(
+                    store=store,
+                    version=nowcast_version,
+                    path=nowcast_path,
+                    cutoff=cutoff,
+                    base_model=args.nowcast_base_model,
+                    lead=args.nowcast_lead,
+                    cutoff_hour=args.nowcast_cutoff_hour,
+                    late_high_hour=args.nowcast_late_high_hour,
+                    min_samples=args.min_samples,
+                )
+            print(f"nowcast {nowcast_version} cutoff={cutoff}")
 
         for lead in range(1, args.horizon + 1):
             target = args.date + timedelta(days=lead - 1)

@@ -552,7 +552,7 @@ class AdminStore:
                     "Registered nowcast@15 artifact is within the 7-day freshness target."
                     if nowcast_ok
                     else (
-                        "The primary nowcast artifact is old or missing; it is not rebuilt by cron."
+                        "The primary nowcast artifact is old or missing; inspect the daily refresh."
                     )
                 ),
             },

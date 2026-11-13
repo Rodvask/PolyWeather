@@ -31,6 +31,12 @@ changes the forward lock.
 
 ### Added
 
+- The daily refresh now retrains and registers one point-in-time METAR nowcast
+  residual artifact per cutoff (`nowcast-<hour>-<date>-<base>-lead<N>`) and
+  verifies its family, config and SHA before reuse. The intraday nowcast
+  scheduler therefore stops pinning the first registered artifact and picks up
+  the newest PIT model each day. `--build-only` warms it before market
+  collection; `--skip-nowcast` restores the previous manual-only behavior.
 - The daily shadow cycle now writes `artifacts/shadow/report-<target>.json` after
   settlement with `shadow_report.py --json-out`; `--skip-report` opts out. The
   report remains read-only and is not yet compared with the backtest. It is
