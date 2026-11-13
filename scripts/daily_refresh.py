@@ -14,6 +14,11 @@ builders and inference CLI:
 ``--build-only`` stops after step 4 so a caller can refresh market books
 immediately before the final fast prediction pass.
 
+A nowcast rebuild failure is a warning by default so an observation gap cannot
+abort the ensemble pipeline; ``--require-nowcast`` makes it fatal. The last
+registered artifact remains in service and the admin freshness check surfaces
+it if it goes stale.
+
 Re-running after a partial failure is safe: registered artifacts are verified
 and reused, and an existing prediction run is not duplicated. ``--force``
 persists a fresh run at the current decision time; the daily shadow cycle uses
@@ -271,6 +276,11 @@ def main() -> int:
         help="do not build/verify the daily point-in-time nowcast artifact",
     )
     parser.add_argument(
+        "--require-nowcast",
+        action="store_true",
+        help="fail the refresh when the nowcast artifact cannot be built or verified",
+    )
+    parser.add_argument(
         "--nowcast-base-model",
         default="gfs_seamless",
         help="base forecast model for the nowcast residual artifact",
@@ -313,6 +323,8 @@ def main() -> int:
         parser.error("--nowcast-cutoff-hour must be in 0..23")
     if not 0 <= args.nowcast_late_high_hour <= 23:
         parser.error("--nowcast-late-high-hour must be in 0..23")
+    if args.skip_nowcast and args.require_nowcast:
+        parser.error("--skip-nowcast and --require-nowcast are mutually exclusive")
 
     calibration_by_lead: dict[int, tuple[CalibrationArtifact, Path]] = {}
     for path in args.calibration_artifact:
@@ -361,44 +373,55 @@ def main() -> int:
                 args.nowcast_cutoff_hour,
             )
             nowcast_path = ARTIFACT_DIR / f"{nowcast_version}.json"
-            if store.model_version_sha256(nowcast_version) is None:
-                _run(
-                    _command(
-                        sys.executable,
-                        ROOT / "scripts" / "build_nowcast_artifact.py",
-                        "--model",
-                        args.nowcast_base_model,
-                        "--lead",
-                        args.nowcast_lead,
-                        "--cutoff-hour",
-                        args.nowcast_cutoff_hour,
-                        "--late-high-hour",
-                        args.nowcast_late_high_hour,
-                        "--end",
-                        cutoff.isoformat(),
-                        "--min-samples",
-                        args.min_samples,
-                        "--model-version",
-                        nowcast_version,
-                        "--artifact",
-                        nowcast_path,
-                    ),
-                    dry_run=args.dry_run,
-                    env=child_env,
+            try:
+                if store.model_version_sha256(nowcast_version) is None:
+                    _run(
+                        _command(
+                            sys.executable,
+                            ROOT / "scripts" / "build_nowcast_artifact.py",
+                            "--model",
+                            args.nowcast_base_model,
+                            "--lead",
+                            args.nowcast_lead,
+                            "--cutoff-hour",
+                            args.nowcast_cutoff_hour,
+                            "--late-high-hour",
+                            args.nowcast_late_high_hour,
+                            "--end",
+                            cutoff.isoformat(),
+                            "--min-samples",
+                            args.min_samples,
+                            "--model-version",
+                            nowcast_version,
+                            "--artifact",
+                            nowcast_path,
+                        ),
+                        dry_run=args.dry_run,
+                        env=child_env,
+                    )
+                if not args.dry_run:
+                    _verified_nowcast(
+                        store=store,
+                        version=nowcast_version,
+                        path=nowcast_path,
+                        cutoff=cutoff,
+                        base_model=args.nowcast_base_model,
+                        lead=args.nowcast_lead,
+                        cutoff_hour=args.nowcast_cutoff_hour,
+                        late_high_hour=args.nowcast_late_high_hour,
+                        min_samples=args.min_samples,
+                    )
+            except RuntimeError as exc:
+                if args.require_nowcast:
+                    print(f"nowcast refresh failed: {exc}", file=sys.stderr)
+                    return 1
+                print(
+                    f"warning: nowcast refresh failed; keeping the last registered "
+                    f"artifact: {exc}",
+                    file=sys.stderr,
                 )
-            if not args.dry_run:
-                _verified_nowcast(
-                    store=store,
-                    version=nowcast_version,
-                    path=nowcast_path,
-                    cutoff=cutoff,
-                    base_model=args.nowcast_base_model,
-                    lead=args.nowcast_lead,
-                    cutoff_hour=args.nowcast_cutoff_hour,
-                    late_high_hour=args.nowcast_late_high_hour,
-                    min_samples=args.min_samples,
-                )
-            print(f"nowcast {nowcast_version} cutoff={cutoff}")
+            else:
+                print(f"nowcast {nowcast_version} cutoff={cutoff}")
 
         for lead in range(1, args.horizon + 1):
             target = args.date + timedelta(days=lead - 1)

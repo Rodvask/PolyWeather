@@ -37,6 +37,10 @@ changes the forward lock.
   scheduler therefore stops pinning the first registered artifact and picks up
   the newest PIT model each day. `--build-only` warms it before market
   collection; `--skip-nowcast` restores the previous manual-only behavior.
+  A nowcast build/verify failure is a warning by default so an observation gap
+  cannot abort book collection or prediction persistence; `--require-nowcast`
+  makes it fatal for CI/deploy checks. The last registered artifact stays in
+  service and the admin freshness check surfaces staleness.
 - The daily shadow cycle now writes `artifacts/shadow/report-<target>.json` after
   settlement with `shadow_report.py --json-out`; `--skip-report` opts out. The
   report remains read-only and is not yet compared with the backtest. It is
