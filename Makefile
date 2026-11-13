@@ -5,7 +5,7 @@ LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative markouts execution shadow-marks health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative markouts execution capacity shadow-marks health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
 
 help:
 	@printf '%s\n' \
@@ -32,6 +32,7 @@ help:
 	  '  make relative   Rank YES_k + NO_j pairs for RUN_ID=<id>' \
 	  '  make markouts   Report 1/5/60m post-fill markouts (ARGS for options)' \
 	  '  make execution  Compare maker/taker entries on stored books (ARGS for options)' \
+	  '  make capacity   Report L2 capacity and book gaps (ARGS for options)' \
 	  '  make health     Check freshness (after the first collection cycle)' \
 	  '  make services   Install and enable the Linux systemd automation target' \
 	  '  make status     Show the automation target, timers and health' \
@@ -122,6 +123,9 @@ markouts:
 
 execution:
 	@$(LOAD_ENV) $(PY) scripts/execution_style_report.py $(ARGS)
+
+capacity:
+	@$(LOAD_ENV) $(PY) scripts/capacity_report.py $(ARGS)
 
 health:
 	@$(LOAD_ENV) $(PY) scripts/healthcheck.py
