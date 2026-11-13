@@ -1,11 +1,12 @@
 #!/usr/bin/env python
-"""Report stored top-of-book liquidity by target date, station and kind.
+"""Report stored top-of-book liquidity by target date, station, kind and protocol.
 
 This is a read-only, multi-day companion to ``spread_report.py``: it reads the
 append-only ``book_snapshots`` archive instead of hitting the live CLOB. With
 ``--cutoff-hour`` it keeps only the latest book at or before each station's
 local decision cutoff; without it, it summarizes the full stored day. It does
-not score models or place orders.
+not score models or place orders. v1 and v2 are reported separately so an
+empty v2 book does not dilute the v1 two-sided count.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ class BookRecord:
     target: date
     station: str
     kind: str
+    version: str
     market_id: str
     question: str
     observed_at: datetime
@@ -95,11 +97,11 @@ def _load_rows(store: PostgresStore, *, start: date, end: date) -> list[BookReco
         """
         WITH latest_market AS (
             SELECT DISTINCT ON (market_id)
-                   market_id, event_slug, question, token_yes
+                   market_id, event_slug, question, token_yes, version
             FROM market_snapshots
             ORDER BY market_id, snapshot_id DESC
         )
-        SELECT b.market_id, b.observed_at, m.event_slug, m.question,
+        SELECT b.market_id, b.observed_at, m.event_slug, m.question, m.version,
                b.best_bid, b.best_ask, b.bid_size, b.ask_size
         FROM book_snapshots b
         JOIN latest_market m USING (market_id)
@@ -118,7 +120,17 @@ def _load_rows(store: PostgresStore, *, start: date, end: date) -> list[BookReco
         if station.slug_city is not None
     }
     records: list[BookRecord] = []
-    for market_id, observed_at, event_slug, question, bid, ask, bid_size, ask_size in rows:
+    for (
+        market_id,
+        observed_at,
+        event_slug,
+        question,
+        version,
+        bid,
+        ask,
+        bid_size,
+        ask_size,
+    ) in rows:
         ref = parse_weather_event_slug(str(event_slug))
         if ref is None:
             continue
@@ -130,6 +142,7 @@ def _load_rows(store: PostgresStore, *, start: date, end: date) -> list[BookReco
                 target=ref.date,
                 station=station,
                 kind=ref.kind,
+                version=str(version or "?"),
                 market_id=str(market_id),
                 question=str(question),
                 observed_at=observed_at,
@@ -223,20 +236,26 @@ def main() -> int:
                 max(0.0, (cutoff - record.observed_at).total_seconds()),
             )
 
-    groups: dict[tuple[date, str, str], list[BookRow]] = defaultdict(list)
+    groups: dict[tuple[date, str, str, str], list[BookRow]] = defaultdict(list)
     for record in records:
-        groups[(record.target, record.station, record.kind)].append(
+        groups[(record.target, record.station, record.kind, record.version)].append(
             (record.bid, record.ask, record.bid_size, record.ask_size),
         )
 
     if args.detail:
         print(
-            "target station kind cutoff market question bid ask spread_c "
+            "target station kind version cutoff market question bid ask spread_c "
             "bid_size ask_size depth age_s",
         )
         for record in sorted(
             records,
-            key=lambda row: (row.target, row.station, row.kind, row.question),
+            key=lambda row: (
+                row.target,
+                row.station,
+                row.kind,
+                row.version,
+                row.question,
+            ),
         ):
             cutoff = station_decision_cutoff(
                 record.target,
@@ -256,21 +275,22 @@ def main() -> int:
             )
             print(
                 f"{record.target.isoformat()} {record.station} {record.kind:<7} "
-                f"{args.cutoff_hour} {record.market_id} {record.question[:60]!r} "
+                f"{record.version:<3} {args.cutoff_hour} {record.market_id} "
+                f"{record.question[:60]!r} "
                 f"{record.bid} {record.ask} {_fmt(None if spread is None else float(spread))} "
                 f"{record.bid_size} {record.ask_size} {depth} "
                 f"{(cutoff - record.observed_at).total_seconds():.1f}",
             )
 
     print(
-        "target station kind cutoff books two_sided one_sided empty "
+        "target station kind version cutoff books two_sided one_sided empty "
         "spread_med_c spread_p90_c depth_med age_med_s",
     )
-    for (target, station, kind), group in sorted(groups.items()):
+    for (target, station, kind, version), group in sorted(groups.items()):
         stats = _summarize(group)
         age = ages.get((target, station, kind))
         print(
-            f"{target.isoformat()} {station} {kind:<7} "
+            f"{target.isoformat()} {station} {kind:<7} {version:<3} "
             f"{'none' if args.cutoff_hour is None else str(args.cutoff_hour)} "
             f"{stats.books} {stats.two_sided} {stats.one_sided} {stats.empty} "
             f"{_fmt(stats.spread_median_c)} {_fmt(stats.spread_p90_c)} "
