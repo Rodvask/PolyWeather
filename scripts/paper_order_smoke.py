@@ -133,27 +133,33 @@ class _PaperBuy(Strategy):
         return self._fill
 
 
-async def _find_live_market() -> tuple[str, str]:
-    """Return a current weather event/market slug with a two-sided book."""
+async def _find_live_market() -> tuple[str, str, str]:
+    """Return a current weather event/market slug and protocol.
+
+    Prefer v2, the migration target, but fall back to v1 because v2 books can
+    still be empty. The caller prints the chosen protocol so a v1 fallback is
+    never presented as v2 paper execution.
+    """
     today = datetime.now(UTC).date()
     async with GammaClient() as gamma:
         events = await gamma.fetch_weather_events(limit=100)
     async with ClobClient() as clob:
-        for event in events:
-            ref = parse_weather_event_slug(event.slug)
-            if ref is None or ref.date < today:
-                continue
-            for market in event.markets[:12]:
-                if market.version not in {"v1", "v2"} or not market.slug:
+        for wanted in ("v2", "v1"):
+            for event in events:
+                ref = parse_weather_event_slug(event.slug)
+                if ref is None or ref.date < today:
                     continue
-                if market.yes_token is None:
-                    continue
-                try:
-                    book = await clob.get_book(market.yes_token)
-                except Exception:
-                    break
-                if book.mid is not None:
-                    return event.slug, market.slug
+                for market in event.markets[:12]:
+                    if market.version != wanted or not market.slug:
+                        continue
+                    if market.yes_token is None:
+                        continue
+                    try:
+                        book = await clob.get_book(market.yes_token)
+                    except Exception:
+                        break
+                    if book.mid is not None:
+                        return wanted, event.slug, market.slug
     raise RuntimeError("no current two-sided v1/v2 weather market found")
 
 
@@ -287,8 +293,8 @@ async def main() -> int:
 
     filled = False
     if not args.skip_paper:
-        event_slug, market_slug = await _find_live_market()
-        print(f"paper market: {event_slug} / {market_slug}")
+        version, event_slug, market_slug = await _find_live_market()
+        print(f"paper market ({version}): {event_slug} / {market_slug}")
         filled = await _run_paper_order(
             event_slug,
             market_slug,
