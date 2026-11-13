@@ -68,7 +68,7 @@ def main() -> int:
             f"""
             SELECT decision_id, run_id, yes_token, market_id, bracket_label,
                    fill_shares, fill_average_price, fill_fee, probability_lcb,
-                   book_observed_at, config
+                   book_observed_at, config, outcome, pnl
             FROM shadow_decisions
             WHERE {where}
             ORDER BY decision_id
@@ -90,6 +90,8 @@ def main() -> int:
             probability_lcb,
             observed_at,
             config,
+            outcome,
+            paper_pnl,
         ) in decisions:
             if (
                 token_id is None
@@ -119,6 +121,9 @@ def main() -> int:
                 skipped += 1
                 continue
             fee_rate = Decimal(str((config or {}).get("fee_rate", 0.05)))
+            settlement_price = None
+            if outcome is not None:
+                settlement_price = Decimal("1") if outcome else Decimal("0")
             try:
                 result = run_l2_entry_backtest(
                     token_id=token_id,
@@ -127,6 +132,7 @@ def main() -> int:
                     quantity=Decimal(paper_shares),
                     limit_price=limit,
                     fee_rate=fee_rate,
+                    settlement_price=settlement_price,
                     description=bracket or "",
                 )
             except ValueError:
@@ -145,6 +151,8 @@ def main() -> int:
                     result.average_price,
                     result.commission,
                     limit,
+                    paper_pnl,
+                    result.account_pnl,
                 ),
             )
 
@@ -155,6 +163,8 @@ def main() -> int:
     max_shares_delta = Decimal(0)
     max_average_delta = Decimal(0)
     max_fee_delta = Decimal(0)
+    max_pnl_delta = Decimal(0)
+    settled = 0
     for row in rows:
         (
             decision_id,
@@ -168,6 +178,8 @@ def main() -> int:
             engine_average,
             engine_fee,
             limit,
+            paper_pnl,
+            engine_pnl,
         ) = row
         shares_delta = engine_shares - Decimal(paper_shares)
         average_delta = engine_average - Decimal(paper_average)
@@ -175,19 +187,29 @@ def main() -> int:
         max_shares_delta = max(max_shares_delta, abs(shares_delta))
         max_average_delta = max(max_average_delta, abs(average_delta))
         max_fee_delta = max(max_fee_delta, abs(fee_delta))
+        pnl_text = "pnl=n/a"
+        if paper_pnl is not None and engine_pnl is not None:
+            pnl_delta = engine_pnl - Decimal(paper_pnl)
+            max_pnl_delta = max(max_pnl_delta, abs(pnl_delta))
+            settled += 1
+            pnl_text = (
+                f"paper_pnl={paper_pnl} engine_pnl={engine_pnl} "
+                f"delta_pnl={pnl_delta}"
+            )
         print(
             f"decision={decision_id} run={run_id} token={token_id[:12]} "
             f"bracket={bracket} limit={limit} "
             f"paper={paper_shares}@{paper_average} fee={paper_fee} "
             f"engine={engine_shares}@{engine_average} fee={engine_fee} "
             f"delta_shares={shares_delta} delta_avg={average_delta} "
-            f"delta_fee={fee_delta}",
+            f"delta_fee={fee_delta} {pnl_text}",
         )
     print(
-        f"reconciled={len(rows)} skipped={skipped} "
+        f"reconciled={len(rows)} settled={settled} skipped={skipped} "
         f"max_abs_shares_delta={max_shares_delta} "
         f"max_abs_average_delta={max_average_delta} "
-        f"max_abs_fee_delta={max_fee_delta}",
+        f"max_abs_fee_delta={max_fee_delta} "
+        f"max_abs_pnl_delta={max_pnl_delta}",
     )
     return 0
 
