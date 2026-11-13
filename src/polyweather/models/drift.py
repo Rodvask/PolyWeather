@@ -228,10 +228,14 @@ class DriftMultiplierIndex:
             if key in exact:
                 raise ValueError(f"duplicate drift scope: {key}")
             exact[key] = (multiplier, status)
-            contexts.setdefault((station_id, lead_days, statistic), {})[model] = (
-                multiplier,
-                status,
-            )
+            # Only ensemble members participate in the ensemble context.
+            # A nowcast (or any other model) sharing the same station/lead/
+            # statistic must not make ``set(candidates) != required_models``.
+            if model in required_models:
+                contexts.setdefault((station_id, lead_days, statistic), {})[model] = (
+                    multiplier,
+                    status,
+                )
         self._exact = exact
         self._contexts = contexts
         self._models = required_models

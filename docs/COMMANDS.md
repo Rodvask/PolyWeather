@@ -103,6 +103,9 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
 .venv/bin/python scripts/forward_microstructure.py --target-date 2026-11-10 --statistics highest,lowest
 .venv/bin/python scripts/predict_brackets.py --champion --champion-family equal_weight_residual_ensemble --target 2026-11-10 --lead 1
 .venv/bin/python scripts/drift_report.py --start 2026-09-01 --end 2026-11-09 --json --json-out artifacts/drift.json
+# The report adds the registered nowcast@15 scope by default; --no-nowcast omits it.
+.venv/bin/python scripts/drift_report.py --start 2026-09-01 --end 2026-11-09 --no-nowcast
+make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 .venv/bin/python scripts/drift_backtest.py --start 2026-08-01 --end 2026-11-02 --horizon 7 --label-mode retrospective
 .venv/bin/python scripts/preflight_orders.py --run-id <run_id> --drift-json artifacts/drift.json
 .venv/bin/python scripts/preflight_orders.py --run-id <run_id> --drift-latest

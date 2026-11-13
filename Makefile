@@ -5,7 +5,7 @@ LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate dashboard relative markouts execution capacity shadow-marks health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
+.PHONY: help setup install start db up migrate run collect nowcast shadow audit leakage gate drift dashboard relative markouts execution capacity shadow-marks health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
 
 help:
 	@printf '%s\n' \
@@ -26,6 +26,7 @@ help:
 	  '  make audit      Audit forward primary coverage' \
 	  '  make leakage    Audit persisted predictions for point-in-time leakage' \
 	  '  make gate       Evaluate all Gate G1 criteria' \
+	  '  make drift      Report residual drift and nowcast scope (ARGS for options)' \
 	  '  make dashboard  Render the static operations dashboard' \
 	  '  make web        Build the React admin console' \
 	  '  make admin      Serve the admin console on 127.0.0.1:8080' \
@@ -104,6 +105,9 @@ leakage:
 
 gate:
 	@$(LOAD_ENV) $(PY) scripts/gate_g1.py --live-gamma
+
+drift:
+	@$(LOAD_ENV) $(PY) scripts/drift_report.py $(ARGS)
 
 dashboard:
 	@$(LOAD_ENV) $(PY) scripts/ops_dashboard.py --hours 24

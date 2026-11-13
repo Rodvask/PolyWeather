@@ -240,3 +240,124 @@ def test_report_hash_ignores_generation_time_but_not_content() -> None:
     changed = {**payload, "end": "2026-11-10"}
     assert _report_hash(payload) == _report_hash(rerun)
     assert _report_hash(payload) != _report_hash(changed)
+
+
+def test_nowcast_loader_rebuilds_anchor_and_skips_missing_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from polyweather.domain.models import SettlementStatistic
+    from polyweather.domain.stations import initial_stations
+    from polyweather.models import drift_data
+    from polyweather.models.baseline import ForecastSample
+
+    station = initial_stations()[0]
+    sample = ForecastSample(
+        station_id=station.station_id,
+        date_local=date(2026, 11, 9),
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        forecast_f=Decimal("58"),
+        observed_f=Decimal("60"),
+    )
+
+    class Store:
+        def training_samples(self, **kwargs: object) -> tuple[ForecastSample, ...]:
+            assert kwargs["model"] == "gfs_seamless"
+            return (sample,)
+
+    monkeypatch.setattr(
+        drift_data,
+        "observed_so_far_f",
+        lambda *args, **kwargs: Decimal("62"),
+    )
+    grouped, skipped = drift_data.load_nowcast_residual_points(
+        Store(),  # type: ignore[arg-type]
+        start=date(2026, 11, 1),
+        end=date(2026, 11, 9),
+        stations=[],
+        base_model="gfs_seamless",
+        base_lead_days=1,
+        cutoff_hour=15,
+        late_high_hour=15,
+    )
+    key = (station.station_id, "nowcast@15", 1, "highest")
+    assert grouped[key][0].error_f == pytest.approx(2.0)
+    assert skipped == 0
+
+    monkeypatch.setattr(
+        drift_data,
+        "observed_so_far_f",
+        lambda *args, **kwargs: None,
+    )
+    grouped, skipped = drift_data.load_nowcast_residual_points(
+        Store(),  # type: ignore[arg-type]
+        start=date(2026, 11, 1),
+        end=date(2026, 11, 9),
+        stations=[],
+        base_model="gfs_seamless",
+        base_lead_days=1,
+        cutoff_hour=15,
+        late_high_hour=15,
+    )
+    assert grouped == {}
+    assert skipped == 1
+
+
+def test_nowcast_config_reads_registry_without_artifact_file() -> None:
+    from datetime import date
+
+    from scripts.drift_report import _load_nowcast_config
+
+    class Result:
+        def fetchone(self) -> tuple[object, ...]:
+            return (
+                "nowcast-test",
+                "a" * 64,
+                {
+                    "model": "gfs_seamless",
+                    "lead_days": 1,
+                    "cutoff_hour": 15,
+                    "late_high_hour": 15,
+                    "nowcast_model": "nowcast@15",
+                },
+                date(2026, 11, 9),
+            )
+
+    class Connection:
+        def execute(self, *args: object, **kwargs: object) -> Result:
+            return Result()
+
+    class Store:
+        conn = Connection()
+
+        def model_version_sha256(self, version: str) -> str:
+            assert version == "nowcast-test"
+            return "a" * 64
+
+    config = _load_nowcast_config(Store(), None, disabled=False)  # type: ignore[arg-type]
+    assert config is not None
+    assert config["source"] == "registry"
+    assert config["nowcast_model"] == "nowcast@15"
+    assert config["base_lead_days"] == 1
+
+
+def test_drift_index_ensemble_ignores_non_member_scopes() -> None:
+    from polyweather.models.drift import DriftMultiplierIndex
+
+    index = DriftMultiplierIndex(
+        [
+            _scope(model="nowcast@15", lead=1),
+            _scope(model="gfs_seamless", lead=1),
+            _scope(model="ecmwf_ifs025", lead=1),
+            _scope(model="icon_seamless", lead=1),
+        ]
+    )
+    assert index.multiplier(
+        station_id="NYC",
+        model="ensemble",
+        statistic="highest",
+        lead_days=1,
+    ) == (1.0, "drift_ok")

@@ -9,7 +9,10 @@ from typing import TYPE_CHECKING
 
 from polyweather.domain.models import Unit
 from polyweather.domain.settlement import temperature_for_unit
+from polyweather.domain.stations import initial_stations
+from polyweather.features.nowcast import observed_so_far_f
 from polyweather.models.drift import ResidualPoint
+from polyweather.models.nowcast import nowcast_anchor
 
 if TYPE_CHECKING:
     from polyweather.storage.postgres import PostgresStore
@@ -111,3 +114,85 @@ def load_residual_points(
             ResidualPoint(date_local=date_local, error_f=forecast_f - observed_f),
         )
     return grouped, skipped_unit
+
+
+def load_nowcast_residual_points(
+    store: PostgresStore,
+    *,
+    start: date,
+    end: date,
+    stations: list[str],
+    base_model: str,
+    base_lead_days: int,
+    cutoff_hour: int,
+    late_high_hour: int,
+    nowcast_model: str | None = None,
+    sources: tuple[str, ...] = ("iem_asos",),
+    label_as_of: datetime | None = None,
+) -> tuple[dict[tuple[str, str, int, str], list[ResidualPoint]], int]:
+    """Reconstruct the production nowcast anchor and its daily residuals.
+
+    The anchor is deterministic (observed extreme versus the archived base
+    forecast), so historical residuals can be rebuilt from the same inputs as
+    ``build_nowcast_artifact``. The scope key is the inference model name and
+    lead (the cutoff hour), which is what ``predict_brackets`` writes for a
+    ``nowcast@<cutoff>`` run. Days without observations before the cutoff are
+    skipped instead of being treated as zero error.
+    """
+    if base_lead_days < 1:
+        raise ValueError("base_lead_days must be positive")
+    if not 0 <= cutoff_hour <= 23:
+        raise ValueError("cutoff_hour must be in 0..23")
+    if not 0 <= late_high_hour <= 23:
+        raise ValueError("late_high_hour must be in 0..23")
+    model_name = (nowcast_model or f"nowcast@{cutoff_hour}").strip()
+    if not model_name:
+        raise ValueError("nowcast_model must be non-empty")
+    if label_as_of is not None and label_as_of.tzinfo is None:
+        raise ValueError("label_as_of must be timezone-aware")
+
+    samples = store.training_samples(
+        model=base_model,
+        lead_days=base_lead_days,
+        start=start,
+        end=end,
+        label_as_of=label_as_of,
+    )
+    station_specs = {station.station_id: station for station in initial_stations()}
+    selected = set(stations)
+    grouped: dict[tuple[str, str, int, str], list[ResidualPoint]] = defaultdict(list)
+    skipped = 0
+    for sample in samples:
+        if selected and sample.station_id not in selected:
+            continue
+        station = station_specs.get(sample.station_id)
+        if station is None:
+            skipped += 1
+            continue
+        observed = observed_so_far_f(
+            store,
+            station,
+            sample.date_local,
+            sample.statistic,
+            cutoff_hour,
+            sources=sources,
+        )
+        if observed is None:
+            skipped += 1
+            continue
+        anchor = nowcast_anchor(
+            sample.statistic,
+            observed_f=observed,
+            forecast_f=sample.forecast_f,
+            cutoff_hour=cutoff_hour,
+            late_high_hour=late_high_hour,
+        )
+        grouped[
+            (sample.station_id, model_name, base_lead_days, sample.statistic.value)
+        ].append(
+            ResidualPoint(
+                date_local=sample.date_local,
+                error_f=float(anchor - sample.observed_f),
+            ),
+        )
+    return grouped, skipped

@@ -71,12 +71,15 @@ changes the forward lock.
   psycopg 3.3.9, httpx 0.28.1, Pydantic 2.14.3, React 19.3, TypeScript 7.0.2,
   Vite 8.3.8 and TanStack Query 5.107.1. TypeScript 7 required dropping
   `baseUrl` from `tsconfig.json`.
-- `preflight_orders.py` reports `drift_paused_by_reason` in stdout and JSON.
-  This is diagnostic only: the production `nowcast@15` model still has no drift
-  scope (10 runs over two dates, so every station/lead scope is below
-  `min_samples=5`). A nowcast run passed to preflight with drift enabled fails
-  closed with `drift_scope_missing`; `nowcast_intraday` writes shadow fills
-  directly and does not call preflight today. No base-model proxy is used.
+- Drift reporting now covers the production `nowcast@15` model. The report
+  reconstructs the anchor from the registered nowcast config and archived
+  observations before the local cutoff, emits scope `(station, nowcast@15,
+  lead=1, statistic)`, and matches the key written by `prediction_runs`.
+  `preflight_orders --drift-json` matched a real nowcast run with
+  `drift_paused=0`, while a same-lead ensemble run retained its drift
+  multipliers because non-member scopes are excluded from the ensemble
+  context. `--no-nowcast` disables the added scopes. No artifact file is
+  required at runtime because the config comes from `model_versions`.
 - Explicit market-blend inference. `predict_brackets.py --market-blend-weight W`
   blends the calibrated ladder with a complete fresh normalized last-price ladder
   (`latest_price`) in logit space and renormalizes; it requires every bracket price, respects

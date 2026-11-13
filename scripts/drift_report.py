@@ -27,8 +27,15 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from polyweather.models.artifacts import (
+    NOWCAST_MODEL_FAMILY,
+    load_model_artifact,
+)
 from polyweather.models.drift import detect_residual_drift
-from polyweather.models.drift_data import load_residual_points
+from polyweather.models.drift_data import (
+    load_nowcast_residual_points,
+    load_residual_points,
+)
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -47,6 +54,102 @@ def _report_hash(payload: dict[str, object]) -> str:
         allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _load_nowcast_config(
+    store: PostgresStore,
+    path: Path | None,
+    *,
+    disabled: bool,
+) -> dict[str, object] | None:
+    """Resolve the production nowcast artifact and its drift scope config.
+
+    Without an explicit artifact, use the newest registered nowcast version
+    (champion first) and read its config from the registry. That keeps the
+    scheduled report working when model artifacts are not baked into an image.
+    An explicit artifact is validated against its registry SHA-256.
+    """
+    if disabled:
+        return None
+    model_version: str
+    artifact_sha: str
+    data_cutoff: str
+    source: str
+    artifact_path: str | None = None
+    if path is None:
+        row = store.conn.execute(
+            """
+            SELECT model_version, artifact_sha256, config, data_cutoff
+            FROM model_versions
+            WHERE model_family = %s
+            ORDER BY (status = 'champion') DESC, created_at DESC
+            LIMIT 1
+            """,
+            (NOWCAST_MODEL_FAMILY,),
+        ).fetchone()
+        if row is None:
+            return None
+        model_version, artifact_sha, config, cutoff_date = row
+        data_cutoff = cutoff_date.isoformat()
+        source = "registry"
+    else:
+        try:
+            artifact = load_model_artifact(
+                path,
+                allowed_families=(NOWCAST_MODEL_FAMILY,),
+            )
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"invalid nowcast artifact {path}: {exc}") from exc
+        model_version = artifact.model_version
+        artifact_sha = artifact.sha256
+        data_cutoff = artifact.data_cutoff.isoformat()
+        config = artifact.config
+        artifact_path = str(path)
+        source = "artifact"
+        registry_sha = store.model_version_sha256(model_version)
+        if registry_sha is None:
+            raise ValueError(
+                f"nowcast model_version {model_version!r} is not registered",
+            )
+        if registry_sha != artifact_sha:
+            raise ValueError(
+                f"nowcast artifact sha256={artifact_sha} does not match "
+                f"registry sha256={registry_sha}",
+            )
+    try:
+        base_model = str(config.get("base_model") or config.get("model") or "")
+        base_lead_days = int(config["lead_days"])
+        cutoff_hour = int(config["cutoff_hour"])
+        late_high_hour = int(config.get("late_high_hour", cutoff_hour))
+        nowcast_model = str(
+            config.get("nowcast_model") or f"nowcast@{cutoff_hour}",
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"invalid nowcast config for {model_version!r}: {exc}",
+        ) from exc
+    if not base_model:
+        raise ValueError("nowcast artifact has no base_model")
+    if base_lead_days < 1:
+        raise ValueError("nowcast artifact lead_days must be positive")
+    if not 0 <= cutoff_hour <= 23:
+        raise ValueError("nowcast artifact cutoff_hour must be in 0..23")
+    if not 0 <= late_high_hour <= 23:
+        raise ValueError("nowcast artifact late_high_hour must be in 0..23")
+    if not nowcast_model:
+        raise ValueError("nowcast artifact has no nowcast_model")
+    return {
+        "model_version": model_version,
+        "source": source,
+        "artifact_path": artifact_path,
+        "artifact_sha256": artifact_sha,
+        "data_cutoff": data_cutoff,
+        "base_model": base_model,
+        "base_lead_days": base_lead_days,
+        "cutoff_hour": cutoff_hour,
+        "late_high_hour": late_high_hour,
+        "nowcast_model": nowcast_model,
+    }
 
 
 def _csv(value: str | None) -> list[str]:
@@ -89,6 +192,22 @@ def main() -> int:
     parser.add_argument("--model", default=None, help="comma-separated forecast models")
     parser.add_argument("--lead", default=None, help="comma-separated lead days")
     parser.add_argument(
+        "--nowcast-artifact",
+        type=Path,
+        default=None,
+        help="nowcast model artifact; default: latest registered nowcast artifact",
+    )
+    parser.add_argument(
+        "--no-nowcast",
+        action="store_true",
+        help="do not add the production nowcast drift scope",
+    )
+    parser.add_argument(
+        "--nowcast-sources",
+        default="iem_asos",
+        help="comma-separated observation sources for historical nowcast anchors",
+    )
+    parser.add_argument(
         "--only-degraded",
         action="store_true",
         help="hide ok/insufficient scopes (diagnostic only; report becomes incomplete)",
@@ -124,6 +243,9 @@ def main() -> int:
         parser.error("--lead values must be integers")
     if any(lead < 1 for lead in leads):
         parser.error("--lead values must be positive")
+    nowcast_sources = tuple(_csv(args.nowcast_sources))
+    if not args.no_nowcast and not nowcast_sources:
+        parser.error("--nowcast-sources needs at least one source")
 
     with PostgresStore(args.dsn) as store:
         latest_label = store.conn.execute(
@@ -133,6 +255,14 @@ def main() -> int:
         if end is None:
             print("no settlement labels")
             return 0
+        try:
+            nowcast = _load_nowcast_config(
+                store,
+                args.nowcast_artifact,
+                disabled=args.no_nowcast,
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            parser.error(f"nowcast: {exc}")
         grouped, skipped_unit = load_residual_points(
             store,
             start=args.start,
@@ -141,6 +271,28 @@ def main() -> int:
             models=models,
             leads=leads,
         )
+        skipped_nowcast = 0
+        if (
+            nowcast is not None
+            and (not models or str(nowcast["nowcast_model"]) in models)
+            and (not leads or int(nowcast["base_lead_days"]) in leads)
+        ):
+            nowcast_grouped, skipped_nowcast = load_nowcast_residual_points(
+                store,
+                start=args.start,
+                end=end,
+                stations=stations,
+                base_model=str(nowcast["base_model"]),
+                base_lead_days=int(nowcast["base_lead_days"]),
+                cutoff_hour=int(nowcast["cutoff_hour"]),
+                late_high_hour=int(nowcast["late_high_hour"]),
+                nowcast_model=str(nowcast["nowcast_model"]),
+                sources=nowcast_sources,
+            )
+            overlap = set(grouped) & set(nowcast_grouped)
+            if overlap:
+                raise ValueError(f"duplicate drift scopes: {sorted(overlap)}")
+            grouped.update(nowcast_grouped)
 
     scopes: list[dict[str, object]] = []
     for (station_id, model, lead_days, statistic), points in sorted(grouped.items()):
@@ -190,6 +342,7 @@ def main() -> int:
             default=args.insufficient_multiplier,
         ),
         "skipped_unit": skipped_unit,
+        "skipped_nowcast": skipped_nowcast,
     }
     filters = {
         "stations": sorted(stations),
@@ -221,6 +374,7 @@ def main() -> int:
             "insufficient_multiplier": args.insufficient_multiplier,
         },
         "summary": summary,
+        "nowcast": nowcast,
         "scopes": scopes,
     }
     if args.persist:
@@ -270,6 +424,8 @@ def main() -> int:
             )
         if skipped_unit:
             print(f"  skipped_unit_rows={skipped_unit}")
+        if skipped_nowcast:
+            print(f"  skipped_nowcast_rows={skipped_nowcast}")
     return 0
 
 
