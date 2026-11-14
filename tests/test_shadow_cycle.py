@@ -105,3 +105,28 @@ def test_dry_run_includes_shadow_report(monkeypatch, capsys) -> None:
     )
     assert f"report-{target.isoformat()}.json" in report_line
     assert f"--end {(target + timedelta(days=1)).isoformat()}" in report_line
+
+
+def test_dry_run_can_include_calibration_candidates(monkeypatch, capsys) -> None:
+    target = date.today()
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "shadow_cycle.py",
+            "--date",
+            target.isoformat(),
+            "--horizon",
+            "2",
+            "--calibration-candidates",
+            "--dry-run",
+        ],
+    )
+    assert main() == 0
+    out = capsys.readouterr().out
+    calibration_line = next(
+        line
+        for line in out.splitlines()
+        if "scripts/daily_refresh.py" in line and "--calibration-latest" in line
+    )
+    assert f"--date {target.isoformat()}" in calibration_line
+    assert "--horizon 2" in calibration_line

@@ -107,6 +107,14 @@ def main() -> int:
     parser.add_argument("--skip-settle", action="store_true")
     parser.add_argument("--skip-report", action="store_true")
     parser.add_argument(
+        "--calibration-candidates",
+        action="store_true",
+        help=(
+            "persist an extra ensemble+calibration prediction run for evaluation; "
+            "these predictions never create shadow fills"
+        ),
+    )
+    parser.add_argument(
         "--statistics",
         default="highest",
         help="comma-separated highest/lowest for shadow fills (default: highest)",
@@ -217,6 +225,15 @@ def main() -> int:
         args.horizon,
         "--force",
     )
+    calibration_command = _command(
+        sys.executable,
+        ROOT / "scripts" / "daily_refresh.py",
+        "--date",
+        args.date.isoformat(),
+        "--horizon",
+        args.horizon,
+        "--calibration-latest",
+    )
     build_command = _command(
         sys.executable,
         ROOT / "scripts" / "daily_refresh.py",
@@ -248,6 +265,10 @@ def main() -> int:
             for command in collect_commands:
                 print("$ " + " ".join(shlex.quote(part) for part in command))
         print("$ " + " ".join(shlex.quote(part) for part in refresh_command))
+        if args.calibration_candidates:
+            print(
+                "$ " + " ".join(shlex.quote(part) for part in calibration_command)
+            )
         if not args.skip_report:
             print("$ " + " ".join(shlex.quote(part) for part in report_command))
         print("dry-run: skipping run discovery, shadow_fills, settle_shadow, shadow_report")
@@ -263,6 +284,20 @@ def main() -> int:
         for command in collect_commands:
             _run(command, env=env)
     _run(refresh_command, env=env)
+    calibration_error: RuntimeError | None = None
+    if args.calibration_candidates:
+        try:
+            _run(calibration_command, env=env)
+        except RuntimeError as exc:
+            # Calibration candidates are evaluation-only and never create
+            # shadow fills. A missing/stale calibration artifact must not fail
+            # the primary shadow cycle.
+            calibration_error = exc
+            print(
+                "calibration candidate run failed; continuing with base "
+                "ensemble predictions",
+                file=sys.stderr,
+            )
 
     with PostgresStore(args.dsn) as store:
         runs = _select_daily_runs(
@@ -330,7 +365,8 @@ def main() -> int:
     if not args.skip_report:
         _run(report_command, env=env)
 
-    print(f"shadow_cycle target={args.date} runs={run_ids}")
+    suffix = " calibration_candidates=failed" if calibration_error else ""
+    print(f"shadow_cycle target={args.date} runs={run_ids}{suffix}")
     if fill_error is not None:
         raise fill_error
     return 0

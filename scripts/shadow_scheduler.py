@@ -161,6 +161,7 @@ def _cycle_command(
         str(horizon),
         "--statistics",
         statistics,
+        "--calibration-candidates",
     ]
 
 

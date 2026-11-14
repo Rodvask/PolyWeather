@@ -15,3 +15,4 @@ def test_scheduler_cycle_command_does_not_expose_dsn() -> None:
     )
     assert "--dsn" not in command
     assert all("postgresql://" not in part for part in command)
+    assert "--calibration-candidates" in command

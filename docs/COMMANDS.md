@@ -68,6 +68,9 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/execution_style_report.py --start 2026-11-10 --end 2026-11-11 --shares 5 --horizons 1,5,60
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --dry-run
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2
+# --calibration-candidates also persists ensemble+calibration predictions for
+# evaluation; they never create shadow fills. The scheduler enables this.
+.venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --calibration-candidates
 # --no-drift disables the latest drift snapshot; --max-drift-age-days bounds its age.
 .venv/bin/python scripts/shadow_cycle.py --date 2026-11-10 --horizon 2 --no-drift
 .venv/bin/python scripts/shadow_scheduler.py --once --dry-run
