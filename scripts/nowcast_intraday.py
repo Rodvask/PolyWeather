@@ -662,8 +662,8 @@ def _execute(
             ran = 0
             late = 0
             for artifact_to_run, run_fills in (
-                (artifact, fills),
                 (locked_artifact, False),
+                (artifact, fills),
             ):
                 if artifact_to_run is None:
                     continue

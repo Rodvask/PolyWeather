@@ -284,20 +284,6 @@ def main() -> int:
         for command in collect_commands:
             _run(command, env=env)
     _run(refresh_command, env=env)
-    calibration_error: RuntimeError | None = None
-    if args.calibration_candidates:
-        try:
-            _run(calibration_command, env=env)
-        except RuntimeError as exc:
-            # Calibration candidates are evaluation-only and never create
-            # shadow fills. A missing/stale calibration artifact must not fail
-            # the primary shadow cycle.
-            calibration_error = exc
-            print(
-                "calibration candidate run failed; continuing with base "
-                "ensemble predictions",
-                file=sys.stderr,
-            )
 
     with PostgresStore(args.dsn) as store:
         runs = _select_daily_runs(
@@ -361,6 +347,20 @@ def main() -> int:
             ),
             env=env,
         )
+
+    calibration_error: RuntimeError | None = None
+    if args.calibration_candidates:
+        try:
+            _run(calibration_command, env=env)
+        except RuntimeError as exc:
+            # Calibration candidates are evaluation-only and never create
+            # shadow fills. Run them after the primary fills and settlement so
+            # a slow or broken candidate cannot block the paper cycle.
+            calibration_error = exc
+            print(
+                "calibration candidate run failed; primary cycle completed",
+                file=sys.stderr,
+            )
 
     if not args.skip_report:
         _run(report_command, env=env)

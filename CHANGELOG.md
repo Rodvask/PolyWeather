@@ -15,9 +15,9 @@ changes the forward lock.
 - The daily shadow scheduler now persists an `ensemble+calibration` candidate
   prediction run alongside the uncalibrated ensemble run. The pass uses the
   latest pre-epoch calibration artifact, never creates shadow fills, and is
-  failure-isolated from the primary cycle. This provides a forward sample for
-  calibration A/B evaluation without promoting calibration into the locked
-  track.
+  failure-isolated after primary fills/settlement. This provides a forward
+  sample for calibration A/B evaluation without promoting calibration into the
+  locked track.
 
 ### Fixed
 

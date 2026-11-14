@@ -13,6 +13,7 @@ from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 from scripts.nowcast_intraday import (
     NowcastArtifact,
+    _execute,
     _fill_command,
     _heartbeat_status,
     _locked_artifact,
@@ -224,6 +225,84 @@ def _write_lock(tmp_path: Path, sha: str) -> Path:
     path = tmp_path / "lock.json"
     path.write_text(json.dumps(payload))
     return path
+
+
+def test_execute_persists_locked_track_before_live_fills(monkeypatch) -> None:
+    station = next(s for s in initial_stations() if s.icao == "KMIA")
+    target = date(2026, 11, 10)
+    as_of = datetime(2026, 11, 10, 20, 5, tzinfo=UTC)
+    live = NowcastArtifact(
+        model_version="nowcast-live",
+        path=Path("/tmp/live.json"),
+        base_model="gfs_seamless",
+        lead_days=1,
+        cutoff_hour=15,
+    )
+    locked = NowcastArtifact(
+        model_version="nowcast-locked",
+        path=Path("/tmp/locked.json"),
+        base_model="gfs_seamless",
+        lead_days=1,
+        cutoff_hour=15,
+    )
+    calls: list[tuple[str, bool]] = []
+
+    class _Store:
+        def __init__(self, _dsn: str) -> None:
+            pass
+
+        def __enter__(self) -> _Store:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def _fake_ensure(**kwargs: object) -> tuple[bool, bool, bool]:
+        artifact = kwargs["artifact"]
+        assert isinstance(artifact, NowcastArtifact)
+        calls.append((artifact.model_version, bool(kwargs["fills"])))
+        if artifact is live:
+            raise RuntimeError("live fills failed")
+        return False, False, True
+
+    monkeypatch.setattr("scripts.nowcast_intraday.PostgresStore", _Store)
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday.initial_stations",
+        lambda: [station],
+    )
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday.due_stations",
+        lambda *_args, **_kwargs: [(station, target, as_of)],
+    )
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday._latest_artifact",
+        lambda *_args, **_kwargs: live,
+    )
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday._locked_artifact",
+        lambda *_args, **_kwargs: locked,
+    )
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday._ensure_prediction",
+        _fake_ensure,
+    )
+
+    with pytest.raises(RuntimeError, match="live fills failed"):
+        _execute(
+            dsn="postgresql://example/db",
+            as_of=as_of,
+            cutoff_hour=15,
+            window_hours=6,
+            grace_minutes=15,
+            timeout=1,
+            fills=True,
+            use_drift=False,
+            max_drift_age_days=0,
+            dry_run=True,
+            forward_lock=Path("/tmp/lock.json"),
+        )
+
+    assert calls == [("nowcast-locked", False), ("nowcast-live", True)]
 
 
 def test_locked_artifact_pins_registered_primary(tmp_path: Path) -> None:
