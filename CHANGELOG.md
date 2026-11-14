@@ -12,16 +12,20 @@ changes the forward lock.
 
 ### Fixed
 
+- An invalid or missing forward-lock manifest now records
+  `data_health.forward_audit=degraded` before the audit exits. Previously the
+  service failed before writing health, so the last `ok` state could mask a
+  broken active epoch until the freshness threshold expired.
 - `forward_score` no longer requires a target before the active epoch start.
   Before the first new-epoch settlement it records `ok` with `required_target:
   null`; previously it would have demanded 2026-11-13 labels and marked the new
   epoch degraded. `daily_refresh --calibration-latest` now bounds calibration
   selection by the active epoch start instead of a hard-coded date.
-- The Docker image now includes `docs/forward-lock.json`. Without it the
-  container's scheduled `forward_score` and `audit_forward_predictions` jobs
-  exited with `FileNotFoundError`, so forward scoring was silently degraded and
-  the forward audit never recorded health. The lock remains excluded from the
-  rest of the image.
+- The Docker image now includes every `docs/forward-lock*.json` manifest. Without
+  it the container's scheduled `forward_score` and `audit_forward_predictions`
+  jobs exited with `FileNotFoundError`, so forward scoring was silently degraded
+  and the forward audit never recorded health. The lock remains excluded from
+  the rest of the image.
 - Login now verifies the session with `/auth/me` before navigating. If the browser
   drops the session cookie, the form stays on the login page with an actionable
   cookie error instead of silently looping back. API requests log method, path

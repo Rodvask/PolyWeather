@@ -68,6 +68,18 @@ def _load_lock(path: Path | None) -> dict[str, object]:
     return payload
 
 
+def _record_health(dsn: str, status: str, now: datetime) -> None:
+    with PostgresStore(dsn) as store:
+        last_ts = now
+        if status != "ok":
+            row = store.conn.execute(
+                "SELECT last_ts FROM data_health WHERE source = 'forward_audit'",
+            ).fetchone()
+            last_ts = None if row is None else row[0]
+        store.record_health("forward_audit", last_ts=last_ts, status=status)
+        store.commit()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -109,6 +121,8 @@ def main() -> int:
     try:
         lock = _load_lock(args.lock)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
+        if args.record_health:
+            _record_health(args.dsn, "degraded", now)
         parser.error(str(exc))
     if args.start is None:
         raw_start = lock.get("forward_start")
@@ -313,15 +327,7 @@ def main() -> int:
 
     status = "ok" if invalid == 0 and not missing_primary else "degraded"
     if args.record_health:
-        with PostgresStore(args.dsn) as store:
-            last_ts = now
-            if status != "ok":
-                row = store.conn.execute(
-                    "SELECT last_ts FROM data_health WHERE source = 'forward_audit'",
-                ).fetchone()
-                last_ts = None if row is None else row[0]
-            store.record_health("forward_audit", last_ts=last_ts, status=status)
-            store.commit()
+        _record_health(args.dsn, status, now)
 
     payload = {
         "status": status,
