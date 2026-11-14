@@ -8,8 +8,8 @@ does not promote calibration; a separate explicit promotion gate remains
 required.
 
 The target date is the latest local day that has closed in every shortlist
-timezone, matching the forward scorer's boundary. Running at 09:20 UTC uses the
-prior UTC date; the 13:20 retry overwrites the same artifact with any new labels
+timezone, matching the forward scorer's boundary. Running at 09:25 UTC uses the
+prior UTC date; the 13:25 retry overwrites the same artifact with any new labels
 and pairs.
 """
 
@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from polyweather.domain.stations import initial_stations
 
 ROOT = Path(__file__).resolve().parents[1]
+ARTIFACTS_DIR = Path(os.getenv("ARTIFACTS_DIR", str(ROOT / "artifacts")))
 
 
 def latest_complete_target(now: datetime) -> date:
@@ -39,7 +40,7 @@ def latest_complete_target(now: datetime) -> date:
 
 def main() -> int:
     end = latest_complete_target(datetime.now(UTC))
-    output = ROOT / "artifacts" / "calibration_ab" / f"{end.isoformat()}.json"
+    output = ARTIFACTS_DIR / "calibration_ab" / f"{end.isoformat()}.json"
     command = [
         sys.executable,
         str(ROOT / "scripts" / "calibration_ab.py"),

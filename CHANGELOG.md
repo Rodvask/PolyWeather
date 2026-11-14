@@ -12,7 +12,7 @@ changes the forward lock.
 
 ### Added
 
-- The daily schedule now runs the calibration A/B at 09:20 and 13:20 UTC,
+- The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
   after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
   for the latest completed local target. The report is read-only and never
   promotes calibration; the candidate remains subject to the explicit gate.
