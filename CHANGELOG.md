@@ -18,6 +18,11 @@ changes the forward lock.
   failure-isolated after primary fills/settlement. This provides a forward
   sample for calibration A/B evaluation without promoting calibration into the
   locked track.
+- A new read-only `scripts/calibration_ab.py` pairs the latest eligible
+  uncalibrated and calibrated predictions for the same target, lead, station,
+  statistic, event and bracket. It reports Brier/log-loss deltas with a
+  deterministic cluster bootstrap over complete ladders, so the candidate
+  track can be evaluated without promoting it.
 
 ### Fixed
 
