@@ -94,6 +94,7 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
 .venv/bin/python scripts/daily_refresh.py --build-only
 .venv/bin/python scripts/daily_refresh.py --dry-run
 .venv/bin/python scripts/daily_refresh.py --force
+.venv/bin/python scripts/daily_refresh.py --force --calibration-latest
 .venv/bin/python scripts/daily_refresh.py --force --ignore-champion
 .venv/bin/python scripts/build_forward_lock.py
 .venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json --aggregate

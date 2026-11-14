@@ -36,8 +36,13 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-from polyweather.models.artifacts import NOWCAST_MODEL_FAMILY, load_model_artifact
+from polyweather.models.artifacts import (
+    NOWCAST_MODEL_FAMILY,
+    load_model_artifact,
+    resolve_artifact_path,
+)
 from polyweather.models.calibration_artifacts import (
+    CALIBRATION_MODEL_FAMILY,
     CalibrationArtifact,
     load_calibration_artifact,
 )
@@ -46,6 +51,7 @@ from polyweather.models.ensemble_artifacts import (
     ComponentArtifact,
     load_ensemble_artifact,
 )
+from polyweather.models.evaluation import FORWARD_TEST_START
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -244,6 +250,31 @@ def _verified_nowcast(
         raise RuntimeError(f"nowcast {version} min_samples mismatch")
 
 
+def _load_calibration(
+    path: Path,
+    *,
+    expected_lead: int | None = None,
+    expected_version: str | None = None,
+) -> tuple[int, CalibrationArtifact, Path]:
+    """Load and validate an ensemble calibration artifact."""
+    artifact = load_calibration_artifact(path)
+    lead = int(artifact.config["lead_days"])
+    if expected_lead is not None and lead != expected_lead:
+        raise ValueError(f"lead={lead} != expected {expected_lead}")
+    if expected_version is not None and artifact.model_version != expected_version:
+        raise ValueError(
+            f"artifact version={artifact.model_version} != registry {expected_version}",
+        )
+    if artifact.config.get("base_model_family") != ENSEMBLE_MODEL_FAMILY:
+        raise ValueError(f"not for the ensemble family: {path}")
+    fitted_models = artifact.config.get("base_models")
+    if not isinstance(fitted_models, list) or sorted(
+        str(model) for model in fitted_models
+    ) != sorted(MODELS):
+        raise ValueError(f"base_models do not match {list(MODELS)}: {path}")
+    return lead, artifact, path
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -303,12 +334,21 @@ def main() -> int:
         default=15,
         help="hour after which the nowcast treats the day's high as settled",
     )
-    parser.add_argument(
+    calibration_source = parser.add_mutually_exclusive_group()
+    calibration_source.add_argument(
         "--calibration-artifact",
         type=Path,
         action="append",
         default=[],
         help="registered calibration layer for its lead; repeat per lead",
+    )
+    calibration_source.add_argument(
+        "--calibration-latest",
+        action="store_true",
+        help=(
+            "use the latest registered pre-holdout calibration artifact for "
+            "each lead (cutoff < FORWARD_TEST_START)"
+        ),
     )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -329,28 +369,14 @@ def main() -> int:
     calibration_by_lead: dict[int, tuple[CalibrationArtifact, Path]] = {}
     for path in args.calibration_artifact:
         try:
-            artifact = load_calibration_artifact(path)
-            calibration_lead = int(artifact.config["lead_days"])
+            calibration_lead, artifact, valid_path = _load_calibration(path)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"invalid calibration artifact {path}: {exc}")
-            return 1
-        if artifact.config.get("base_model_family") != ENSEMBLE_MODEL_FAMILY:
-            print(f"calibration artifact {path} is not for the ensemble family")
-            return 1
-        fitted_models = artifact.config.get("base_models")
-        if (
-            not isinstance(fitted_models, list)
-            or sorted(str(model) for model in fitted_models) != sorted(MODELS)
-        ):
-            print(
-                f"calibration artifact {path} base_models do not match "
-                f"{list(MODELS)}",
-            )
             return 1
         if calibration_lead in calibration_by_lead:
             print(f"duplicate calibration artifact for lead={calibration_lead}")
             return 1
-        calibration_by_lead[calibration_lead] = (artifact, path)
+        calibration_by_lead[calibration_lead] = (artifact, valid_path)
 
     child_env = {**os.environ, "DATABASE_URL": args.dsn}
 
@@ -364,6 +390,48 @@ def main() -> int:
             print(f"no usable cutoff before {args.date}")
             return 1
         print(f"date={args.date} horizon={args.horizon} cutoff={cutoff}")
+
+        if args.calibration_latest:
+            for lead in range(1, args.horizon + 1):
+                row = store.conn.execute(
+                    """
+                    SELECT model_version, artifact_path
+                    FROM model_versions
+                    WHERE model_family = %s
+                      AND config->>'base_model_family' = %s
+                      AND (config->>'lead_days')::int = %s
+                      AND data_cutoff < %s
+                    ORDER BY data_cutoff DESC, created_at DESC, model_version DESC
+                    LIMIT 1
+                    """,
+                    (CALIBRATION_MODEL_FAMILY, ENSEMBLE_MODEL_FAMILY, lead, FORWARD_TEST_START),
+                ).fetchone()
+                if row is None:
+                    print(
+                        f"warning: no pre-holdout calibration artifact for "
+                        f"lead={lead}; leaving it uncalibrated",
+                    )
+                    continue
+                version, artifact_path = row
+                path = resolve_artifact_path(artifact_path)
+                try:
+                    (
+                        calibration_lead,
+                        artifact,
+                        valid_path,
+                    ) = _load_calibration(
+                        path,
+                        expected_lead=lead,
+                        expected_version=str(version),
+                    )
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    print(f"invalid calibration artifact {path}: {exc}")
+                    return 1
+                calibration_by_lead[calibration_lead] = (artifact, valid_path)
+                print(
+                    f"calibration lead={lead} version={artifact.model_version} "
+                    f"cutoff={artifact.data_cutoff}",
+                )
 
         if not args.skip_nowcast:
             nowcast_version = _nowcast_version(
@@ -416,8 +484,7 @@ def main() -> int:
                     print(f"nowcast refresh failed: {exc}", file=sys.stderr)
                     return 1
                 print(
-                    f"warning: nowcast refresh failed; keeping the last registered "
-                    f"artifact: {exc}",
+                    f"warning: nowcast refresh failed; keeping the last registered artifact: {exc}",
                     file=sys.stderr,
                 )
             else:

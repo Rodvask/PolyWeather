@@ -260,7 +260,7 @@ flowchart LR
 - [x] Webhook alerts: `src/polyweather/ops/alerts.py` with Slack/Discord payload, dedupe per source/severity, 900 s cooldown, single recovery and `.runtime/health_alert.json` state; synthetic `database:critical` alert if Postgres does not respond; `polyweather-health.timer` every 5 min. Incident runbook and tests with the user's real webhook missing.
 - [x] Shadow report: `scripts/shadow_report.py` keeps one BUY per event (realized first, then earliest), separates BUY/settled/unresolved, computes cost, fees, P&L, ROI and win rate per station/date and mean net edge; smoke 2026-11-11→13: 7 decisions (3 BUY, 3 `NO_EDGE`, 1 `DUPLICATE_EVENT`), 2 settled BUYs, 2 unresolved. The daily cycle now runs it after settlement and writes `artifacts/shadow/report-<target>.json` with atomic `start`/`end` metadata (`--skip-report` opts out); the scheduler reruns a day whose decisions exist but whose report is missing, unreadable or does not cover the expected horizon. Comparing the forward report against the backtest remains missing.
 - [ ] Deploy collector/model/trader in shadow mode (simulated orders) with uptime and alerts: collector and scheduler deployed; ≥2 weeks uptime and forward comparison missing.
-- [ ] Daily recalibration; drift. The daily refresh now rebuilds the point-in-time nowcast residual artifact; the probability calibration layer is still rebuilt manually.
+- [ ] Daily recalibration; drift. The daily refresh now rebuilds the point-in-time nowcast residual artifact and `--calibration-latest` auto-selects the newest pre-holdout ensemble calibration; refitting the probability layer remains manual until the forward holdout closes.
 - [ ] Weekly incident review.
 - [ ] Verify cutoff, cancellations, resolution and reconciliation.
 

@@ -11,7 +11,12 @@ from polyweather.models.artifacts import (
     write_model_artifact,
 )
 from polyweather.models.baseline import ForecastSample, fit_residuals
-from scripts.daily_refresh import _champion_version, _nowcast_version, _verified_nowcast
+from scripts.daily_refresh import (
+    _champion_version,
+    _load_calibration,
+    _nowcast_version,
+    _verified_nowcast,
+)
 
 
 class _Cursor:
@@ -173,3 +178,35 @@ def test_verified_nowcast_rejects_future_cutoff(tmp_path) -> None:
             late_high_hour=15,
             min_samples=1,
         )
+
+
+def test_load_calibration_validates_scope_and_version(tmp_path) -> None:
+    from polyweather.models.calibrate import IsotonicCalibrator
+    from polyweather.models.calibration_artifacts import write_calibration_artifact
+    from polyweather.models.ensemble_artifacts import ENSEMBLE_MODEL_FAMILY
+
+    config = {
+        "base_model_family": ENSEMBLE_MODEL_FAMILY,
+        "base_models": ["gfs_seamless", "ecmwf_ifs025", "icon_seamless"],
+        "lead_days": 1,
+    }
+    path = tmp_path / "calibration.json"
+    write_calibration_artifact(
+        path,
+        calibrator=IsotonicCalibrator((0.5,), (0.5,)),
+        model_version="calibration-test",
+        data_cutoff=date(2026, 11, 8),
+        config=config,
+    )
+    lead, artifact, valid_path = _load_calibration(
+        path,
+        expected_lead=1,
+        expected_version="calibration-test",
+    )
+    assert lead == 1
+    assert artifact.model_version == "calibration-test"
+    assert valid_path == path
+    with pytest.raises(ValueError, match="expected 2"):
+        _load_calibration(path, expected_lead=2)
+    with pytest.raises(ValueError, match="registry other"):
+        _load_calibration(path, expected_version="other")

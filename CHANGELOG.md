@@ -31,6 +31,12 @@ changes the forward lock.
 
 ### Added
 
+- `daily_refresh.py --calibration-latest` auto-selects the newest registered
+  pre-holdout calibration artifact for each forecast lead (`data_cutoff <
+  FORWARD_TEST_START`), verifies its family/lead/version/SHA scope, and leaves
+  leads without an artifact uncalibrated with a warning. It is mutually
+  exclusive with explicit `--calibration-artifact` paths; the forward holdout
+  is never fitted.
 - Intraday nowcast shadow fills now apply the latest PIT drift snapshot by
   default (`nowcast_intraday.py --no-drift` opts out). The 2026-11-13 snapshot
   was regenerated with all 10 `nowcast@15` scopes, and a missing scope fails
