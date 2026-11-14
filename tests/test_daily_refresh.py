@@ -13,6 +13,7 @@ from polyweather.models.artifacts import (
 from polyweather.models.baseline import ForecastSample, fit_residuals
 from scripts.daily_refresh import (
     _champion_version,
+    _latest_calibration_version,
     _load_calibration,
     _nowcast_version,
     _verified_nowcast,
@@ -25,6 +26,9 @@ class _Cursor:
 
     def fetchall(self) -> list[tuple[object, ...]]:
         return self.rows
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self.rows[0] if self.rows else None
 
 
 class _Conn:
@@ -210,3 +214,28 @@ def test_load_calibration_validates_scope_and_version(tmp_path) -> None:
         _load_calibration(path, expected_lead=2)
     with pytest.raises(ValueError, match="registry other"):
         _load_calibration(path, expected_version="other")
+
+
+def test_latest_calibration_bounds_by_holdout_and_target() -> None:
+    store = _Store([("cal-v1", "/tmp/cal.json")])
+    row = _latest_calibration_version(
+        store,  # type: ignore[arg-type]
+        lead=1,
+        target_date=date(2026, 11, 5),
+    )
+    assert row == ("cal-v1", "/tmp/cal.json")
+    assert store.conn.params == (
+        "probability_calibration",
+        "equal_weight_residual_ensemble",
+        1,
+        date(2026, 11, 10),
+        date(2026, 11, 5),
+    )
+    assert (
+        _latest_calibration_version(
+            _Store([]),  # type: ignore[arg-type]
+            lead=1,
+            target_date=date(2026, 11, 5),
+        )
+        is None
+    )

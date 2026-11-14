@@ -275,6 +275,38 @@ def _load_calibration(
     return lead, artifact, path
 
 
+def _latest_calibration_version(
+    store: PostgresStore,
+    *,
+    lead: int,
+    target_date: date,
+) -> tuple[str, str] | None:
+    """Return the newest calibration row that is PIT before ``target_date``."""
+    row = store.conn.execute(
+        """
+        SELECT model_version, artifact_path
+        FROM model_versions
+        WHERE model_family = %s
+          AND config->>'base_model_family' = %s
+          AND (config->>'lead_days')::int = %s
+          AND data_cutoff < %s
+          AND data_cutoff < %s
+        ORDER BY data_cutoff DESC, created_at DESC, model_version DESC
+        LIMIT 1
+        """,
+        (
+            CALIBRATION_MODEL_FAMILY,
+            ENSEMBLE_MODEL_FAMILY,
+            lead,
+            FORWARD_TEST_START,
+            target_date,
+        ),
+    ).fetchone()
+    if row is None:
+        return None
+    return str(row[0]), str(row[1])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -393,19 +425,11 @@ def main() -> int:
 
         if args.calibration_latest:
             for lead in range(1, args.horizon + 1):
-                row = store.conn.execute(
-                    """
-                    SELECT model_version, artifact_path
-                    FROM model_versions
-                    WHERE model_family = %s
-                      AND config->>'base_model_family' = %s
-                      AND (config->>'lead_days')::int = %s
-                      AND data_cutoff < %s
-                    ORDER BY data_cutoff DESC, created_at DESC, model_version DESC
-                    LIMIT 1
-                    """,
-                    (CALIBRATION_MODEL_FAMILY, ENSEMBLE_MODEL_FAMILY, lead, FORWARD_TEST_START),
-                ).fetchone()
+                row = _latest_calibration_version(
+                    store,
+                    lead=lead,
+                    target_date=args.date,
+                )
                 if row is None:
                     print(
                         f"warning: no pre-holdout calibration artifact for "
