@@ -11,7 +11,7 @@ Type=oneshot
 WorkingDirectory=@PROJECT_DIR@
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-@PROJECT_DIR@/.env
-ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/nowcast_intraday.py --once
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/nowcast_intraday.py --once --forward-lock @PROJECT_DIR@/docs/forward-lock.json
 TimeoutStartSec=1800
 
 [Install]
