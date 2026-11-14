@@ -26,6 +26,10 @@ changes the forward lock.
 
 ### Fixed
 
+- `daily_refresh` now resolves explicit calibration artifact paths through
+  `ARTIFACTS_DIR`, so a host-registered path such as
+  `/home/PolyWeather/artifacts/...` works inside the container instead of
+  failing before prediction.
 - Calibration candidate reruns now require coverage of the latest uncalibrated
   run's station/statistic keys. The previous existence-only check let a partial
   manual candidate run (for example, one station) suppress every later daily

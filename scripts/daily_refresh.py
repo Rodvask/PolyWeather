@@ -331,6 +331,7 @@ def _load_calibration(
     expected_version: str | None = None,
 ) -> tuple[int, CalibrationArtifact, Path]:
     """Load and validate an ensemble calibration artifact."""
+    path = resolve_artifact_path(path)
     artifact = load_calibration_artifact(path)
     lead = int(artifact.config["lead_days"])
     if expected_lead is not None and lead != expected_lead:
