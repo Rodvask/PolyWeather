@@ -58,3 +58,23 @@ eligible primary ladder is an error, even if the date has no row at all.
 `--now` allows auditing a future instant without waiting for the clock. With
 `--record-health` it writes `data_health.forward_audit` (`ok`/`degraded`); the
 timer `polyweather-forward-audit.timer` runs it every 15 min.
+
+## Live and blind tracks
+
+The daily refresh retrains the nowcast artifact with labels observed after
+`forward_start`, so its version changes and cannot be the locked primary. From
+2026-11-14 `scripts/nowcast_intraday.py` persists two tracks at each station
+cutoff: the newest eligible artifact with shadow fills (live paper path) and the
+lock's `primary_model_version` without fills (blind evaluation path). The lock
+file is not modified by the scheduler. `--no-forward-lock` disables the second
+track.
+
+## Known gap
+
+No eligible locked-primary run exists for target 2026-11-13: the scheduler had
+already switched to `nowcast-15-2026-11-12-gfs_seamless-lead1`, and the locked
+version was not persisted before that station's grace window closed. The gap
+cannot be reconstructed point-in-time from inactive catalogs. Until a new
+forward epoch is explicitly registered, `audit_forward_predictions.py` will keep
+reporting 2026-11-13 as missing and `data_health.forward_audit` will stay
+`degraded`; the dual track prevents new gaps but does not fill this one.

@@ -31,6 +31,14 @@ changes the forward lock.
 
 ### Added
 
+- The intraday nowcast scheduler now persists two tracks per station cutoff:
+  the newest PIT artifact with shadow fills for paper trading, and the forward
+  lock's primary version without fills for the blind holdout. It verifies the
+  lock manifest hash, registry SHA, config and cutoff; `--no-forward-lock`
+  disables the evaluation track. This prevents live retraining from starving
+  `audit_forward_predictions`, which had been degraded since the 2026-11-13
+  switch to a newer nowcast version. The 2026-11-13 gap is permanent and
+  documented; the audit stays degraded until a new forward epoch is registered.
 - `daily_refresh.py --calibration-latest` auto-selects the newest registered
   pre-holdout calibration artifact for each forecast lead (`data_cutoff <
   FORWARD_TEST_START`), verifies its family/lead/version/SHA scope, and leaves

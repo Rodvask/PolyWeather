@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -8,11 +9,13 @@ from uuid import uuid4
 import pytest
 
 from polyweather.domain.stations import initial_stations
+from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 from scripts.nowcast_intraday import (
     NowcastArtifact,
     _fill_command,
     _heartbeat_status,
+    _locked_artifact,
     _persisted_run_id,
     _predict_command,
     _record_heartbeat,
@@ -186,3 +189,89 @@ def test_fill_command_uses_latest_drift_by_default() -> None:
     without_drift = _fill_command(42, use_drift=False, max_drift_age_days=3)
     assert "--drift-latest" not in without_drift
     assert "--max-drift-age-days" not in without_drift
+
+
+class _LockStore:
+    def __init__(self, row: tuple[object, ...] | None) -> None:
+        self.conn = self
+        self._row = row
+        self.params: tuple[object, ...] | None = None
+
+    def execute(self, _query: str, params: tuple[object, ...]) -> _LockStore:
+        self.params = params
+        return self
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._row
+
+
+def _write_lock(tmp_path: Path, sha: str) -> Path:
+    artifact = tmp_path / "locked.json"
+    artifact.write_text("{}")
+    payload: dict[str, object] = {
+        "schema_version": 1,
+        "forward_start": "2026-11-10",
+        "primary_model_version": "nowcast-lock",
+        "models": [
+            {
+                "model_version": "nowcast-lock",
+                "artifact_sha256": sha,
+                "role": "primary",
+            }
+        ],
+    }
+    payload["manifest_sha256"] = payload_hash(payload)
+    path = tmp_path / "lock.json"
+    path.write_text(json.dumps(payload))
+    return path
+
+
+def test_locked_artifact_pins_registered_primary(tmp_path: Path) -> None:
+    sha = "abc123"
+    lock_path = _write_lock(tmp_path, sha)
+    artifact_path = tmp_path / "locked.json"
+    row = (
+        str(artifact_path),
+        sha,
+        {"base_model": "gfs_seamless", "lead_days": 1, "cutoff_hour": 15},
+        date(2026, 11, 9),
+    )
+    store = _LockStore(row)
+    artifact = _locked_artifact(
+        store,  # type: ignore[arg-type]
+        lock_path=lock_path,
+        target_date=date(2026, 11, 14),
+        cutoff_hour=15,
+    )
+    assert artifact is not None
+    assert artifact.model_version == "nowcast-lock"
+    assert artifact.lead_days == 1
+    assert artifact.cutoff_hour == 15
+    assert store.params == ("nowcast-lock",)
+
+    assert (
+        _locked_artifact(
+            store,  # type: ignore[arg-type]
+            lock_path=lock_path,
+            target_date=date(2026, 11, 9),
+            cutoff_hour=15,
+        )
+        is None
+    )
+
+
+def test_locked_artifact_rejects_registry_sha_mismatch(tmp_path: Path) -> None:
+    lock_path = _write_lock(tmp_path, "expected")
+    row = (
+        str(tmp_path / "locked.json"),
+        "different",
+        {"base_model": "gfs_seamless", "lead_days": 1, "cutoff_hour": 15},
+        date(2026, 11, 9),
+    )
+    with pytest.raises(ValueError, match="SHA does not match lock"):
+        _locked_artifact(
+            _LockStore(row),  # type: ignore[arg-type]
+            lock_path=lock_path,
+            target_date=date(2026, 11, 14),
+            cutoff_hour=15,
+        )

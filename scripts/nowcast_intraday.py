@@ -10,14 +10,18 @@ The persistence window is deliberately wider than the scorer's grace. A tick
 after ``cutoff + grace_minutes`` is rejected without persisting an ineligible
 primary run; if no eligible run already exists, the cycle records degraded
 health and exits non-zero. Shadow fills apply the latest PIT drift snapshot by
-default (``--no-drift`` opts out). It never places orders. The registered
-nowcast artifact must satisfy ``data_cutoff < target_date`` and carry the
-configured local cutoff hour.
+default (``--no-drift`` opts out). For targets at or after the forward lock's
+``forward_start`` it also persists the lock's primary version as a separate
+evaluation run without fills, so the live auto-learning track does not
+contaminate the pre-registered blind track. It never places orders. The
+registered nowcast artifact must satisfy ``data_cutoff < target_date`` and
+carry the configured local cutoff hour.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import re
@@ -33,6 +37,7 @@ import psycopg
 from polyweather.domain.stations import StationSpec, initial_stations
 from polyweather.models.artifacts import resolve_artifact_path
 from polyweather.models.evaluation import local_decision_cutoff
+from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +45,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
+DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock.json"
 LOCK_NAME = "polyweather-nowcast-intraday"
 HEALTH_SOURCE = "nowcast_scheduler"
 MODEL_FAMILY = "metar_nowcast_empirical_residual"
@@ -116,27 +122,13 @@ def prediction_is_late(
     )
 
 
-def _latest_artifact(
-    store: PostgresStore,
+def _artifact_from_row(
+    model_version: str,
+    artifact_path: str,
+    config: dict[str, object],
     *,
-    target_date: date,
     cutoff_hour: int,
 ) -> NowcastArtifact | None:
-    row = store.conn.execute(
-        """
-        SELECT model_version, artifact_path, config
-        FROM model_versions
-        WHERE model_family = %s
-          AND (config->>'cutoff_hour')::int = %s
-          AND data_cutoff < %s
-        ORDER BY data_cutoff DESC, model_version DESC
-        LIMIT 1
-        """,
-        (MODEL_FAMILY, cutoff_hour, target_date),
-    ).fetchone()
-    if not row:
-        return None
-    model_version, artifact_path, config = row
     path = resolve_artifact_path(artifact_path)
     if not path.is_file():
         log.error("registered nowcast artifact is missing: %s", path)
@@ -158,6 +150,100 @@ def _latest_artifact(
         lead_days=lead_days,
         cutoff_hour=artifact_cutoff,
     )
+
+
+def _latest_artifact(
+    store: PostgresStore,
+    *,
+    target_date: date,
+    cutoff_hour: int,
+) -> NowcastArtifact | None:
+    row = store.conn.execute(
+        """
+        SELECT model_version, artifact_path, config
+        FROM model_versions
+        WHERE model_family = %s
+          AND (config->>'cutoff_hour')::int = %s
+          AND data_cutoff < %s
+        ORDER BY data_cutoff DESC, model_version DESC
+        LIMIT 1
+        """,
+        (MODEL_FAMILY, cutoff_hour, target_date),
+    ).fetchone()
+    if not row:
+        return None
+    model_version, artifact_path, config = row
+    return _artifact_from_row(
+        str(model_version),
+        str(artifact_path),
+        config,
+        cutoff_hour=cutoff_hour,
+    )
+
+
+def _locked_artifact(
+    store: PostgresStore,
+    *,
+    lock_path: Path,
+    target_date: date,
+    cutoff_hour: int,
+) -> NowcastArtifact | None:
+    """Resolve the forward-lock primary for dates inside the blind holdout.
+
+    The live scheduler keeps training on new labels; the lock must still receive
+    one prediction per station so ``evaluate_predictions --forward-lock`` has a
+    complete pre-registered track. Returns ``None`` before the lock start.
+    """
+    payload = json.loads(lock_path.read_text())
+    if not isinstance(payload, dict):
+        raise ValueError("forward lock must be a JSON object")
+    declared = payload.pop("manifest_sha256", None)
+    if not declared or declared != payload_hash(payload):
+        raise ValueError("forward manifest SHA-256 does not match its contents")
+    forward_start = date.fromisoformat(str(payload["forward_start"]))
+    if target_date < forward_start:
+        return None
+    primary_version = str(payload["primary_model_version"])
+    models = payload.get("models")
+    if not isinstance(models, list):
+        raise ValueError("forward lock models must be a list")
+    primary_entry = next(
+        (
+            model
+            for model in models
+            if isinstance(model, dict) and model.get("model_version") == primary_version
+        ),
+        None,
+    )
+    if primary_entry is None:
+        raise ValueError(f"forward lock has no primary {primary_version!r}")
+    expected_sha = str(primary_entry.get("artifact_sha256") or "")
+    row = store.conn.execute(
+        """
+        SELECT artifact_path, artifact_sha256, config, data_cutoff
+        FROM model_versions
+        WHERE model_version = %s
+        """,
+        (primary_version,),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"forward primary {primary_version!r} is not registered")
+    artifact_path, artifact_sha, config, data_cutoff = row
+    if not expected_sha or str(artifact_sha) != expected_sha:
+        raise ValueError(f"forward primary {primary_version!r} SHA does not match lock")
+    if data_cutoff >= target_date:
+        raise ValueError(
+            f"forward primary cutoff {data_cutoff} is not before {target_date}",
+        )
+    artifact = _artifact_from_row(
+        primary_version,
+        str(artifact_path),
+        config,
+        cutoff_hour=cutoff_hour,
+    )
+    if artifact is None:
+        raise ValueError(f"forward primary {primary_version!r} is unusable")
+    return artifact
 
 
 def _already_predicted(
@@ -277,6 +363,136 @@ def _persisted_run_id(stdout: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _ensure_prediction(
+    *,
+    store: PostgresStore,
+    dsn: str,
+    artifact: NowcastArtifact,
+    station: StationSpec,
+    target_date: date,
+    local_now: datetime,
+    as_of: datetime,
+    cutoff_hour: int,
+    grace_minutes: int,
+    timeout: float,
+    fills: bool,
+    use_drift: bool,
+    max_drift_age_days: int,
+    dry_run: bool,
+) -> tuple[bool, bool, bool]:
+    """Ensure one station has an eligible prediction. Return (failed, late, ran)."""
+    deadline = prediction_deadline(
+        station,
+        target_date,
+        cutoff_hour=cutoff_hour,
+        grace_minutes=grace_minutes,
+    )
+    if prediction_is_late(
+        as_of,
+        station,
+        target_date,
+        cutoff_hour=cutoff_hour,
+        grace_minutes=grace_minutes,
+    ):
+        if _has_eligible_run(
+            store,
+            station_id=station.station_id,
+            target_date=target_date,
+            model_version=artifact.model_version,
+            deadline=deadline,
+        ):
+            log.info(
+                "%s already has an eligible nowcast run for %s; skipping late tick",
+                station.icao,
+                artifact.model_version,
+            )
+            return False, False, False
+        log.error(
+            "%s nowcast would be late: as_of=%s deadline=%s; "
+            "not persisting an ineligible run for %s",
+            station.icao,
+            as_of.isoformat(),
+            deadline.isoformat(),
+            artifact.model_version,
+        )
+        return False, True, False
+    if _already_predicted(
+        store,
+        station_id=station.station_id,
+        target_date=target_date,
+        model_version=artifact.model_version,
+    ):
+        log.info(
+            "%s already has a %s run; skipping",
+            station.icao,
+            artifact.model_version,
+        )
+        return False, False, False
+    command = _predict_command(
+        dsn=dsn,
+        artifact=artifact,
+        station=station,
+        target_date=target_date,
+        as_of=as_of,
+    )
+    if dry_run:
+        print(
+            f"DRY-RUN {station.icao} local={local_now.isoformat()} "
+            f"target={target_date} version={artifact.model_version} "
+            f"command={' '.join(command)}",
+        )
+        return False, False, False
+    log.info(
+        "%s local %s: running nowcast %s",
+        station.icao,
+        local_now.isoformat(),
+        artifact.model_version,
+    )
+    try:
+        result = _run(command, dsn=dsn, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        log.error("%s nowcast timed out after %.0fs", station.icao, timeout)
+        return True, False, False
+    if result.stdout.strip():
+        log.info("%s predict stdout:\n%s", station.icao, result.stdout.rstrip())
+    if result.stderr.strip():
+        log.warning("%s predict stderr:\n%s", station.icao, result.stderr.rstrip())
+    if result.returncode != 0:
+        log.error("%s nowcast failed with exit %s", station.icao, result.returncode)
+        return True, False, False
+    run_id = _persisted_run_id(result.stdout)
+    if run_id is None:
+        log.error("%s nowcast produced no persisted run_id", station.icao)
+        return True, False, False
+    if fills:
+        try:
+            fill = _run(
+                _fill_command(
+                    run_id,
+                    use_drift=use_drift,
+                    max_drift_age_days=max_drift_age_days,
+                ),
+                dsn=dsn,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            log.error("%s shadow fills timed out for run_id=%s", station.icao, run_id)
+            return True, False, True
+        if fill.stdout.strip():
+            log.info("%s fills stdout:\n%s", station.icao, fill.stdout.rstrip())
+        if fill.stderr.strip():
+            log.warning("%s fills stderr:\n%s", station.icao, fill.stderr.rstrip())
+        if fill.returncode != 0:
+            log.error(
+                "%s shadow fills failed with exit %s for run_id=%s",
+                station.icao,
+                fill.returncode,
+                run_id,
+            )
+            return True, False, True
+    return False, False, True
+
+
 def _acquire_lock(dsn: str) -> psycopg.Connection | None:
     try:
         conn = psycopg.connect(dsn, autocommit=True)
@@ -366,6 +582,7 @@ def _execute(
     use_drift: bool,
     max_drift_age_days: int,
     dry_run: bool,
+    forward_lock: Path | None = None,
 ) -> bool:
     lock = None if dry_run else _acquire_lock(dsn)
     if lock is None and not dry_run:
@@ -418,113 +635,58 @@ def _execute(
             )
 
             failed = False
+            locked_artifact: NowcastArtifact | None = None
+            if forward_lock is not None:
+                try:
+                    locked_artifact = _locked_artifact(
+                        store,
+                        lock_path=forward_lock,
+                        target_date=target_date,
+                        cutoff_hour=cutoff_hour,
+                    )
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    log.error("forward lock unavailable for %s: %s", target_date, exc)
+                    failed = True
+                if (
+                    locked_artifact is not None
+                    and locked_artifact.model_version == artifact.model_version
+                ):
+                    locked_artifact = None
+                if locked_artifact is not None:
+                    log.info(
+                        "forward primary target=%s artifact=%s",
+                        target_date,
+                        locked_artifact.model_version,
+                    )
+
             ran = 0
             late = 0
-            for station, station_target, local_now in due:
-                deadline = prediction_deadline(
-                    station,
-                    station_target,
-                    cutoff_hour=cutoff_hour,
-                    grace_minutes=grace_minutes,
-                )
-                if prediction_is_late(
-                    as_of,
-                    station,
-                    station_target,
-                    cutoff_hour=cutoff_hour,
-                    grace_minutes=grace_minutes,
-                ):
-                    if _has_eligible_run(
-                        store,
-                        station_id=station.station_id,
-                        target_date=station_target,
-                        model_version=artifact.model_version,
-                        deadline=deadline,
-                    ):
-                        log.info(
-                            "%s already has an eligible nowcast run; skipping late tick",
-                            station.icao,
-                        )
-                        continue
-                    log.error(
-                        "%s nowcast would be late: as_of=%s deadline=%s; "
-                        "not persisting an ineligible primary run",
-                        station.icao,
-                        as_of.isoformat(),
-                        deadline.isoformat(),
-                    )
-                    late += 1
+            for artifact_to_run, run_fills in (
+                (artifact, fills),
+                (locked_artifact, False),
+            ):
+                if artifact_to_run is None:
                     continue
-                if _already_predicted(
-                    store,
-                    station_id=station.station_id,
-                    target_date=station_target,
-                    model_version=artifact.model_version,
-                ):
-                    log.info("%s already has a nowcast run; skipping", station.icao)
-                    continue
-                command = _predict_command(
-                    dsn=dsn,
-                    artifact=artifact,
-                    station=station,
-                    target_date=station_target,
-                    as_of=as_of,
-                )
-                if dry_run:
-                    print(
-                        f"DRY-RUN {station.icao} local={local_now.isoformat()} "
-                        f"target={station_target} command={' '.join(command)}"
-                    )
-                    continue
-                log.info("%s local %s: running nowcast", station.icao, local_now.isoformat())
-                try:
-                    result = _run(command, dsn=dsn, timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    log.error("%s nowcast timed out after %.0fs", station.icao, timeout)
-                    failed = True
-                    continue
-                if result.stdout.strip():
-                    log.info("%s predict stdout:\n%s", station.icao, result.stdout.rstrip())
-                if result.stderr.strip():
-                    log.warning("%s predict stderr:\n%s", station.icao, result.stderr.rstrip())
-                if result.returncode != 0:
-                    log.error("%s nowcast failed with exit %s", station.icao, result.returncode)
-                    failed = True
-                    continue
-                run_id = _persisted_run_id(result.stdout)
-                if run_id is None:
-                    log.error("%s nowcast produced no persisted run_id", station.icao)
-                    failed = True
-                    continue
-                ran += 1
-                if not fills:
-                    continue
-                try:
-                    fill = _run(
-                        _fill_command(
-                            run_id,
-                            use_drift=use_drift,
-                            max_drift_age_days=max_drift_age_days,
-                        ),
+                for station, station_target, local_now in due:
+                    station_failed, station_late, station_ran = _ensure_prediction(
+                        store=store,
                         dsn=dsn,
+                        artifact=artifact_to_run,
+                        station=station,
+                        target_date=station_target,
+                        local_now=local_now,
+                        as_of=as_of,
+                        cutoff_hour=cutoff_hour,
+                        grace_minutes=grace_minutes,
                         timeout=timeout,
+                        fills=run_fills,
+                        use_drift=use_drift,
+                        max_drift_age_days=max_drift_age_days,
+                        dry_run=dry_run,
                     )
-                except subprocess.TimeoutExpired:
-                    log.error("%s shadow fills timed out for run_id=%s", station.icao, run_id)
-                    failed = True
-                    continue
-                if fill.stdout.strip():
-                    log.info("%s fills stdout:\n%s", station.icao, fill.stdout.rstrip())
-                if fill.stderr.strip():
-                    log.warning("%s fills stderr:\n%s", station.icao, fill.stderr.rstrip())
-                if fill.returncode != 0:
-                    log.error(
-                        "%s shadow fills failed with exit %s for run_id=%s",
-                        station.icao,
-                        fill.returncode,
-                        run_id,
-                    )
-                    failed = True
+                    failed = failed or station_failed
+                    late += int(station_late)
+                    ran += int(station_ran)
             if dry_run:
                 return True
             status = "error" if failed else "degraded" if late else "ok"
@@ -587,6 +749,20 @@ def main() -> int:
         help="maximum drift report age versus run as_of (default: 3)",
     )
     parser.add_argument("--once", action="store_true", help="accepted for cron/systemd")
+    parser.add_argument(
+        "--forward-lock",
+        type=Path,
+        default=DEFAULT_FORWARD_LOCK,
+        help=(
+            "also persist the lock's primary version for the blind forward "
+            "holdout (default: docs/forward-lock.json)"
+        ),
+    )
+    parser.add_argument(
+        "--no-forward-lock",
+        action="store_true",
+        help="do not persist the forward-lock primary alongside the live model",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--log-level",
@@ -620,6 +796,7 @@ def main() -> int:
         use_drift=not args.no_drift,
         max_drift_age_days=args.max_drift_age_days,
         dry_run=args.dry_run,
+        forward_lock=None if args.no_forward_lock else args.forward_lock,
     )
     return 0 if ok else 1
 

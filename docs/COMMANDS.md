@@ -77,6 +77,8 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/nowcast_intraday.py --once
 # Nowcast shadow fills use the latest drift snapshot; --no-drift opts out.
 .venv/bin/python scripts/nowcast_intraday.py --once --no-drift
+# The scheduler also persists the forward-lock primary; --no-forward-lock opts out.
+.venv/bin/python scripts/nowcast_intraday.py --once --no-forward-lock
 .venv/bin/python scripts/healthcheck.py
 .venv/bin/python scripts/healthcheck.py --json
 .venv/bin/python scripts/healthcheck.py --strict
