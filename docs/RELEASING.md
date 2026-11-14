@@ -18,8 +18,10 @@ configuration/API contract and the paper/shadow workflow are stable enough to
 promise compatibility.
 
 Do not use the application version for model identity. Model artifacts use
-their own immutable names, for example `nowcast-gfs-15h-2026-11-09`; the
-pre-registered set and its SHA live in `docs/forward-lock.json`.
+their own immutable names, for example `nowcast-15-2026-11-12-gfs_seamless-lead1`;
+the pre-registered set and its SHA live in the active
+`docs/forward-lock-2026-11-14.json` (the 2026-11-10 epoch is archived in
+`docs/forward-lock.json`).
 
 ## Rules
 

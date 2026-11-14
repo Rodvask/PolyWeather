@@ -33,19 +33,18 @@ It does not cover, yet:
 
 ## 2. Versions and contract
 
-The manifest `docs/forward-lock.json` freezes versions and SHA-256. The
-pre-registered primary is:
+The active manifest `docs/forward-lock-2026-11-14.json` freezes versions and
+SHA-256. Epoch 1 (`docs/forward-lock.json`) is closed; its missing 2026-11-13
+primary run was not backfilled. The pre-registered epoch-2 primary is:
 
 | Role | Version | Family | Artifact |
 |---|---|---|---|
-| Primary | `nowcast-gfs-15h-2026-11-09` | `metar_nowcast_empirical_residual` | lock `docs/forward-lock.json` |
-| Secondary | `ensemble-equal-weight-refresh-2026-11-09-lead1/2/3` | equal-weight ensemble | lock |
-| Secondary | `ensemble-equal-weight-2026-11-09[-lead2]` | equal-weight ensemble | lock |
-| Secondary | `residual-baseline-2026-11-09[-lead2]` | empirical baseline | lock |
+| Primary | `nowcast-15-2026-11-12-gfs_seamless-lead1` | `metar_nowcast_empirical_residual` | `docs/forward-lock-2026-11-14.json` |
+| Secondary | `ensemble-equal-weight-refresh-2026-11-12-lead1/2` | equal-weight ensemble | lock |
 
 Evaluation rules:
 
-- target `>= 2026-11-10`;
+- target `>= 2026-11-14`;
 - `as_of <= 15:00 local station time + 15 min`;
 - one snapshot per `(model_version, target, lead, station)` — the most recent;
 - `--all-runs` and `--no-decision-cutoff` are audit only;
@@ -397,10 +396,11 @@ stations.
   --blend-weights 0,0.25,0.5,0.75,1 \
   --blend-min-history 30 --blend-objective brier --blend-group regime
 .venv/bin/python scripts/evaluate_predictions.py \
-  --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json \
+  --forward-only --forward-lock docs/forward-lock-2026-11-14.json \
   --aggregate --json
-.venv/bin/python scripts/audit_forward_predictions.py
-.venv/bin/python scripts/forward_coverage.py --end 2026-11-12
+.venv/bin/python scripts/audit_forward_predictions.py \
+  --lock docs/forward-lock-2026-11-14.json
+.venv/bin/python scripts/forward_coverage.py --start 2026-11-14
 ```
 
 The benchmark uses normalized last-trade prices and does not include costs; its

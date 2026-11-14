@@ -45,7 +45,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock.json"
+DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-11-14.json"
 LOCK_NAME = "polyweather-nowcast-intraday"
 HEALTH_SOURCE = "nowcast_scheduler"
 MODEL_FAMILY = "metar_nowcast_empirical_residual"
@@ -755,7 +755,7 @@ def main() -> int:
         default=DEFAULT_FORWARD_LOCK,
         help=(
             "also persist the lock's primary version for the blind forward "
-            "holdout (default: docs/forward-lock.json)"
+            "holdout (default: active epoch manifest)"
         ),
     )
     parser.add_argument(

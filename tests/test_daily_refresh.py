@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 
@@ -11,8 +12,10 @@ from polyweather.models.artifacts import (
     write_model_artifact,
 )
 from polyweather.models.baseline import ForecastSample, fit_residuals
+from polyweather.storage import payload_hash
 from scripts.daily_refresh import (
     _champion_version,
+    _forward_start,
     _latest_calibration_version,
     _load_calibration,
     _nowcast_version,
@@ -216,12 +219,26 @@ def test_load_calibration_validates_scope_and_version(tmp_path) -> None:
         _load_calibration(path, expected_version="other")
 
 
+def test_forward_start_reads_and_verifies_manifest(tmp_path) -> None:
+    payload = {"schema_version": 1, "forward_start": "2026-11-14"}
+    payload["manifest_sha256"] = payload_hash(payload)
+    path = tmp_path / "lock.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert _forward_start(path) == date(2026, 11, 14)
+
+    payload["forward_start"] = "2026-11-15"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA-256"):
+        _forward_start(path)
+
+
 def test_latest_calibration_bounds_by_holdout_and_target() -> None:
     store = _Store([("cal-v1", "/tmp/cal.json")])
     row = _latest_calibration_version(
         store,  # type: ignore[arg-type]
         lead=1,
         target_date=date(2026, 11, 5),
+        forward_start=date(2026, 11, 10),
     )
     assert row == ("cal-v1", "/tmp/cal.json")
     assert store.conn.params == (
@@ -236,6 +253,7 @@ def test_latest_calibration_bounds_by_holdout_and_target() -> None:
             _Store([]),  # type: ignore[arg-type]
             lead=1,
             target_date=date(2026, 11, 5),
+            forward_start=date(2026, 11, 10),
         )
         is None
     )

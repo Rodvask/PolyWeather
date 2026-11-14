@@ -28,7 +28,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_LOCK = Path("docs/forward-lock.json")
+DEFAULT_LOCK = Path("docs/forward-lock-2026-11-14.json")
 PROBABILITY_TOLERANCE = Decimal("0.01")
 PRIMARY_STATISTICS = ("highest", "lowest")
 
@@ -71,7 +71,12 @@ def _load_lock(path: Path | None) -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
-    parser.add_argument("--start", type=_date, default=FORWARD_TEST_START)
+    parser.add_argument(
+        "--start",
+        type=_date,
+        default=None,
+        help="first target date (default: the lock's forward_start)",
+    )
     parser.add_argument("--end", type=_date, default=date.today())
     parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK)
     parser.add_argument(
@@ -98,10 +103,6 @@ def main() -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    if args.start < FORWARD_TEST_START:
-        parser.error(f"--start must be >= {FORWARD_TEST_START.isoformat()}")
-    if args.end < args.start:
-        parser.error("--end must be on or after --start")
     now = args.now or datetime.now(UTC)
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
@@ -109,6 +110,13 @@ def main() -> int:
         lock = _load_lock(args.lock)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
+    if args.start is None:
+        raw_start = lock.get("forward_start")
+        args.start = _date(str(raw_start)) if raw_start else FORWARD_TEST_START
+    if args.start < FORWARD_TEST_START:
+        parser.error(f"--start must be >= {FORWARD_TEST_START.isoformat()}")
+    if args.end < args.start:
+        parser.error("--end must be on or after --start")
     primary = str(lock.get("primary_model_version") or "") or None
     cutoff_hour = int(lock.get("decision_cutoff_hour", 15))
     grace_minutes = int(lock.get("cutoff_grace_minutes", 15))

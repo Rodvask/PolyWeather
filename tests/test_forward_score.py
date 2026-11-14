@@ -74,6 +74,15 @@ def test_forward_status_requires_a_current_primary_run() -> None:
     assert _status(_payload("2026-11-09"), required_target=required) == "degraded"
 
 
+def test_forward_status_allows_no_target_before_epoch() -> None:
+    assert _status(_payload(), required_target=None) == "ok"
+    payload = _payload()
+    payload["status"] = "no_settled_predictions"
+    assert _status(payload, required_target=None) == "ok"
+    payload["status"] = "error"
+    assert _status(payload, required_target=None) == "degraded"
+
+
 def test_forward_status_requires_complete_inputs() -> None:
     payload = _payload()
     assert (

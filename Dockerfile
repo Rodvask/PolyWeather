@@ -79,6 +79,7 @@ COPY --chown=polyweather:polyweather src ./src
 COPY --chown=polyweather:polyweather migrations ./migrations
 COPY --chown=polyweather:polyweather scripts ./scripts
 COPY --chown=polyweather:polyweather docs/forward-lock.json ./docs/forward-lock.json
+COPY --chown=polyweather:polyweather docs/forward-lock-2026-11-14.json ./docs/forward-lock-2026-11-14.json
 COPY --from=admin --chown=polyweather:polyweather /app/web/admin/dist /app/web/admin/dist
 COPY --chown=polyweather:polyweather docker/supervisord.conf /etc/polyweather/supervisord.conf
 COPY --chown=polyweather:polyweather docker/crontab /etc/polyweather/crontab

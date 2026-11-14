@@ -98,16 +98,20 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
 .venv/bin/python scripts/daily_refresh.py --force
 .venv/bin/python scripts/daily_refresh.py --force --calibration-latest
 .venv/bin/python scripts/daily_refresh.py --force --ignore-champion
-.venv/bin/python scripts/build_forward_lock.py
-.venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json --aggregate
-.venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json --aggregate --reliability
-.venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --forward-lock docs/forward-lock.json --aggregate --json
+.venv/bin/python scripts/forward_epoch.py --start 2026-11-14 \
+  --primary-version nowcast-15-2026-11-12-gfs_seamless-lead1 \
+  --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead1 \
+  --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead2 \
+  --out docs/forward-lock-2026-11-14.json
+.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate
+.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --reliability
+.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --json
 .venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --no-decision-cutoff --all-runs
-.venv/bin/python scripts/forward_coverage.py --end 2026-11-12
-.venv/bin/python scripts/forward_coverage.py --end 2026-11-12 --json
-.venv/bin/python scripts/audit_forward_predictions.py
-.venv/bin/python scripts/audit_forward_predictions.py --record-health
-.venv/bin/python scripts/audit_forward_predictions.py --json
+.venv/bin/python scripts/forward_coverage.py --start 2026-11-14
+.venv/bin/python scripts/forward_coverage.py --start 2026-11-14 --json
+.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json
+.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json --record-health
+.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json --json
 .venv/bin/python scripts/forward_microstructure.py --target-date 2026-11-10 --details --json-out artifacts/forward/microstructure-2026-11-10.json
 .venv/bin/python scripts/forward_microstructure.py --target-date 2026-11-10 --statistics highest,lowest
 .venv/bin/python scripts/predict_brackets.py --champion --champion-family equal_weight_residual_ensemble --target 2026-11-10 --lead 1

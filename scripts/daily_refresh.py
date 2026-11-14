@@ -29,6 +29,7 @@ persists a fresh run at the current decision time; the daily shadow cycle uses
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shlex
 import subprocess
@@ -52,10 +53,12 @@ from polyweather.models.ensemble_artifacts import (
     load_ensemble_artifact,
 )
 from polyweather.models.evaluation import FORWARD_TEST_START
+from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / "models"
+DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-11-14.json"
 MODELS = ("gfs_seamless", "ecmwf_ifs025", "icon_seamless")
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
@@ -275,11 +278,26 @@ def _load_calibration(
     return lead, artifact, path
 
 
+def _forward_start(path: Path) -> date:
+    """Load and verify the active epoch's pre-registration boundary."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("forward lock must be a JSON object")
+    declared = payload.pop("manifest_sha256", None)
+    if not declared or declared != payload_hash(payload):
+        raise ValueError("forward manifest SHA-256 does not match its contents")
+    raw = payload.get("forward_start")
+    if not raw:
+        raise ValueError("forward lock has no forward_start")
+    return date.fromisoformat(str(raw))
+
+
 def _latest_calibration_version(
     store: PostgresStore,
     *,
     lead: int,
     target_date: date,
+    forward_start: date,
 ) -> tuple[str, str] | None:
     """Return the newest calibration row that is PIT before ``target_date``."""
     row = store.conn.execute(
@@ -298,7 +316,7 @@ def _latest_calibration_version(
             CALIBRATION_MODEL_FAMILY,
             ENSEMBLE_MODEL_FAMILY,
             lead,
-            FORWARD_TEST_START,
+            forward_start,
             target_date,
         ),
     ).fetchone()
@@ -378,9 +396,15 @@ def main() -> int:
         "--calibration-latest",
         action="store_true",
         help=(
-            "use the latest registered pre-holdout calibration artifact for "
-            "each lead (cutoff < FORWARD_TEST_START)"
+            "use the latest registered calibration artifact for each lead "
+            "with cutoff before the active forward epoch"
         ),
+    )
+    parser.add_argument(
+        "--forward-lock",
+        type=Path,
+        default=DEFAULT_FORWARD_LOCK,
+        help="active epoch manifest for the pre-epoch cutoff",
     )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -412,6 +436,14 @@ def main() -> int:
 
     child_env = {**os.environ, "DATABASE_URL": args.dsn}
 
+    forward_start = FORWARD_TEST_START
+    if args.calibration_latest:
+        try:
+            forward_start = _forward_start(args.forward_lock)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"invalid forward lock {args.forward_lock}: {exc}")
+            return 2
+
     with PostgresStore(args.dsn) as store:
         latest = store.latest_label_date()
         if latest is None:
@@ -429,10 +461,11 @@ def main() -> int:
                     store,
                     lead=lead,
                     target_date=args.date,
+                    forward_start=forward_start,
                 )
                 if row is None:
                     print(
-                        f"warning: no pre-holdout calibration artifact for "
+                        f"warning: no pre-epoch calibration artifact for "
                         f"lead={lead}; leaving it uncalibrated",
                     )
                     continue

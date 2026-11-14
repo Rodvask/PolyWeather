@@ -21,7 +21,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_LOCK = ROOT / "docs" / "forward-lock.json"
+DEFAULT_LOCK = ROOT / "docs" / "forward-lock-2026-11-14.json"
 DEFAULT_REPORT = ROOT / "artifacts" / "forward" / "latest.json"
 CONFIRMATION_WINDOW = timedelta(hours=2)
 
@@ -130,6 +130,15 @@ def _missing_label_pairs(dsn: str, target: date) -> list[tuple[str, str]]:
     return sorted(missing)
 
 
+def _lock_forward_start(lock: Path) -> date | None:
+    """Return the active epoch start from a lock manifest, if present."""
+    payload = json.loads(lock.read_text())
+    if not isinstance(payload, dict):
+        raise ValueError("forward lock must be a JSON object")
+    raw = payload.get("forward_start")
+    return date.fromisoformat(str(raw)) if raw else None
+
+
 def _primary_run_ids_for_target(
     dsn: str,
     target: date,
@@ -190,12 +199,18 @@ def _missing_prediction_pairs(
 def _status(
     payload: dict[str, object],
     *,
-    required_target: date,
+    required_target: date | None,
     labels_complete: bool = True,
     predictions_complete: bool = True,
 ) -> str:
     if not labels_complete or not predictions_complete:
         return "degraded"
+    if required_target is None:
+        return (
+            "ok"
+            if payload.get("status") in {"ok", "no_settled_predictions"}
+            else "degraded"
+        )
     if payload.get("status") != "ok":
         return "degraded"
     runs = payload.get("runs")
@@ -253,9 +268,9 @@ def main() -> int:
         help="latest primary target that must be scored (default: latest complete local day)",
     )
     args = parser.parse_args()
-    required_target = args.required_target or latest_complete_target(datetime.now(UTC))
 
     try:
+        lock_start = _lock_forward_start(args.lock)
         payload = _evaluate(args.dsn, args.lock)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"forward score failed: {exc}", file=sys.stderr)
@@ -268,21 +283,38 @@ def main() -> int:
             )
         return 1
 
-    required_run_ids = _primary_run_ids_for_target(args.dsn, required_target, args.lock)
-    if not required_run_ids:
-        required_run_ids = {
-            int(run["run_id"])
-            for run in payload.get("runs", [])
-            if isinstance(run, dict)
-            and run.get("role") == "primary"
-            and run.get("target_date") == required_target.isoformat()
-            and run.get("run_id") is not None
-        }
-    missing_labels = _missing_label_pairs(args.dsn, required_target)
-    missing_predictions = _missing_prediction_pairs(
-        args.dsn,
-        required_target,
-        required_run_ids,
+    latest_target = latest_complete_target(datetime.now(UTC))
+    required_target = args.required_target
+    if required_target is None:
+        required_target = (
+            latest_target
+            if lock_start is None or latest_target >= lock_start
+            else None
+        )
+
+    required_run_ids: set[int] = set()
+    if required_target is not None:
+        required_run_ids = _primary_run_ids_for_target(
+            args.dsn, required_target, args.lock
+        )
+        if not required_run_ids:
+            required_run_ids = {
+                int(run["run_id"])
+                for run in payload.get("runs", [])
+                if isinstance(run, dict)
+                and run.get("role") == "primary"
+                and run.get("target_date") == required_target.isoformat()
+                and run.get("run_id") is not None
+            }
+    missing_labels = (
+        _missing_label_pairs(args.dsn, required_target)
+        if required_target is not None
+        else []
+    )
+    missing_predictions = (
+        _missing_prediction_pairs(args.dsn, required_target, required_run_ids)
+        if required_target is not None
+        else []
     )
     status = _status(
         payload,
@@ -292,6 +324,9 @@ def main() -> int:
     )
     payload["evaluator_status"] = payload.get("status")
     payload["status"] = status
+    payload["required_target"] = (
+        required_target.isoformat() if required_target is not None else None
+    )
     payload["scored_at"] = datetime.now(UTC).isoformat()
     print(
         f"forward_score status={status} required_target={required_target} "

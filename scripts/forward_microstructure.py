@@ -44,7 +44,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_LOCK = Path("docs/forward-lock.json")
+DEFAULT_LOCK = Path("docs/forward-lock-2026-11-14.json")
 CAPACITY_MAX_SHARES = 1_000_000_000_000.0
 STATUS_ORDER = (
     "future_cutoff",
@@ -554,7 +554,7 @@ def main() -> int:
     parser.add_argument(
         "--model-version",
         default=None,
-        help="default: primary model version in docs/forward-lock.json",
+        help="default: primary model version in the active forward lock",
     )
     parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK)
     parser.add_argument("--max-book-age-seconds", type=float, default=300.0)

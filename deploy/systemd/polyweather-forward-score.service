@@ -13,7 +13,7 @@ WorkingDirectory=@PROJECT_DIR@
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-@PROJECT_DIR@/.env
 ExecStartPre=-@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/collect_metar.py
-ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/forward_score.py
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/forward_score.py --lock @PROJECT_DIR@/docs/forward-lock-2026-11-14.json
 
 [Install]
 WantedBy=default.target

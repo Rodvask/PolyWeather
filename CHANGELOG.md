@@ -12,6 +12,11 @@ changes the forward lock.
 
 ### Fixed
 
+- `forward_score` no longer requires a target before the active epoch start.
+  Before the first new-epoch settlement it records `ok` with `required_target:
+  null`; previously it would have demanded 2026-11-13 labels and marked the new
+  epoch degraded. `daily_refresh --calibration-latest` now bounds calibration
+  selection by the active epoch start instead of a hard-coded date.
 - The Docker image now includes `docs/forward-lock.json`. Without it the
   container's scheduled `forward_score` and `audit_forward_predictions` jobs
   exited with `FileNotFoundError`, so forward scoring was silently degraded and
@@ -31,6 +36,14 @@ changes the forward lock.
 
 ### Added
 
+- `scripts/forward_epoch.py` registers a new pre-outcome holdout epoch from
+  registry-verified artifacts. It refuses to write if any settled label exists on
+  or after `--start`, if a `data_cutoff` is not before the start, or if an
+  artifact SHA does not match. The active 2026-11-14 epoch
+  (`docs/forward-lock-2026-11-14.json`) restores forward coverage after the
+  permanent 2026-11-13 gap in epoch 1; the old manifest is archived, not edited.
+  Audit defaults its start date to the lock's `forward_start`, and the scheduler,
+  scorer, audit and microstructure tools point at the active epoch.
 - The intraday nowcast scheduler now persists two tracks per station cutoff:
   the newest PIT artifact with shadow fills for paper trading, and the forward
   lock's primary version without fills for the blind holdout. It verifies the
@@ -38,10 +51,10 @@ changes the forward lock.
   disables the evaluation track. This prevents live retraining from starving
   `audit_forward_predictions`, which had been degraded since the 2026-11-13
   switch to a newer nowcast version. The 2026-11-13 gap is permanent and
-  documented; the audit stays degraded until a new forward epoch is registered.
+  documented; the active 2026-11-14 epoch restores coverage.
 - `daily_refresh.py --calibration-latest` auto-selects the newest registered
-  pre-holdout calibration artifact for each forecast lead (`data_cutoff <
-  FORWARD_TEST_START` and `< target date`), verifies its family/lead/version/SHA
+  calibration artifact for each forecast lead (`data_cutoff <` the active
+  epoch start and `< target date`), verifies its family/lead/version/SHA
   scope, and leaves leads without an artifact uncalibrated with a warning. It is
   mutually exclusive with explicit `--calibration-artifact` paths; the forward
   holdout is never fitted.
