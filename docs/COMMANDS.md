@@ -75,6 +75,8 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/shadow_scheduler.py --at 12:00
 .venv/bin/python scripts/nowcast_intraday.py --dry-run --as-of 2026-11-10T20:05:00Z
 .venv/bin/python scripts/nowcast_intraday.py --once
+# Nowcast shadow fills use the latest drift snapshot; --no-drift opts out.
+.venv/bin/python scripts/nowcast_intraday.py --once --no-drift
 .venv/bin/python scripts/healthcheck.py
 .venv/bin/python scripts/healthcheck.py --json
 .venv/bin/python scripts/healthcheck.py --strict

@@ -31,6 +31,10 @@ changes the forward lock.
 
 ### Added
 
+- Intraday nowcast shadow fills now apply the latest PIT drift snapshot by
+  default (`nowcast_intraday.py --no-drift` opts out). The 2026-11-13 snapshot
+  was regenerated with all 10 `nowcast@15` scopes, and a missing scope fails
+  the fill instead of silently persisting an un-sized decision.
 - Shadow fills now apply the persisted drift multiplier by default in
   `shadow_cycle.py` (`shadow_fills.py --drift-latest`; `--drift-json` supports
   replay). The multiplier scales only `max_shares` per

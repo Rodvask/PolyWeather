@@ -11,6 +11,7 @@ from polyweather.domain.stations import initial_stations
 from polyweather.storage.postgres import PostgresStore
 from scripts.nowcast_intraday import (
     NowcastArtifact,
+    _fill_command,
     _heartbeat_status,
     _persisted_run_id,
     _predict_command,
@@ -173,3 +174,15 @@ def test_idle_heartbeat_preserves_degraded_then_recovers() -> None:
         with PostgresStore(str(TEST_DSN)) as store:
             store.conn.execute("DELETE FROM data_health WHERE source = %s", (source,))
             store.commit()
+
+
+def test_fill_command_uses_latest_drift_by_default() -> None:
+    command = _fill_command(42, use_drift=True, max_drift_age_days=3)
+    assert command[command.index("--run-id") + 1] == "42"
+    assert command[-1] == "3"
+    assert "--drift-latest" in command
+    assert command[command.index("--max-drift-age-days") + 1] == "3"
+
+    without_drift = _fill_command(42, use_drift=False, max_drift_age_days=3)
+    assert "--drift-latest" not in without_drift
+    assert "--max-drift-age-days" not in without_drift

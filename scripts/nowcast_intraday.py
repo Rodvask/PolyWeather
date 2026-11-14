@@ -9,9 +9,10 @@ window it persists one nowcast prediction run and its shadow decisions.
 The persistence window is deliberately wider than the scorer's grace. A tick
 after ``cutoff + grace_minutes`` is rejected without persisting an ineligible
 primary run; if no eligible run already exists, the cycle records degraded
-health and exits non-zero. It never places orders. The registered nowcast
-artifact must satisfy ``data_cutoff < target_date`` and carry the configured
-local cutoff hour.
+health and exits non-zero. Shadow fills apply the latest PIT drift snapshot by
+default (``--no-drift`` opts out). It never places orders. The registered
+nowcast artifact must satisfy ``data_cutoff < target_date`` and carry the
+configured local cutoff hour.
 """
 
 from __future__ import annotations
@@ -234,14 +235,28 @@ def _predict_command(
     ]
 
 
-def _fill_command(run_id: int) -> list[str]:
-    return [
+def _fill_command(
+    run_id: int,
+    *,
+    use_drift: bool,
+    max_drift_age_days: int,
+) -> list[str]:
+    command = [
         sys.executable,
         str(ROOT / "scripts" / "shadow_fills.py"),
         "--run-id",
         str(run_id),
         "--persist",
     ]
+    if use_drift:
+        command.extend(
+            [
+                "--drift-latest",
+                "--max-drift-age-days",
+                str(max_drift_age_days),
+            ]
+        )
+    return command
 
 
 def _run(command: list[str], *, dsn: str, timeout: float) -> subprocess.CompletedProcess[str]:
@@ -348,6 +363,8 @@ def _execute(
     grace_minutes: int,
     timeout: float,
     fills: bool,
+    use_drift: bool,
+    max_drift_age_days: int,
     dry_run: bool,
 ) -> bool:
     lock = None if dry_run else _acquire_lock(dsn)
@@ -483,7 +500,15 @@ def _execute(
                 if not fills:
                     continue
                 try:
-                    fill = _run(_fill_command(run_id), dsn=dsn, timeout=timeout)
+                    fill = _run(
+                        _fill_command(
+                            run_id,
+                            use_drift=use_drift,
+                            max_drift_age_days=max_drift_age_days,
+                        ),
+                        dsn=dsn,
+                        timeout=timeout,
+                    )
                 except subprocess.TimeoutExpired:
                     log.error("%s shadow fills timed out for run_id=%s", station.icao, run_id)
                     failed = True
@@ -550,6 +575,17 @@ def main() -> int:
     )
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--no-fills", dest="fills", action="store_false")
+    parser.add_argument(
+        "--no-drift",
+        action="store_true",
+        help="do not apply the latest drift report to nowcast shadow fills",
+    )
+    parser.add_argument(
+        "--max-drift-age-days",
+        type=int,
+        default=3,
+        help="maximum drift report age versus run as_of (default: 3)",
+    )
     parser.add_argument("--once", action="store_true", help="accepted for cron/systemd")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
@@ -570,6 +606,8 @@ def main() -> int:
         parser.error("--grace-minutes must be non-negative")
     if args.timeout < 0:
         parser.error("--timeout must be non-negative")
+    if args.max_drift_age_days < 0:
+        parser.error("--max-drift-age-days must be non-negative")
     as_of = args.as_of or datetime.now(UTC)
     ok = _execute(
         dsn=args.dsn,
@@ -579,6 +617,8 @@ def main() -> int:
         grace_minutes=args.grace_minutes,
         timeout=args.timeout,
         fills=args.fills,
+        use_drift=not args.no_drift,
+        max_drift_age_days=args.max_drift_age_days,
         dry_run=args.dry_run,
     )
     return 0 if ok else 1
