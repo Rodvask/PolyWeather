@@ -26,7 +26,6 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_OUT = ROOT / "docs" / "forward-lock.json"
 SELECTION_RULE = "latest_as_of_per_model_target_lead_station_before_cutoff"
 
 
@@ -158,7 +157,12 @@ def main() -> int:
         default=[],
         help="repeat for each diagnostic model; primary is always included",
     )
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="manifest path (default: docs/forward-lock-<start>.json)",
+    )
     parser.add_argument("--cutoff-hour", type=int, default=15)
     parser.add_argument("--grace-minutes", type=int, default=15)
     parser.add_argument("--force", action="store_true", help="overwrite the output file")
@@ -167,6 +171,8 @@ def main() -> int:
 
     if args.start < FORWARD_TEST_START:
         parser.error(f"--start must be >= {FORWARD_TEST_START.isoformat()}")
+    if args.out is None:
+        args.out = ROOT / "docs" / f"forward-lock-{args.start.isoformat()}.json"
     if args.out.exists() and not args.force:
         parser.error(f"{args.out} already exists; use --force to replace it")
     try:

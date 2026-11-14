@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Report forward-test coverage without scoring the blind holdout.
 
-The forward lock starts at ``FORWARD_TEST_START``. This script counts persisted
+The active forward lock defines the epoch start. This script counts persisted
 predictions, settled label keys that match a predicted station/statistic pair,
 ensemble snapshots, and L2 books for targets on or after the lock. It also
 separates persisted market prices from the latest stored book sides: a
@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 from polyweather.models.evaluation import FORWARD_TEST_START
 from polyweather.storage.postgres import PostgresStore
@@ -25,22 +26,47 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
+DEFAULT_LOCK = Path("docs/forward-lock-2026-11-14.json")
 
 
 def _date(value: str) -> date:
     return date.fromisoformat(value)
 
 
+def _lock_start(path: Path) -> date:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("forward lock must be a JSON object")
+    raw = payload.get("forward_start")
+    if not raw:
+        raise ValueError("forward lock has no forward_start")
+    return date.fromisoformat(str(raw))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
-    parser.add_argument("--start", type=_date, default=FORWARD_TEST_START)
+    parser.add_argument(
+        "--start",
+        type=_date,
+        default=None,
+        help="first target date (default: the lock's forward_start)",
+    )
     parser.add_argument("--end", type=_date, default=date.today())
+    parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
+    try:
+        lock_start = _lock_start(args.lock)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        parser.error(str(exc))
+    if args.start is None:
+        args.start = lock_start
     if args.start < FORWARD_TEST_START:
-        parser.error(f"--start must be >= forward lock {FORWARD_TEST_START.isoformat()}")
+        parser.error(
+            f"--start must be >= blind split {FORWARD_TEST_START.isoformat()}"
+        )
     if args.end < args.start:
         parser.error("--end must be on or after --start")
 
@@ -186,7 +212,7 @@ def main() -> int:
         "book_last": books[2].isoformat() if books[2] else None,
     }
     payload = {
-        "forward_lock": FORWARD_TEST_START.isoformat(),
+        "forward_lock": lock_start.isoformat(),
         "start": args.start.isoformat(),
         "end": args.end.isoformat(),
         "targets": rows,
@@ -196,7 +222,7 @@ def main() -> int:
         print(json.dumps(payload, indent=2, sort_keys=True))
         return 0
 
-    print(f"FORWARD LOCK {FORWARD_TEST_START.isoformat()} window={args.start}..{args.end}")
+    print(f"FORWARD LOCK {lock_start.isoformat()} window={args.start}..{args.end}")
     print(
         "target runs versions predictions stations pairs labeled_pairs "
         "market_prices book_quotes books_missing books_one_sided books_two_sided",

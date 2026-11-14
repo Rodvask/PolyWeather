@@ -32,16 +32,16 @@ active evaluation contract.
   --start 2026-11-14 \
   --primary-version nowcast-15-2026-11-12-gfs_seamless-lead1 \
   --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead1 \
-  --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead2 \
-  --out docs/forward-lock-2026-11-14.json
+  --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead2
 .venv/bin/python scripts/evaluate_predictions.py \
   --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate
 ```
 
 `forward_epoch.py` refuses to register if any settled label exists on or after
 `--start`, if a selected artifact is missing or its SHA does not match the model
-registry, or if a model's `data_cutoff` is not before the epoch start. It also
-refuses to overwrite an existing manifest unless `--force` is supplied.
+registry, or if a model's `data_cutoff` is not before the epoch start. Its
+default output is `docs/forward-lock-<start>.json`; it also refuses to
+overwrite an existing manifest unless `--force` is supplied.
 
 `evaluate_predictions --forward-lock` re-checks the SHAs and discards any
 version not in the lock. A manifest is immutable once outcomes exist; a broken

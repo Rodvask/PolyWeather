@@ -107,8 +107,8 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
 .venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --reliability
 .venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --json
 .venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --no-decision-cutoff --all-runs
-.venv/bin/python scripts/forward_coverage.py --start 2026-11-14
-.venv/bin/python scripts/forward_coverage.py --start 2026-11-14 --json
+.venv/bin/python scripts/forward_coverage.py
+.venv/bin/python scripts/forward_coverage.py --json
 .venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json
 .venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json --record-health
 .venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json --json

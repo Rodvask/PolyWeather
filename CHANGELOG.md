@@ -42,7 +42,9 @@ changes the forward lock.
   artifact SHA does not match. The active 2026-11-14 epoch
   (`docs/forward-lock-2026-11-14.json`) restores forward coverage after the
   permanent 2026-11-13 gap in epoch 1; the old manifest is archived, not edited.
-  Audit defaults its start date to the lock's `forward_start`, and the scheduler,
+  Its default output is `docs/forward-lock-<start>.json`, so a new registration
+  cannot silently overwrite the historical lock. Audit and coverage default
+  their start date to the active lock's `forward_start`, and the scheduler,
   scorer, audit and microstructure tools point at the active epoch.
 - The intraday nowcast scheduler now persists two tracks per station cutoff:
   the newest PIT artifact with shadow fills for paper trading, and the forward
