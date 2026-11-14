@@ -462,6 +462,7 @@ def main() -> int:
         late_book = 0
         missing_metadata = 0
         no_fill = 0
+        no_fill_reasons: dict[str, int] = {}
         executable_books = 0
         drift_paused = 0
         drift_reduced = 0
@@ -557,6 +558,7 @@ def main() -> int:
             if drift_multiplier < 1.0:
                 drift_reduced += 1
             executable_books += 1
+            rejection_reasons: list[str] = []
             plan = plan_buy_order(
                 prediction_id=int(prediction_id),
                 event_id=None if event_id is None else str(event_id),
@@ -574,9 +576,12 @@ def main() -> int:
                 config_hash=config_hash,
                 created_at=as_of,
                 best_bid=(None if book.best_bid is None else float(book.best_bid.price)),
+                rejection_reasons=rejection_reasons,
             )
             if plan is None:
                 no_fill += 1
+                reason = rejection_reasons[0] if rejection_reasons else "unknown"
+                no_fill_reasons[reason] = no_fill_reasons.get(reason, 0) + 1
                 continue
             execution = execute_paper(
                 plan,
@@ -586,6 +591,7 @@ def main() -> int:
             )
             if execution is None:
                 no_fill += 1
+                no_fill_reasons["execution_none"] = no_fill_reasons.get("execution_none", 0) + 1
                 continue
             fill = execution.fill
             net_edge = execution.net_edge
@@ -694,6 +700,7 @@ def main() -> int:
                 f"persisted={persisted} config_hash={config_hash} rows={len(shadow_rows)}",
             )
 
+    no_fill_reasons = dict(sorted(no_fill_reasons.items()))
     print(
         f"summary rows={len(rows)} decisions={len(decisions)} "
         f"executable_books={executable_books} no_book={no_book} "
@@ -703,7 +710,7 @@ def main() -> int:
         f"crossed_book={rejected_books['crossed_book']} "
         f"market_not_accepting={rejected_books['market_not_accepting']} "
         f"wide_spread={rejected_books['wide_spread']} "
-        f"no_fill={no_fill} buys={buys} "
+        f"no_fill={no_fill} no_fill_reasons={no_fill_reasons} buys={buys} "
         f"duplicate_brackets={duplicate_brackets} "
         f"cross_run_duplicates={cross_run_duplicates} persisted={persisted} "
         f"drift_paused={drift_paused} drift_reduced={drift_reduced} "
@@ -725,6 +732,8 @@ def main() -> int:
                     "persisted": persisted,
                     "executable_books": executable_books,
                     "rejected_books": rejected_books,
+                    "no_fill": no_fill,
+                    "no_fill_reasons": no_fill_reasons,
                     "late_book": late_book,
                     "cross_run_duplicates": cross_run_duplicates,
                     "drift_paused": drift_paused,

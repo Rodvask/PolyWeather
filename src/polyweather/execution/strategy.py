@@ -93,6 +93,7 @@ def plan_buy_order(
     config_hash: str,
     created_at: datetime,
     best_bid: float | None = None,
+    rejection_reasons: list[str] | None = None,
 ) -> OrderPlan | None:
     """Build the candidate BUY order later approved or rejected by risk.
 
@@ -109,28 +110,41 @@ def plan_buy_order(
     ``best_bid`` is optional for synthetic/one-sided books; without it the
     price-impact band is anchored at the best ask, which is a proxy rather than
     a mid estimate.
+
+    When ``rejection_reasons`` is provided, the first reason for returning
+    ``None`` is appended (for shadow diagnostics). Reasons are machine-readable:
+    ``limit_nonpositive``, ``max_edge_below_min``, ``no_asks``,
+    ``ask_above_limit``, ``depth_below_min`` and ``fill_below_min``.
     """
     if venue_min_order_size < 0.0:
         raise ValueError("venue_min_order_size must be non-negative")
     if created_at.tzinfo is None:
         raise ValueError("created_at must be timezone-aware")
+
+    def reject(reason: str) -> None:
+        if rejection_reasons is not None:
+            rejection_reasons.append(reason)
+        return None
+
     effective_min_order_size = max(policy.min_order_size, venue_min_order_size)
     limit_price = _floor_tick(
         min(policy.max_price, probability_lcb),
         tick_size,
     )
-    if limit_price <= 0.0 or probability_lcb <= policy.min_edge:
-        return None
+    if limit_price <= 0.0:
+        return reject("limit_nonpositive")
+    if probability_lcb <= policy.min_edge:
+        return reject("max_edge_below_min")
     asks_list = [
         (float(price), float(size))
         for price, size in asks
         if price > 0.0 and size > 0.0
     ]
     if not asks_list:
-        return None
+        return reject("no_asks")
     best_ask = min(price for price, _ in asks_list)
     if best_ask > limit_price:
-        return None
+        return reject("ask_above_limit")
     visible_depth_total = sum(size for _, size in asks_list)
     mid = best_ask if best_bid is None else (best_bid + best_ask) / 2.0
     impact_ceiling = min(
@@ -150,7 +164,7 @@ def plan_buy_order(
     )
     quantity = floor_shares(min(policy.max_shares, capacity_policy))
     if quantity < effective_min_order_size:
-        return None
+        return reject("depth_below_min")
     fill = paper_fill_asks(
         asks_list,
         max_shares=quantity,
@@ -159,7 +173,7 @@ def plan_buy_order(
         min_order_size=effective_min_order_size,
     )
     if fill is None:
-        return None
+        return reject("fill_below_min")
     expected_edge = probability_lcb - fill.average_price - fill.fee_per_share
     intent = OrderIntent(
         client_order_id=client_order_id(

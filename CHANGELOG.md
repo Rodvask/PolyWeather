@@ -12,6 +12,13 @@ changes the forward lock.
 
 ### Added
 
+- Shadow fills now report `no_fill_reasons` in both the summary and the JSON
+  artifact, separating `max_edge_below_min`, `ask_above_limit`,
+  `depth_below_min`, `no_asks`, `limit_nonpositive` and `fill_below_min`.
+  `plan_buy_order` exposes the first rejection reason through an optional
+  `rejection_reasons` list; fill decisions are unchanged. This makes clear that
+  most one-sided-book rows never reach the fill walk, while low-probability
+  brackets are rejected before it.
 - The daily shadow scheduler now persists an `ensemble+calibration` candidate
   prediction run alongside the uncalibrated ensemble run. The pass uses the
   latest pre-epoch calibration artifact, never creates shadow fills, and is

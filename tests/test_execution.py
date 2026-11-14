@@ -266,3 +266,36 @@ def test_shared_plan_matches_legacy_fill_decisions(
         assert new_decision == legacy_decision
 
     assert legacy_decision == expected_decision
+
+
+@pytest.mark.parametrize(
+    ("probability_lcb", "asks", "expected_reason"),
+    [
+        (0.0, [(0.01, 20.0)], "limit_nonpositive"),
+        (0.04, [(0.01, 20.0)], "max_edge_below_min"),
+        (0.60, [], "no_asks"),
+        (0.53, [(0.531, 20.0)], "ask_above_limit"),
+        (0.60, [(0.51, 4.0)], "depth_below_min"),
+    ],
+)
+def test_plan_reports_no_fill_reason(
+    probability_lcb: float,
+    asks: list[tuple[float, float]],
+    expected_reason: str,
+) -> None:
+    reasons: list[str] = []
+    plan = _plan(
+        probability_lcb=probability_lcb,
+        asks=asks,
+        tick_size=0.001,
+        rejection_reasons=reasons,
+    )
+    assert plan is None
+    assert reasons == [expected_reason]
+
+
+def test_plan_has_no_rejection_reason_when_executable() -> None:
+    reasons: list[str] = []
+    plan = _plan(rejection_reasons=reasons)
+    assert plan is not None
+    assert reasons == []
