@@ -20,6 +20,9 @@ PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin
 45 9  * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
 10 13 * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3 && /app/.venv/bin/python scripts/backfill_labels.py --recent-days 3
 
+# Calibration A/B after label backfills; candidate track only, no promotion.
+20 9,13 * * * cd /app && /app/.venv/bin/python scripts/calibration_ab_daily.py
+
 # Forward scoring: refresh METAR first; failure is non-fatal, like ExecStartPre=-.
 0  9  * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
 30 9  * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py

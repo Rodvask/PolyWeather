@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Added
 
+- The daily schedule now runs the calibration A/B at 09:20 and 13:20 UTC,
+  after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
+  for the latest completed local target. The report is read-only and never
+  promotes calibration; the candidate remains subject to the explicit gate.
 - Shadow fills now report `no_fill_reasons` in both the summary and the JSON
   artifact, separating `max_edge_below_min`, `ask_above_limit`,
   `depth_below_min`, `no_asks`, `limit_nonpositive` and `fill_below_min`.

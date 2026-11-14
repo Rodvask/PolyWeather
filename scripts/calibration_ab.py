@@ -23,6 +23,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from statistics import mean
 
 from polyweather.domain.brackets import bracket_contains
@@ -225,6 +226,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=20261114)
     parser.add_argument("--no-decision-cutoff", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--json-out", type=Path, help="write the JSON payload to PATH")
     args = parser.parse_args()
     if args.start > args.end:
         parser.error("--start must be on or before --end")
@@ -347,6 +349,13 @@ def main() -> int:
         },
         "skipped": skipped,
     }
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        print(f"wrote {args.json_out}")
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False))
     elif not pairs:
