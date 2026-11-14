@@ -3,6 +3,11 @@
 Two supported runtimes: Docker Compose (recommended) and Linux user systemd.
 Both run the same paper/shadow automation; neither places live orders.
 
+Run exactly one runtime at a time. Both share the same database and advisory
+locks, so starting both duplicates WSS collection, makes one collector exit on
+the advisory lock, and lets whichever scheduler wins the daily lock own that
+cycle. Stop one runtime before enabling the other.
+
 ## Docker
 
 The Compose file defines two containers: `app` and `db`. The `app` container runs migrations on startup and then supervises four processes:
