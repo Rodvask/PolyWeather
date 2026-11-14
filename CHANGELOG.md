@@ -26,6 +26,10 @@ changes the forward lock.
 
 ### Fixed
 
+- Calibration candidate reruns now require coverage of the latest uncalibrated
+  run's station/statistic keys. The previous existence-only check let a partial
+  manual candidate run (for example, one station) suppress every later daily
+  candidate pass for the same target and lead.
 - An invalid or missing forward-lock manifest now records
   `data_health.forward_audit=degraded` before the audit exits. Previously the
   service failed before writing health, so the last `ok` state could mask a

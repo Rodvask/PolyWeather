@@ -19,6 +19,7 @@ from scripts.daily_refresh import (
     _latest_calibration_version,
     _load_calibration,
     _nowcast_version,
+    _prediction_coverage_complete,
     _verified_nowcast,
 )
 
@@ -47,6 +48,84 @@ class _Conn:
 class _Store:
     def __init__(self, rows: list[tuple[object, ...]]) -> None:
         self.conn = _Conn(rows)
+
+
+class _CoverageConn:
+    def __init__(self, store: _CoverageStore) -> None:
+        self.store = store
+
+    def execute(
+        self,
+        query: str,
+        params: tuple[object, ...],
+    ) -> _Cursor:
+        if "FROM prediction_runs" in query:
+            target, model, lead = params[:3]
+            version = params[3] if len(params) == 4 else None
+            runs = [
+                run
+                for run in self.store.runs
+                if run[1] == model
+                and run[2] == lead
+                and (version is None or run[3] == version)
+            ]
+            if not runs:
+                return _Cursor([])
+            return _Cursor([(max(runs, key=lambda run: run[0])[0],)])
+        if "FROM bracket_predictions" in query:
+            run_id = int(params[0])
+            return _Cursor(
+                [
+                    (station, statistic)
+                    for station, statistic in sorted(self.store.keys[run_id])
+                ],
+            )
+        raise AssertionError(f"unexpected query: {query}")
+
+
+class _CoverageStore:
+    def __init__(self) -> None:
+        self.runs: list[tuple[int, str, int, str]] = []
+        self.keys: dict[int, set[tuple[str, str]]] = {}
+        self.conn = _CoverageConn(self)
+
+    def add(
+        self,
+        run_id: int,
+        model: str,
+        lead: int,
+        version: str,
+        keys: set[tuple[str, str]],
+    ) -> None:
+        self.runs.append((run_id, model, lead, version))
+        self.keys[run_id] = set(keys)
+
+
+def test_calibration_candidate_requires_base_coverage() -> None:
+    store = _CoverageStore()
+    store.add(
+        1,
+        "ensemble",
+        1,
+        "base-v1",
+        {("KAAA", "highest"), ("KBBB", "highest")},
+    )
+    store.add(2, "ensemble+calibration", 1, "cal-v1", {("KAAA", "highest")})
+    assert not _prediction_coverage_complete(
+        store,  # type: ignore[arg-type]
+        target_date=date(2026, 11, 11),
+        lead_days=1,
+        model="ensemble+calibration",
+        model_version="cal-v1",
+    )
+    store.keys[2].add(("KBBB", "highest"))
+    assert _prediction_coverage_complete(
+        store,  # type: ignore[arg-type]
+        target_date=date(2026, 11, 11),
+        lead_days=1,
+        model="ensemble+calibration",
+        model_version="cal-v1",
+    )
 
 
 def test_champion_version_reads_scoped_route() -> None:

@@ -20,10 +20,12 @@ registered artifact remains in service and the admin freshness check surfaces
 it if it goes stale.
 
 Re-running after a partial failure is safe: registered artifacts are verified
-and reused, and an existing prediction run is not duplicated. ``--force``
-persists a fresh run at the current decision time; the daily shadow cycle uses
-``--build-only`` first, then collects books for each target, then runs
-``--force`` so predictions use books observed before the decision.
+and reused, and an existing prediction run is not duplicated. Calibration
+candidate runs are the exception: a partial candidate run that does not cover
+the latest uncalibrated run's station/statistic keys is completed by a fresh
+run. ``--force`` persists a fresh run at the current decision time; the daily
+shadow cycle uses ``--build-only`` first, then collects books for each target,
+then runs ``--force`` so predictions use books observed before the decision.
 """
 
 from __future__ import annotations
@@ -71,6 +73,75 @@ def _min_samples_suffix(min_samples: int) -> str:
     if min_samples == DEFAULT_MIN_SAMPLES:
         return ""
     return f"-min{min_samples}"
+
+
+def _latest_prediction_keys(
+    store: PostgresStore,
+    *,
+    target_date: date,
+    lead_days: int,
+    model: str,
+    model_version: str | None = None,
+) -> set[tuple[str, str]] | None:
+    """Return station/statistic keys from the latest matching run, if any."""
+    query = """
+        SELECT run_id
+        FROM prediction_runs
+        WHERE target_date = %s AND model = %s AND lead_days = %s
+    """
+    params: list[object] = [target_date, model, lead_days]
+    if model_version is not None:
+        query += " AND model_version = %s"
+        params.append(model_version)
+    query += " ORDER BY as_of DESC, run_id DESC LIMIT 1"
+    row = store.conn.execute(query, params).fetchone()
+    if row is None:
+        return None
+    keys = store.conn.execute(
+        """
+        SELECT DISTINCT station_id, statistic
+        FROM bracket_predictions
+        WHERE run_id = %s
+        """,
+        (int(row[0]),),
+    ).fetchall()
+    return {(str(station), str(statistic)) for station, statistic in keys}
+
+
+def _prediction_coverage_complete(
+    store: PostgresStore,
+    *,
+    target_date: date,
+    lead_days: int,
+    model: str,
+    model_version: str,
+) -> bool:
+    """Return whether a run covers the latest uncalibrated station/stat keys.
+
+    A persisted run can be partial (for example, a manual one-station
+    calibration run). Existence alone must not suppress a later daily pass.
+    """
+    reference = _latest_prediction_keys(
+        store,
+        target_date=target_date,
+        lead_days=lead_days,
+        model="ensemble",
+    )
+    if reference is None:
+        return store.prediction_run_exists(
+            target_date=target_date,
+            model=model,
+            model_version=model_version,
+            lead_days=lead_days,
+        )
+    actual = _latest_prediction_keys(
+        store,
+        target_date=target_date,
+        lead_days=lead_days,
+        model=model,
+        model_version=model_version,
+    )
+    return actual is not None and reference <= actual
 
 
 def _baseline_version(
@@ -646,14 +717,26 @@ def main() -> int:
                 calibration, calibration_path = calibration_entry
                 run_version = calibration.model_version
                 run_model = "ensemble+calibration"
-            if not args.force and store.prediction_run_exists(
-                target_date=target,
-                model=run_model,
-                model_version=run_version,
-                lead_days=lead,
-            ):
-                print(f"skip existing prediction {run_version} target={target} lead={lead}")
-                continue
+            if not args.force:
+                complete = (
+                    _prediction_coverage_complete(
+                        store,
+                        target_date=target,
+                        lead_days=lead,
+                        model=run_model,
+                        model_version=run_version,
+                    )
+                    if run_model == "ensemble+calibration"
+                    else store.prediction_run_exists(
+                        target_date=target,
+                        model=run_model,
+                        model_version=run_version,
+                        lead_days=lead,
+                    )
+                )
+                if complete:
+                    print(f"skip existing prediction {run_version} target={target} lead={lead}")
+                    continue
             inference_args: list[object] = [
                 sys.executable,
                 ROOT / "scripts" / "predict_brackets.py",
