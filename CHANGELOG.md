@@ -24,7 +24,10 @@ changes the forward lock.
   current window remain. Raw WSS rows are not a self-contained book: any
   replay must require a WSS snapshot anchor and fail closed otherwise. No REST
   seeding is used because REST levels lack the `order_id` needed by
-  UPDATE/DELETE deltas. The new read-only
+  UPDATE/DELETE deltas. `src/polyweather/ops/wss_book.py` and
+  `scripts/wss_l2_replay.py` replay only from a native WSS snapshot, treat
+  venue deltas as price-level updates (`order_id=0`), and fail closed when the
+  anchor is absent. The new read-only
   `scripts/wss_book_gap_report.py` computes per-token event/reception gaps.
   The report defaults to the full window; `--live-only` filters markets that
   are currently closed or not accepting orders, but does not use scheduled

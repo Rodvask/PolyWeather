@@ -30,6 +30,9 @@ PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin
 40 13 * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
 40 14 * * * cd /app && (/app/.venv/bin/python scripts/collect_metar.py || true) && /app/.venv/bin/python scripts/forward_score.py
 
+# Raw WSS L2 retention: cutoff-only, snapshot-aware reporting must fail closed.
+20 0,6,12,18 * * * cd /app && /app/.venv/bin/python scripts/prune_wss_book_updates.py --apply --keep-hours 36 --batch-size 100000
+
 # Price history, drift snapshot and weekly challenger evaluation.
 20 9,21 * * * cd /app && /app/.venv/bin/python scripts/backfill_prices.py
 0  14 * * * cd /app && /app/.venv/bin/python scripts/drift_report.py --start 2025-01-01 --json-out /app/artifacts/drift/latest.json --persist
