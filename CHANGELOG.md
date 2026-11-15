@@ -18,9 +18,12 @@ changes the forward lock.
   `scripts/wss_book_gap_report.py` computes per-token event/reception gaps.
   The report defaults to the full window; `--live-only` filters markets that
   are currently closed or not accepting orders, but does not use scheduled
-  `end_date` as a proxy for market state. 1 h sample (>=100 updates):
-  304,433 rows / 220 tokens, p95 6.13 s, max 992 s. G1 p95 and max still
-  fail, and the full 24 h measurement remains pending.
+  `end_date` as a proxy for market state. `--min-quote-updates` restricts the
+  gap to tokens with recent quote activity. 1 h all-market sample
+  (>=100 book updates): 305,251 rows / 220 tokens, p95 6.13 s, max 992 s.
+  Quote-active sample (>=100 quotes and book updates): 40 tokens,
+  p95 2.43 s, max 483 s; the p95 target passes, but the max still fails.
+  G1 remains open; the full 24 h measurement is pending.
 - The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
   after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
   for the latest completed local target. The report is read-only and never

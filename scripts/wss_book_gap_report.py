@@ -34,12 +34,15 @@ def build_report(
     hours: float,
     warmup_minutes: float = 0.0,
     min_updates: int = 1,
+    min_quote_updates: int = 0,
     live_only: bool = False,
 ) -> dict[str, Any]:
     if hours <= 0:
         raise ValueError("hours must be positive")
     if min_updates < 1:
         raise ValueError("min_updates must be at least 1")
+    if min_quote_updates < 0:
+        raise ValueError("min_quote_updates must not be negative")
     since = datetime.now(UTC) - timedelta(hours=hours)
     if live_only:
         sql = """
@@ -73,6 +76,20 @@ def build_report(
         params = (since,)
     rows = store.conn.execute(sql, params).fetchall()
 
+    quote_tokens: set[str] | None = None
+    if min_quote_updates > 0:
+        quote_rows = store.conn.execute(
+            """
+            SELECT token_id
+            FROM quote_ticks
+            WHERE received_at >= %s
+            GROUP BY token_id
+            HAVING count(*) >= %s
+            """,
+            (since, min_quote_updates),
+        ).fetchall()
+        quote_tokens = {str(row[0]) for row in quote_rows}
+
     by_token: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
     for token_id, observed_at, received_at in rows:
         by_token[str(token_id)].append((observed_at, received_at))
@@ -80,7 +97,7 @@ def build_report(
     active = {
         token_id: timestamps
         for token_id, timestamps in by_token.items()
-        if len(timestamps) >= min_updates
+        if len(timestamps) >= min_updates and (quote_tokens is None or token_id in quote_tokens)
     }
     event_gaps: list[float] = []
     reception_gaps: list[float] = []
@@ -97,9 +114,11 @@ def build_report(
         "since": since.isoformat(),
         "hours": hours,
         "min_updates": min_updates,
+        "min_quote_updates": min_quote_updates,
         "market_filter": "live" if live_only else "all",
         "rows": len(rows),
         "tokens": len(by_token),
+        "quote_tokens": len(quote_tokens) if quote_tokens is not None else None,
         "active_tokens": len(active),
         "event": summary(event_gaps),
         "reception": summary(reception_gaps),
@@ -119,6 +138,12 @@ def main() -> int:
         help="only include tokens with at least this many updates (default: 1)",
     )
     parser.add_argument(
+        "--min-quote-updates",
+        type=int,
+        default=0,
+        help="only include tokens with at least this many quote updates (default: 0)",
+    )
+    parser.add_argument(
         "--live-only",
         action="store_true",
         help="only include markets currently open and accepting orders",
@@ -132,6 +157,7 @@ def main() -> int:
             hours=args.hours,
             warmup_minutes=args.warmup_minutes,
             min_updates=args.min_updates,
+            min_quote_updates=args.min_quote_updates,
             live_only=args.live_only,
         )
     if args.json:
@@ -143,6 +169,7 @@ def main() -> int:
     print(
         f"wss_book rows={report['rows']} tokens={report['tokens']} "
         f"active_tokens={report['active_tokens']} min_updates={report['min_updates']} "
+        f"min_quote_updates={report['min_quote_updates']} quote_tokens={report['quote_tokens']} "
         f"market_filter={report['market_filter']} window={args.hours:g}h"
     )
     print(
