@@ -8,8 +8,21 @@ from polyweather.domain.models import WssBookLevel
 from polyweather.ops.wss_book import MissingSnapshotError, ReplayedBook, replay
 
 
-def _level(action: str, side: str | None, price: str, size: str) -> WssBookLevel:
-    return WssBookLevel(action=action, side=side, price=price, size=size)
+def _level(
+    action: str,
+    side: str | None,
+    price: str,
+    size: str,
+    *,
+    order_id: int | None = 0,
+) -> WssBookLevel:
+    return WssBookLevel(
+        action=action,
+        side=side,
+        price=price,
+        size=size,
+        order_id=order_id,
+    )
 
 
 def test_replayed_book_applies_levels_and_snapshot_reset() -> None:

@@ -19,12 +19,13 @@ changes the forward lock.
   and the normalized `levels` JSONB array (`action`, `side`, `price`, `size`,
   `order_id`; legacy NULL; migration `0026`). Raw L2 retention is 36 h:
   `scripts/prune_wss_book_updates.py` defaults to dry-run and deletes in
-  batches only with `--apply`; `polyweather-prune.timer` runs it every 6 h.
-  Retention deletes only rows older than the cutoff, so liveness rows for the
-  current window remain. Raw WSS rows are not a self-contained book: any
+  batches only with `--apply`; the host timer or the container scheduler runs
+  it every 6 h. Retention is by `received_at`, the same clock as G1 liveness,
+  with index `0027`.
+  Raw WSS rows are not a self-contained book: any
   replay must require a WSS snapshot anchor and fail closed otherwise. No REST
-  seeding is used because REST levels lack the `order_id` needed by
-  UPDATE/DELETE deltas. `src/polyweather/ops/wss_book.py` and
+  seeding is used: REST is a separate polling path, while the WSS snapshot is
+  the authoritative anchor. `src/polyweather/ops/wss_book.py` and
   `scripts/wss_l2_replay.py` replay only from a native WSS snapshot, treat
   venue deltas as price-level updates (`order_id=0`), and fail closed when the
   anchor is absent. The new read-only

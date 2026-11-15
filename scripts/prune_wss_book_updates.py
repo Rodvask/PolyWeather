@@ -1,8 +1,10 @@
 #!/usr/bin/env python
 """Prune raw WSS L2 rows outside the retention window.
 
-The collector writes every L2 delta, so raw retention is disk-bound. This
-script defaults to a dry run: it reports how many rows are older than the
+The collector writes every L2 delta, so raw retention is disk-bound. Retention
+uses ``received_at``, the same clock as G1 liveness, so a delayed event with an
+old venue timestamp is not deleted before it has been retained for the window.
+This script defaults to a dry run: it reports how many rows are older than the
 cutoff and never deletes unless ``--apply`` is passed.
 
 Example:
@@ -27,15 +29,15 @@ DEFAULT_DSN = os.getenv(
 _AGE_SQL = """
     SELECT count(*)
     FROM wss_book_updates
-    WHERE observed_at < %s
+    WHERE received_at < %s
 """
 _DELETE_SQL = """
     DELETE FROM wss_book_updates
     WHERE book_update_id IN (
         SELECT book_update_id
         FROM wss_book_updates
-        WHERE observed_at < %s
-        ORDER BY observed_at
+        WHERE received_at < %s
+        ORDER BY received_at
         LIMIT %s
     )
 """

@@ -2,8 +2,9 @@
 """Replay one token's stored WSS L2 book from its latest native snapshot.
 
 The replay is read-only and fails closed if there is no WSS snapshot at or
-before ``--as-of``. REST ``book_snapshots`` are deliberately not used: their
-levels cannot apply venue UPDATE/DELETE deltas exactly.
+before ``--as-of``. REST ``book_snapshots`` are deliberately not used as an
+anchor: they come from a separate polling path, even though their price levels
+could be applied.
 
 Example:
     .venv/bin/python scripts/wss_l2_replay.py --latest
