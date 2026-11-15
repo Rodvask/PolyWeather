@@ -17,7 +17,10 @@ changes the forward lock.
   heartbeat from the latest delta. New rows carry `is_snapshot` (true for a
   full book reset, false for a delta; legacy rows are NULL; migration `0025`)
   and the normalized `levels` JSONB array (`action`, `side`, `price`, `size`,
-  `order_id`; legacy NULL; migration `0026`). The new read-only
+  `order_id`; legacy NULL; migration `0026`). Raw L2 retention is 36 h:
+  `scripts/prune_wss_book_updates.py` defaults to dry-run and deletes in
+  batches only with `--apply`; `polyweather-prune.timer` runs it every 6 h.
+  The new read-only
   `scripts/wss_book_gap_report.py` computes per-token event/reception gaps.
   The report defaults to the full window; `--live-only` filters markets that
   are currently closed or not accepting orders, but does not use scheduled

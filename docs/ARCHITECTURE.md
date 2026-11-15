@@ -317,7 +317,7 @@ Migration `migrations/0001_core.sql` is applied on Postgres 16 and creates:
 
 - Timescale hypertables by `observed_at` in `metar_reports`, `forecast_values`, `quote_ticks`, `trade_ticks`, `book_snapshots` (pending; v0 uses regular Postgres).
 - Indexes by `(market_id, ts)` and `(station_id, ts)`.
-- Monthly partitions; raw L2 retention 12 months, aggregates permanent.
+- Monthly partitions are planned but not implemented. Raw L2 retention is **36 h** in v0 (`scripts/prune_wss_book_updates.py`, `polyweather-prune.timer`), because the stream is ~10.5M rows/day and the metadata alone is ~1.5 GB per 4.45 h; the 12-month target is not feasible on the current disk. Aggregates are permanent once built.
 - `predictions` partitioned by month; never updated, only inserted.
 
 ### 6.3 Parquet

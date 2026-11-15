@@ -1,0 +1,15 @@
+[Unit]
+PartOf=polyweather.target
+Description=Prune raw PolyWeather WSS L2 rows outside retention
+After=network-online.target polyweather-db.service
+Wants=network-online.target polyweather-db.service
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=@PROJECT_DIR@
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-@PROJECT_DIR@/.env
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_wss_book_updates.py --apply --keep-hours 36 --batch-size 100000
+TimeoutStartSec=3600

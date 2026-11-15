@@ -1,0 +1,12 @@
+[Unit]
+PartOf=polyweather.target
+Description=Run PolyWeather raw WSS L2 retention every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:20:00 UTC
+AccuracySec=5min
+Persistent=true
+Unit=polyweather-prune.service
+
+[Install]
+WantedBy=timers.target

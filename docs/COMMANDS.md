@@ -150,6 +150,9 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 .venv/bin/python scripts/smoke_wss.py --seconds 20
 .venv/bin/python scripts/collect_wss.py --seconds 30
 .venv/bin/python scripts/collect_wss.py
+# Raw L2 retention: dry run first, then apply (36 h keeps the G1 window).
+.venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 36
+.venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 36 --apply
 .venv/bin/python scripts/volume_report.py --days 30
 .venv/bin/python scripts/spread_report.py
 .venv/bin/python scripts/market_metadata.py
