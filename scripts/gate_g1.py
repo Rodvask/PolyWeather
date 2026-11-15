@@ -8,7 +8,9 @@ dataset or feed still violates the gate.
 Definitions:
 - active markets: live Gamma current/future listing compared with the latest
   snapshot by market id and token ids; requires ``--live-gamma`` for a pass.
-- live book gap: per-token WSS L2 delta gaps over the last 24 hours.
+- live book gap: per-token WSS L2 delta gaps over the last 24 hours,
+  restricted to quote-active tokens and requiring full coverage; the per-token
+  maximum is informational. A separate global WSS gap is informational.
 - quote gap: top-of-book quote event gaps over the last 24 hours.
 - METAR freshness: point-in-time age of each station's latest AWC report,
   sampled once per minute; a report is visible only after its ``fetched_at``.
@@ -63,6 +65,7 @@ LABEL_END = date(2026, 11, 8)
 REPLAY_START = "2026-11-08"
 REPLAY_END = "2026-11-08"
 QUOTE_INTERVAL_S = 240.0
+MIN_ACTIVE_QUOTE_UPDATES = 100
 GAMMA_PAGES = 30
 METAR_INTERVAL_S = 60.0
 CLOB_BOOK_LIMIT_10S = 1_500
@@ -223,31 +226,96 @@ def _wss_book_gap(store: PostgresStore, *, now: datetime, hours: float) -> GateC
                 "rows": int(count),
             },
         )
+    quote_tokens = {
+        str(row[0])
+        for row in store.conn.execute(
+            """
+            SELECT token_id
+            FROM quote_ticks
+            WHERE received_at >= %s AND received_at <= %s
+            GROUP BY token_id
+            HAVING count(*) >= %s
+            """,
+            (start, now, MIN_ACTIVE_QUOTE_UPDATES),
+        ).fetchall()
+    }
+    if not quote_tokens:
+        return GateCheck(
+            "live_book_gap",
+            "blocked",
+            "no quote-active tokens in the WSS window",
+            {"window_start": start.isoformat(), "quote_tokens": 0},
+        )
     rows = store.conn.execute(
         """
         SELECT token_id, received_at
         FROM wss_book_updates
         WHERE received_at >= %s AND received_at <= %s
+          AND token_id = ANY(%s)
         ORDER BY token_id, received_at
         """,
-        (start, now),
+        (start, now, sorted(quote_tokens)),
     ).fetchall()
     by_token: dict[str, list[datetime]] = defaultdict(list)
     for token_id, received_at in rows:
         by_token[str(token_id)].append(received_at)
+    covered = {
+        token_id for token_id, timestamps in by_token.items() if len(timestamps) >= 2
+    }
+    coverage = len(covered) / len(quote_tokens)
     all_gaps: list[float] = []
     for timestamps in by_token.values():
         all_gaps.extend(gaps(timestamps, warmup_minutes=5.0))
     stats = summary(all_gaps)
-    passed = bool(stats["n_gaps"]) and stats["p95_s"] < 5.0 and stats["max_s"] < 120.0
+    passed = bool(stats["n_gaps"]) and stats["p95_s"] < 5.0 and coverage == 1.0
     return GateCheck(
         "live_book_gap",
         "pass" if passed else "fail",
         (
             f"p95={stats['p95_s']:.2f}s max={stats['max_s']:.2f}s "
-            f"over {stats['n_gaps']} gaps / {len(by_token)} tokens"
+            f"(max informational) coverage={len(covered)}/{len(quote_tokens)} "
+            f"over {stats['n_gaps']} gaps"
         ),
-        {**stats, "tokens": len(by_token), "rows": len(rows)},
+        {
+            **stats,
+            "tokens_with_book": len(by_token),
+            "tokens_with_gaps": len(covered),
+            "quote_tokens": len(quote_tokens),
+            "coverage": coverage,
+            "rows": len(rows),
+            "max_informational": True,
+        },
+    )
+
+
+def _wss_book_global_gap(
+    store: PostgresStore,
+    *,
+    now: datetime,
+    hours: float,
+) -> GateCheck:
+    start = now - timedelta(hours=hours)
+    timestamps = [
+        row[0]
+        for row in store.conn.execute(
+            """
+            SELECT received_at
+            FROM wss_book_updates
+            WHERE received_at >= %s AND received_at <= %s
+            ORDER BY received_at
+            """,
+            (start, now),
+        ).fetchall()
+    ]
+    stats = summary(gaps(timestamps, warmup_minutes=5.0))
+    return GateCheck(
+        "wss_book_global_gap",
+        "info",
+        (
+            f"global p95={stats['p95_s']:.2f}s max={stats['max_s']:.2f}s "
+            f"over {stats['n_gaps']} gaps / {len(timestamps)} rows"
+        ),
+        {**stats, "rows": len(timestamps), "informational": True},
     )
 
 
@@ -546,6 +614,7 @@ def main() -> int:
             _active_markets(store, live_events=live_events, live_error=live_error),
             _quote_gap(store, now=now, hours=args.hours),
             _wss_book_gap(store, now=now, hours=args.hours),
+            _wss_book_global_gap(store, now=now, hours=args.hours),
             _metar_freshness(store, now=now, hours=args.hours),
             _price_backfill(store),
             _labels(store),

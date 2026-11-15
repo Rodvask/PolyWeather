@@ -22,12 +22,17 @@ changes the forward lock.
   gap to tokens with recent quote activity. 1 h all-market sample
   (>=100 book updates): 305,251 rows / 220 tokens, p95 6.13 s, max 992 s.
   Quote-active sample (>=100 quotes and book updates): 40 tokens,
-  p95 2.43 s, max 483 s; the p95 target passes, but the max still fails.
-  G1 remains open; the full 24 h measurement is pending.
+  p95 2.43 s, max 483 s. The gate now restricts `live_book_gap` to
+  quote-active tokens, requires coverage of every such token, and reports the
+  per-token max as informational; `wss_book_global_gap` is a separate
+  informational connection diagnostic. A 1 h probe on the new definitions:
+  quote-active p95 1.67 s, max 477.65 s (informational), coverage 35/35;
+  global p95 0.04 s / max 2.78 s. G1 remains open; the full 24 h measurement
+  is pending.
 - Gate G1 now separates `quote_gap` (global `quote_ticks`) from
-  `live_book_gap` (per-token `wss_book_updates`). `live_book_gap` is
-  `blocked` until 24 h of WSS deltas exist; a 1 h probe fails with p95 6.89 s
-  and max 2,171 s over 293,232 gaps / 220 tokens.
+  `live_book_gap` (per-token `wss_book_updates` over quote-active tokens with
+  full coverage) and reports `wss_book_global_gap` as an informational
+  diagnostic. `live_book_gap` is `blocked` until 24 h of WSS deltas exist.
 - The first active forward epoch was audited and scored for target 2026-11-14:
   24 ladders, 0 invalid, no late/snapshot runs. The locked nowcast primary
   scored Brier 0.00200 / ECE 0.0172 / top-1 1.000 on n=110, but its

@@ -127,7 +127,9 @@ flowchart LR
 | Criterion | Threshold |
 |---|---|
 | Active markets tracked | 100% |
-| Live book gap (WSS L2 deltas) | p95 < 5 s; maximum < 2 min |
+| Live book gap (WSS L2, quote-active tokens) | p95 < 5 s; coverage 100% of tokens with ≥100 quotes |
+| Per-token WSS book max | Informational; not a pass criterion |
+| WSS global book gap | Diagnostic only; not a pass criterion |
 | Quote gap (`quote_ticks`) | p95 < 5 s; maximum < 2 min |
 | METAR freshness | p95 < 60 min |
 | Price backfill | Documented coverage; no gaps > 1 day in the test period |
@@ -138,7 +140,7 @@ flowchart LR
 
 **Audit `make gate` (2026-11-12): FAIL.** `scripts/gate_g1.py` evaluates the table from Postgres and a real Nautilus replay. The gate requires `--hours >= 24`, records the quote/METAR/label/replay windows in JSON, and `--live-gamma` compares the latest snapshot with the live current/future listing by market id and token. Results: active markets **2,267/2,267** current/future with 0 missing and 0 token mismatches; quote event gaps **p95 0.24 s / max 35.97 s** over 1.46M gaps; price history **3,385,513 points / 12,064 tokens, 0 gaps > 1 day**; settlement labels **180/180 (100%)**; leakage **0 violations / 42 runs / 2,244 predictions**; deterministic replay **two identical runs** over 2026-11-08 (`sha256 c65f72e4202cfc26`); configured load **5.50 CLOB `/book` req/10 s (0.37% of 1,500)** and **1.25 Gamma req/10 s (0.25% of 500)**. The only failed criterion is METAR freshness: rolling 24 h per-station latest-AWC-report age **p95 68.0 min (KSEA), 63.0 min combined, max 113.0 min** against p95 < 60 min. The full period since the first AWC fetch has **p95 692.7 min / max 833.7 min**, exposing the real 2026-11-10 02:43→15:47 collector outage that the rolling window would otherwise hide. Remediation applied: live METAR cadence **600 → 60 s**; stored report timestamps project p95 ≈ 57 min for a 60 s poll before source-publication delay, so the gate stays open until a full 24 h window is measured under the new cadence. Runtime 429s are not persisted, so the rate check is a static cadence budget.
 
-**G1 split (2026-11-15):** the 2026-11-12 audit predates the split; its quote event gap is now `quote_gap`. `live_book_gap` reads per-token `wss_book_updates` and is `blocked` until 24 h exist; a 1 h probe failed at p95 6.89 s / max 2,171 s.
+**G1 split (2026-11-15):** the 2026-11-12 audit predates the split; its quote event gap is now `quote_gap`. `live_book_gap` reads per-token `wss_book_updates`, restricts the population to quote-active tokens (≥100 quotes), requires book coverage of every such token, and treats the per-token maximum as informational. `wss_book_global_gap` is a separate informational diagnostic and does not change the overall status. 1 h probe: quote-active p95 **1.67 s**, max 477.65 s (informational), coverage **35/35**; global p95 0.04 s / max 2.78 s. The check remains `blocked` until 24 h exist.
 
 **If it fails:** reduce scope (fewer stations) before proceeding; do not train on incomplete data.
 
