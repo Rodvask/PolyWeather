@@ -20,7 +20,9 @@ changes the forward lock.
   `order_id`; legacy NULL; migration `0026`). Raw L2 retention is 36 h:
   `scripts/prune_wss_book_updates.py` defaults to dry-run and deletes in
   batches only with `--apply`; `polyweather-prune.timer` runs it every 6 h.
-  The new read-only
+  Retention is snapshot-aware: rows before the latest snapshot are pruned, but
+  a token whose latest snapshot is older than the window loses all its rows so
+  a report cannot mistake a partial delta stream for a book. The new read-only
   `scripts/wss_book_gap_report.py` computes per-token event/reception gaps.
   The report defaults to the full window; `--live-only` filters markets that
   are currently closed or not accepting orders, but does not use scheduled

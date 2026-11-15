@@ -24,13 +24,40 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-_AGE_SQL = "SELECT count(*) FROM wss_book_updates WHERE observed_at < %s"
+_AGE_SQL = """
+    -- A token is prunable before the cutoff only while its latest snapshot is
+    -- inside the window. If the anchor is older, remove every row for that
+    -- token; a partial delta stream is not a book.
+    SELECT count(*)
+    FROM wss_book_updates w
+    WHERE w.observed_at < %s
+       OR w.token_id IN (
+            SELECT token_id
+            FROM (
+                SELECT token_id,
+                       max(observed_at) FILTER (WHERE is_snapshot) AS snapshot_at
+                FROM wss_book_updates
+                GROUP BY token_id
+            ) anchors
+            WHERE anchors.snapshot_at < %s
+       )
+"""
 _DELETE_SQL = """
-    DELETE FROM wss_book_updates
-    WHERE book_update_id IN (
+    DELETE FROM wss_book_updates w
+    WHERE w.book_update_id IN (
         SELECT book_update_id
         FROM wss_book_updates
         WHERE observed_at < %s
+           OR token_id IN (
+                SELECT token_id
+                FROM (
+                    SELECT token_id,
+                           max(observed_at) FILTER (WHERE is_snapshot) AS snapshot_at
+                    FROM wss_book_updates
+                    GROUP BY token_id
+                ) anchors
+                WHERE anchors.snapshot_at < %s
+           )
         ORDER BY observed_at
         LIMIT %s
     )
@@ -51,7 +78,9 @@ def prune(
         raise ValueError("batch_size must be at least 1")
     cutoff = datetime.now(UTC) - timedelta(hours=keep_hours)
     if not apply:
-        candidates = int(store.conn.execute(_AGE_SQL, (cutoff,)).fetchone()[0])
+        candidates = int(
+            store.conn.execute(_AGE_SQL, (cutoff, cutoff)).fetchone()[0]
+        )
         return {
             "cutoff": cutoff.isoformat(),
             "keep_hours": keep_hours,
@@ -64,7 +93,7 @@ def prune(
     deleted = 0
     batches = 0
     while True:
-        cursor = store.conn.execute(_DELETE_SQL, (cutoff, batch_size))
+        cursor = store.conn.execute(_DELETE_SQL, (cutoff, cutoff, batch_size))
         removed = int(cursor.rowcount)
         store.conn.commit()
         deleted += removed

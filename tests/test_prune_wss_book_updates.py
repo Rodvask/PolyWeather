@@ -27,7 +27,7 @@ class _Connection:
 
     def execute(self, sql: str, params: tuple[object, ...]) -> _Cursor:
         del params
-        if sql.startswith("SELECT count(*)"):
+        if "SELECT count(*)" in sql:
             return _Cursor(row=(self.count,))
         if sql.lstrip().startswith("DELETE"):
             self.delete_calls += 1
