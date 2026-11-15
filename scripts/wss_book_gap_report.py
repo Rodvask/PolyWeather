@@ -33,9 +33,12 @@ def build_report(
     *,
     hours: float,
     warmup_minutes: float = 0.0,
+    min_updates: int = 1,
 ) -> dict[str, Any]:
     if hours <= 0:
         raise ValueError("hours must be positive")
+    if min_updates < 1:
+        raise ValueError("min_updates must be at least 1")
     since = datetime.now(UTC) - timedelta(hours=hours)
     rows = store.conn.execute(
         """
@@ -51,10 +54,15 @@ def build_report(
     for token_id, observed_at, received_at in rows:
         by_token[str(token_id)].append((observed_at, received_at))
 
+    active = {
+        token_id: timestamps
+        for token_id, timestamps in by_token.items()
+        if len(timestamps) >= min_updates
+    }
     event_gaps: list[float] = []
     reception_gaps: list[float] = []
     token_p95: dict[str, float] = {}
-    for token_id, timestamps in by_token.items():
+    for token_id, timestamps in active.items():
         obs = gaps([item[0] for item in timestamps], warmup_minutes=warmup_minutes)
         rec = gaps([item[1] for item in timestamps], warmup_minutes=warmup_minutes)
         event_gaps.extend(obs)
@@ -65,8 +73,10 @@ def build_report(
     return {
         "since": since.isoformat(),
         "hours": hours,
+        "min_updates": min_updates,
         "rows": len(rows),
         "tokens": len(by_token),
+        "active_tokens": len(active),
         "event": summary(event_gaps),
         "reception": summary(reception_gaps),
         "worst_token_p95": [{"token_id": token_id, "p95_s": p95} for token_id, p95 in worst],
@@ -78,6 +88,12 @@ def main() -> int:
     parser.add_argument("--dsn", default=DEFAULT_DSN)
     parser.add_argument("--hours", type=float, default=24.0)
     parser.add_argument("--warmup-minutes", type=float, default=0.0)
+    parser.add_argument(
+        "--min-updates",
+        type=int,
+        default=1,
+        help="only include tokens with at least this many updates (default: 1)",
+    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args()
 
@@ -86,6 +102,7 @@ def main() -> int:
             store,
             hours=args.hours,
             warmup_minutes=args.warmup_minutes,
+            min_updates=args.min_updates,
         )
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
@@ -93,7 +110,11 @@ def main() -> int:
 
     event = report["event"]
     reception = report["reception"]
-    print(f"wss_book rows={report['rows']} tokens={report['tokens']} window={args.hours:g}h")
+    print(
+        f"wss_book rows={report['rows']} tokens={report['tokens']} "
+        f"active_tokens={report['active_tokens']} min_updates={report['min_updates']} "
+        f"window={args.hours:g}h"
+    )
     print(
         "event gaps "
         f"p50={event['p50_s']:.3f}s p95={event['p95_s']:.3f}s "
