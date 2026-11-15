@@ -12,10 +12,11 @@ changes the forward lock.
 
 ### Added
 
-- The WSS collector now subscribes to L2 book deltas and records a
-  `wss_book` `data_health` heartbeat from the latest delta. It does not persist
-  every delta, so the full WSS L2 gap p95 remains pending; the heartbeat
-  distinguishes book-stream liveness from quote-stream liveness.
+- The WSS collector now subscribes to L2 book deltas, persists append-only
+  `wss_book_updates` rows per token, and records a `wss_book` `data_health`
+  heartbeat from the latest delta. The new read-only
+  `scripts/wss_book_gap_report.py` computes per-token event/reception gaps;
+  the full 24 h p95 measurement remains pending.
 - The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
   after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
   for the latest completed local target. The report is read-only and never

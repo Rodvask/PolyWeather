@@ -30,6 +30,7 @@ from polyweather.domain.models import (
     SettlementStatistic,
     TradeTickRecord,
     Unit,
+    WssBookUpdateRecord,
 )
 from polyweather.domain.predictions import BracketPrediction, ModelVersion, PredictionRun
 from polyweather.domain.settlement import temperature_for_unit
@@ -288,6 +289,34 @@ class PostgresStore:
                     token_id, instrument_id, market_id, price, size,
                     aggressor_side, exchange_trade_id, observed_at, received_at, source
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                rows,
+            )
+            return cursor.rowcount
+
+    def record_wss_book_updates(self, records: Iterable[WssBookUpdateRecord]) -> int:
+        rows = [
+            (
+                record.token_id,
+                record.instrument_id,
+                record.market_id,
+                record.sequence,
+                record.observed_at,
+                record.received_at,
+                record.source,
+            )
+            for record in records
+        ]
+        if not rows:
+            return 0
+        with self.conn.cursor() as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO wss_book_updates (
+                    token_id, instrument_id, market_id, sequence,
+                    observed_at, received_at, source
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT DO NOTHING
                 """,
                 rows,
@@ -1766,6 +1795,7 @@ class PostgresStore:
             "settlement_labels",
             "quote_ticks",
             "trade_ticks",
+            "wss_book_updates",
             "data_api_trades",
             "data_api_activity",
             "shadow_decisions",

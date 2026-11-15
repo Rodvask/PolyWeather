@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 
 from polyweather.data.gamma import GammaEvent, parse_gamma_event
-from polyweather.domain.models import QuoteTickRecord
+from polyweather.domain.models import QuoteTickRecord, WssBookUpdateRecord
 from scripts import collect_wss
 from scripts.collect_wss import _tracked_events
 
@@ -101,6 +101,7 @@ def test_discovery_requires_aware_now() -> None:
 class _FakeStore:
     def __init__(self) -> None:
         self.quotes: list[QuoteTickRecord] = []
+        self.book_updates: list[WssBookUpdateRecord] = []
         self.health_status: str | None = None
         self.health: dict[str, str] = {}
         self.commits = 0
@@ -117,6 +118,10 @@ class _FakeStore:
 
     def record_trade_ticks(self, records: list[object]) -> int:
         return 0
+
+    def record_wss_book_updates(self, records: list[WssBookUpdateRecord]) -> int:
+        self.book_updates.extend(records)
+        return len(records)
 
     def record_health(self, source: str, *, last_ts: object, status: str, lag_s: object) -> None:
         self.health_status = status
@@ -196,19 +201,28 @@ def test_flush_keeps_batch_and_marks_error_on_failure() -> None:
     )
     quotes = [quote]
     with pytest.raises(ConnectionError):
-        collect_wss.TickWriter._flush(store, quotes, [])
+        collect_wss.TickWriter._flush(store, quotes, [], [])
 
     assert quotes == [quote]
     assert store.rolled_back
     assert store.health_status == "error"
 
 
-def test_flush_records_book_heartbeat_without_ticks() -> None:
+def test_flush_records_book_update_and_health() -> None:
     store = _FakeStore()
     observed_at = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
     received_at = datetime(2026, 11, 10, 12, 0, 1, tzinfo=UTC)
+    record = WssBookUpdateRecord(
+        token_id="token-1",
+        instrument_id="0xabc-token-1.POLYMARKET",
+        market_id="market-1",
+        sequence=7,
+        observed_at=observed_at,
+        received_at=received_at,
+    )
 
-    collect_wss.TickWriter._flush(store, [], [], (observed_at, received_at))
+    collect_wss.TickWriter._flush(store, [], [], [record])
 
+    assert store.book_updates == [record]
     assert store.health == {"wss_book": "ok"}
     assert store.commits == 1
