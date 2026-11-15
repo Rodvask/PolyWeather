@@ -24,6 +24,10 @@ changes the forward lock.
   Quote-active sample (>=100 quotes and book updates): 40 tokens,
   p95 2.43 s, max 483 s; the p95 target passes, but the max still fails.
   G1 remains open; the full 24 h measurement is pending.
+- Gate G1 now separates `quote_gap` (global `quote_ticks`) from
+  `live_book_gap` (per-token `wss_book_updates`). `live_book_gap` is
+  `blocked` until 24 h of WSS deltas exist; a 1 h probe fails with p95 6.89 s
+  and max 2,171 s over 293,232 gaps / 220 tokens.
 - The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
   after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
   for the latest completed local target. The report is read-only and never
