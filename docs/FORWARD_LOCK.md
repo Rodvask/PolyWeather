@@ -37,10 +37,14 @@ snapshot runs, and the locked primary covering the five stations × highest/lowe
 | primary nowcast@15 | 110 | 0.00200 | 0.0183 | 0.0172 | 13.16 | 1.000 | 22 | 0.0341 | +0.894 |
 | secondary ensemble | 110 | 0.07368 | 0.2354 | 0.0511 | 1.108 | 0.200 | 52 | 0.0966 | −0.0949 |
 
-This is one target day and does not close G2. The primary's near-separated
-probabilities produce a slope far outside 0.85–1.15; the secondary's market
-skill is negative on the overlapping quotes. The epoch remains open and the
-next targets accumulate under the same manifest.
+This is one target day and is **exploratory, not validation**; no model is
+promoted. The primary's 0.00200 is over 110 predictions (five station runs,
+22 each), not a market win: on the 22 rows with market quotes its Brier is
+0.00361 vs market 0.0341, and the aggregate slope 13.16 is outside 0.85–1.15.
+The secondary's 0.07368 is also not a market win: on 52 overlapping rows its
+model Brier is 0.10578 vs market 0.09661, skill −0.0949. The epoch remains open
+and the next targets accumulate under the same manifest; do not promote or
+treat the headline Brier as market edge.
 
 ## Rules
 

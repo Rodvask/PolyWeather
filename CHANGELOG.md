@@ -32,7 +32,9 @@ changes the forward lock.
   24 ladders, 0 invalid, no late/snapshot runs. The locked nowcast primary
   scored Brier 0.00200 / ECE 0.0172 / top-1 1.000 on n=110, but its
   near-separated slope 13.16 fails G2; the secondary ensemble scored Brier
-  0.07368 and market skill −0.0949. One target day; G2 remains open.
+  0.07368 and market skill −0.0949. The headline Brier is not a market win:
+  the primary is 0.00361 vs 0.0341 on 22 market rows; the secondary is
+  0.10578 vs 0.09661 on 52 rows. Exploratory one-day result; no promotion.
 - The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
   after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
   for the latest completed local target. The report is read-only and never
