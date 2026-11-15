@@ -107,6 +107,26 @@ def test_book_update_record_marks_snapshot(
         ts_event=1_700_000_000_000_000_000,
         ts_init=1_700_000_001_000_000_000,
         is_snapshot=is_snapshot,
+        deltas=(
+            SimpleNamespace(
+                action=SimpleNamespace(name="ADD"),
+                order=SimpleNamespace(
+                    side=SimpleNamespace(name="BUY"),
+                    price=Decimal("0.42"),
+                    size=Decimal("10"),
+                    order_id=123,
+                ),
+            ),
+            SimpleNamespace(
+                action=SimpleNamespace(name="DELETE"),
+                order=SimpleNamespace(
+                    side=SimpleNamespace(name="SELL"),
+                    price=Decimal("0.55"),
+                    size=Decimal("5"),
+                    order_id=124,
+                ),
+            ),
+        ),
     )
 
     record = book_update_record_from_deltas(
@@ -118,5 +138,10 @@ def test_book_update_record_marks_snapshot(
 
     assert record.is_snapshot is expected
     assert record.sequence == 7
+    assert [level.action for level in record.levels] == ["ADD", "DELETE"]
+    assert [level.side for level in record.levels] == ["BUY", "SELL"]
+    assert [level.price for level in record.levels] == ["0.42", "0.55"]
+    assert [level.size for level in record.levels] == ["10", "5"]
+    assert [level.order_id for level in record.levels] == [123, 124]
     assert record.observed_at == datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
     assert record.received_at == datetime(2023, 11, 14, 22, 13, 21, tzinfo=UTC)

@@ -140,6 +140,15 @@ class TradeTickRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class WssBookLevel:
+    action: str
+    side: str | None
+    price: str
+    size: str
+    order_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class WssBookUpdateRecord:
     token_id: str
     instrument_id: str
@@ -149,3 +158,4 @@ class WssBookUpdateRecord:
     sequence: int | None = None
     source: str = "wss"
     is_snapshot: bool = False
+    levels: tuple[WssBookLevel, ...] = ()

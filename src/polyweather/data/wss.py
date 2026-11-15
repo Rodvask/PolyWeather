@@ -11,7 +11,12 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from polyweather.domain.models import QuoteTickRecord, TradeTickRecord, WssBookUpdateRecord
+from polyweather.domain.models import (
+    QuoteTickRecord,
+    TradeTickRecord,
+    WssBookLevel,
+    WssBookUpdateRecord,
+)
 
 
 class WssTickError(ValueError):
@@ -103,6 +108,23 @@ def trade_record_from_tick(
     )
 
 
+def _book_level(delta: Any) -> WssBookLevel:
+    action = getattr(delta, "action", None)
+    action_name = getattr(action, "name", str(action) if action is not None else "UNKNOWN")
+    order = getattr(delta, "order", None)
+    if order is None:
+        return WssBookLevel(action=action_name, side=None, price="0", size="0")
+    side = getattr(order, "side", None)
+    order_id = getattr(order, "order_id", None)
+    return WssBookLevel(
+        action=action_name,
+        side=getattr(side, "name", str(side) if side is not None else None),
+        price=str(getattr(order, "price", "")),
+        size=str(getattr(order, "size", "")),
+        order_id=int(order_id) if order_id is not None else None,
+    )
+
+
 def book_update_record_from_deltas(
     deltas: Any,
     *,
@@ -112,6 +134,7 @@ def book_update_record_from_deltas(
     source: str = "wss",
 ) -> WssBookUpdateRecord:
     sequence = getattr(deltas, "sequence", None)
+    levels = tuple(_book_level(delta) for delta in getattr(deltas, "deltas", ()))
     return WssBookUpdateRecord(
         token_id=token_id,
         instrument_id=instrument_id,
@@ -121,4 +144,5 @@ def book_update_record_from_deltas(
         received_at=nanos_to_datetime(int(deltas.ts_init)),
         source=source,
         is_snapshot=bool(getattr(deltas, "is_snapshot", False)),
+        levels=levels,
     )

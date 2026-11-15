@@ -306,6 +306,18 @@ class PostgresStore:
                 record.received_at,
                 record.source,
                 record.is_snapshot,
+                Jsonb(
+                    [
+                        {
+                            "action": level.action,
+                            "side": level.side,
+                            "price": level.price,
+                            "size": level.size,
+                            "order_id": level.order_id,
+                        }
+                        for level in record.levels
+                    ]
+                ),
             )
             for record in records
         ]
@@ -316,8 +328,8 @@ class PostgresStore:
                 """
                 INSERT INTO wss_book_updates (
                     token_id, instrument_id, market_id, sequence,
-                    observed_at, received_at, source, is_snapshot
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    observed_at, received_at, source, is_snapshot, levels
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT DO NOTHING
                 """,
                 rows,
