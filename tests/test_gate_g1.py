@@ -53,15 +53,18 @@ class _WssStore:
         ]
 
     def execute(self, sql: str, params: tuple[object, ...] = ()) -> _Result:
-        del params
         if "min(received_at)" in sql:
             return _Result(one=(self._first, self._now, len(self._book_rows)))
         if "FROM quote_ticks" in sql:
             return _Result(rows=[(token_id,) for token_id in self._quote_tokens])
         if "FROM wss_book_updates" in sql:
+            rows = self._book_rows
+            if "token_id = ANY" in sql:
+                token_filter = set(params[2])  # type: ignore[arg-type]
+                rows = [row for row in rows if row[0] in token_filter]
             if "SELECT received_at" in sql:
-                return _Result(rows=[(received_at,) for _, received_at in self._book_rows])
-            return _Result(rows=self._book_rows)
+                return _Result(rows=[(received_at,) for _, received_at in rows])
+            return _Result(rows=rows)
         raise AssertionError(f"unexpected SQL: {sql}")
 
 
@@ -121,16 +124,21 @@ def test_wss_book_gap_max_is_informational() -> None:
 
 def test_wss_book_gap_fails_when_active_token_has_no_book() -> None:
     now = datetime.now(UTC)
+    rows = [
+        ("covered", received_at)
+        for _, received_at in _book_rows_with_large_max(now)
+    ]
     store = _WssStore(
         now,
         first=now - timedelta(hours=25),
         quote_tokens=("covered", "missing"),
-        book_rows=_book_rows_with_large_max(now),
+        book_rows=rows,
     )
 
     check = _wss_book_gap(store, now=now, hours=24)  # type: ignore[arg-type]
 
     assert check.status == "fail"
+    assert check.metrics["tokens_with_book"] == 1
     assert check.metrics["coverage"] == 0.5
     assert "coverage=1/2" in check.detail
 
