@@ -102,6 +102,7 @@ class _FakeStore:
     def __init__(self) -> None:
         self.quotes: list[QuoteTickRecord] = []
         self.health_status: str | None = None
+        self.health: dict[str, str] = {}
         self.commits = 0
 
     def __enter__(self) -> _FakeStore:
@@ -119,6 +120,7 @@ class _FakeStore:
 
     def record_health(self, source: str, *, last_ts: object, status: str, lag_s: object) -> None:
         self.health_status = status
+        self.health[source] = status
 
     def commit(self) -> None:
         self.commits += 1
@@ -199,3 +201,14 @@ def test_flush_keeps_batch_and_marks_error_on_failure() -> None:
     assert quotes == [quote]
     assert store.rolled_back
     assert store.health_status == "error"
+
+
+def test_flush_records_book_heartbeat_without_ticks() -> None:
+    store = _FakeStore()
+    observed_at = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
+    received_at = datetime(2026, 11, 10, 12, 0, 1, tzinfo=UTC)
+
+    collect_wss.TickWriter._flush(store, [], [], (observed_at, received_at))
+
+    assert store.health == {"wss_book": "ok"}
+    assert store.commits == 1

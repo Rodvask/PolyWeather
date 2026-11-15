@@ -38,6 +38,7 @@ class HealthIssue:
 DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
     "clob": HealthThreshold(600, "critical", "CLOB book/market"),
     "wss": HealthThreshold(900, "warning", "WebSocket ticks"),
+    "wss_book": HealthThreshold(900, "warning", "WebSocket L2 book deltas"),
     "gamma": HealthThreshold(3_600, "critical", "Gamma catalog"),
     "metar": HealthThreshold(7_200, "critical", "METAR live"),
     "forecasts": HealthThreshold(43_200, "warning", "ensemble forecasts"),

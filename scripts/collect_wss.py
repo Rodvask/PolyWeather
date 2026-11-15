@@ -34,12 +34,13 @@ from nautilus_trader.adapters.polymarket import (
 )
 from nautilus_trader.common import DataActor, DataActorConfig, Environment
 from nautilus_trader.live import LiveNode
-from nautilus_trader.model import ActorId, ClientId, InstrumentId, TraderId
+from nautilus_trader.model import ActorId, BookType, ClientId, InstrumentId, TraderId
 
 from polyweather.data.gamma import GammaClient, GammaEvent
 from polyweather.data.wss import (
     WssTickError,
     instrument_id_for_market,
+    nanos_to_datetime,
     quote_record_from_tick,
     token_id_from_instrument_id,
     trade_record_from_tick,
@@ -70,9 +71,7 @@ def _version_rank(event: GammaEvent) -> int:
 
 def _has_tradable_market(event: GammaEvent) -> bool:
     return any(
-        market.version in {"v1", "v2"}
-        and market.condition_id
-        and market.yes_token is not None
+        market.version in {"v1", "v2"} and market.condition_id and market.yes_token is not None
         for market in event.markets
     )
 
@@ -166,6 +165,8 @@ class TickWriter:
         self._retry_seconds = retry_seconds
         self._queue: queue.Queue[QueueItem] = queue.Queue(maxsize=200_000)
         self._stop = threading.Event()
+        self._book_lock = threading.Lock()
+        self._book_heartbeat: tuple[datetime, datetime] | None = None
         self._thread = threading.Thread(
             target=self._run,
             name="polyweather-wss-writer",
@@ -178,6 +179,18 @@ class TickWriter:
 
     def enqueue_trade(self, record: TradeTickRecord) -> None:
         self._put(("t", record))
+
+    def enqueue_book_heartbeat(self, observed_at: datetime, received_at: datetime) -> None:
+        """Record the latest L2 delta time without storing every delta."""
+        with self._book_lock:
+            if self._book_heartbeat is None or received_at > self._book_heartbeat[1]:
+                self._book_heartbeat = (observed_at, received_at)
+
+    def _take_book_heartbeat(self) -> tuple[datetime, datetime] | None:
+        with self._book_lock:
+            heartbeat = self._book_heartbeat
+            self._book_heartbeat = None
+        return heartbeat
 
     def _put(self, item: QueueItem) -> None:
         try:
@@ -229,11 +242,13 @@ class TickWriter:
             except queue.Empty:
                 item = None
             self._append(item, quotes, trades)
+            heartbeat = self._take_book_heartbeat()
             if (
-                len(quotes) + len(trades) >= self._batch_size
+                heartbeat is not None
+                or len(quotes) + len(trades) >= self._batch_size
                 or time.monotonic() - last_flush >= self._flush_seconds
             ):
-                self._flush(store, quotes, trades)
+                self._flush(store, quotes, trades, heartbeat)
                 last_flush = time.monotonic()
         # Drain records accepted just before shutdown.
         while True:
@@ -241,7 +256,7 @@ class TickWriter:
                 self._append(self._queue.get_nowait(), quotes, trades)
             except queue.Empty:
                 break
-        self._flush(store, quotes, trades)
+        self._flush(store, quotes, trades, self._take_book_heartbeat())
 
     @staticmethod
     def _append(
@@ -262,24 +277,34 @@ class TickWriter:
         store: PostgresStore,
         quotes: list[QuoteTickRecord],
         trades: list[TradeTickRecord],
+        book_heartbeat: tuple[datetime, datetime] | None = None,
     ) -> None:
-        if not quotes and not trades:
+        if not quotes and not trades and book_heartbeat is None:
             return
         try:
             written_quotes = store.record_quote_ticks(quotes)
             written_trades = store.record_trade_ticks(trades)
-            received = [record.received_at for record in quotes]
-            received.extend(record.received_at for record in trades)
-            lag_s = max(
-                int((record.received_at - record.observed_at).total_seconds())
-                for record in (*quotes, *trades)
-            )
-            store.record_health(
-                "wss",
-                last_ts=max(received),
-                status="ok",
-                lag_s=lag_s,
-            )
+            if quotes or trades:
+                received = [record.received_at for record in quotes]
+                received.extend(record.received_at for record in trades)
+                lag_s = max(
+                    int((record.received_at - record.observed_at).total_seconds())
+                    for record in (*quotes, *trades)
+                )
+                store.record_health(
+                    "wss",
+                    last_ts=max(received),
+                    status="ok",
+                    lag_s=lag_s,
+                )
+            if book_heartbeat is not None:
+                observed_at, received_at = book_heartbeat
+                store.record_health(
+                    "wss_book",
+                    last_ts=received_at,
+                    status="ok",
+                    lag_s=max(0, int((received_at - observed_at).total_seconds())),
+                )
             store.commit()
             LOG.debug(
                 "wss flush quotes=%s trades=%s written_quotes=%s written_trades=%s",
@@ -298,6 +323,13 @@ class TickWriter:
                     status="error",
                     lag_s=None,
                 )
+                if book_heartbeat is not None:
+                    store.record_health(
+                        "wss_book",
+                        last_ts=None,
+                        status="error",
+                        lag_s=None,
+                    )
                 store.commit()
             LOG.exception("failed to persist WSS tick batch; will retry")
             raise
@@ -334,6 +366,11 @@ class TickActor(DataActor):
         if self._instrument_ids:
             self.subscribe_quotes(self._instrument_ids, client_id=CLIENT_ID)
             self.subscribe_trades(self._instrument_ids, client_id=CLIENT_ID)
+            self.subscribe_book_deltas(
+                self._instrument_ids,
+                BookType.L2_MBP,
+                client_id=CLIENT_ID,
+            )
 
     def on_stop(self) -> None:
         if self._writer is not None:
@@ -385,6 +422,14 @@ class TickActor(DataActor):
             self.log.exception(f"invalid trade tick for {instrument_id}")
             return
         self._writer.enqueue_trade(record)
+
+    def on_book_deltas(self, deltas: Any) -> None:
+        if self._writer is None:
+            return
+        self._writer.enqueue_book_heartbeat(
+            nanos_to_datetime(int(deltas.ts_event)),
+            nanos_to_datetime(int(deltas.ts_init)),
+        )
 
 
 async def _discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
