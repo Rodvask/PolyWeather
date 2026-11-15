@@ -135,6 +135,26 @@ def test_wss_book_gap_fails_when_active_token_has_no_book() -> None:
     assert "coverage=1/2" in check.detail
 
 
+def test_wss_book_gap_single_row_is_not_coverage() -> None:
+    now = datetime.now(UTC)
+    rows = _book_rows_with_large_max(now)
+    rows.append(("single", now))
+    store = _WssStore(
+        now,
+        first=now - timedelta(hours=25),
+        quote_tokens=("token", "single"),
+        book_rows=rows,
+    )
+
+    check = _wss_book_gap(store, now=now, hours=24)  # type: ignore[arg-type]
+
+    assert check.status == "fail"
+    assert check.metrics["tokens_with_book"] == 2
+    assert check.metrics["tokens_with_gaps"] == 1
+    assert check.metrics["coverage"] == 0.5
+    assert "coverage=1/2" in check.detail
+
+
 def test_wss_book_global_gap_is_informational() -> None:
     now = datetime.now(UTC)
     store = _WssStore(now, first=now - timedelta(hours=25))
