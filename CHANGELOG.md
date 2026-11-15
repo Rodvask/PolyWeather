@@ -15,12 +15,12 @@ changes the forward lock.
 - The WSS collector now subscribes to L2 book deltas, persists append-only
   `wss_book_updates` rows per token, and records a `wss_book` `data_health`
   heartbeat from the latest delta. The new read-only
-  `scripts/wss_book_gap_report.py` computes per-token event/reception gaps,
-  defaults to open, accepting, unexpired markets, and exposes `--min-updates`
-  and `--include-inactive`. First open-market sample (1 h, >=100 updates):
-  80,246 rows / 110 tokens, p95 18.42 s, max 393 s; the earlier all-market
-  3.46 s sample included expired Nov 15 markets. G1 p95 and max still fail,
-  and the full 24 h measurement remains pending.
+  `scripts/wss_book_gap_report.py` computes per-token event/reception gaps.
+  The report defaults to the full window; `--live-only` filters markets that
+  are currently closed or not accepting orders, but does not use scheduled
+  `end_date` as a proxy for market state. 1 h sample (>=100 updates):
+  304,433 rows / 220 tokens, p95 6.13 s, max 992 s. G1 p95 and max still
+  fail, and the full 24 h measurement remains pending.
 - The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
   after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
   for the latest completed local target. The report is read-only and never

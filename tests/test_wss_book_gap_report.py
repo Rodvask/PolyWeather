@@ -47,18 +47,18 @@ def test_build_report_filters_tokens_by_update_count() -> None:
     assert report["tokens"] == 2
     assert report["active_tokens"] == 1
     assert report["min_updates"] == 10
-    assert report["market_filter"] == "active"
+    assert report["market_filter"] == "all"
     assert report["reception"]["n_gaps"] == 9
     assert report["reception"]["p95_s"] == pytest.approx(1.0)
     assert [item["token_id"] for item in report["worst_token_p95"]] == ["active"]
 
 
-def test_build_report_can_include_inactive_markets() -> None:
+def test_build_report_can_filter_to_live_markets() -> None:
     store = _FakeStore([])
 
-    report = build_report(store, hours=1, include_inactive=True)
+    report = build_report(store, hours=1, live_only=True)
 
-    assert report["market_filter"] == "all"
+    assert report["market_filter"] == "live"
 
 
 def test_build_report_rejects_invalid_arguments() -> None:

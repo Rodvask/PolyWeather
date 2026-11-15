@@ -34,25 +34,18 @@ def build_report(
     hours: float,
     warmup_minutes: float = 0.0,
     min_updates: int = 1,
-    include_inactive: bool = False,
+    live_only: bool = False,
 ) -> dict[str, Any]:
     if hours <= 0:
         raise ValueError("hours must be positive")
     if min_updates < 1:
         raise ValueError("min_updates must be at least 1")
     since = datetime.now(UTC) - timedelta(hours=hours)
-    if include_inactive:
-        sql = """
-            SELECT token_id, observed_at, received_at
-            FROM wss_book_updates
-            WHERE received_at >= %s
-            ORDER BY token_id, received_at
-        """
-    else:
+    if live_only:
         sql = """
             WITH latest_market AS (
                 SELECT DISTINCT ON (m.market_id)
-                    m.market_id, m.closed, m.accepting_orders, m.end_date
+                    m.market_id, m.closed, m.accepting_orders
                 FROM market_snapshots m
                 JOIN (
                     SELECT DISTINCT market_id
@@ -67,10 +60,17 @@ def build_report(
             WHERE w.received_at >= %s
               AND NOT m.closed
               AND m.accepting_orders
-              AND (m.end_date IS NULL OR m.end_date > now())
             ORDER BY w.token_id, w.received_at
         """
-    params: tuple[object, ...] = (since,) if include_inactive else (since, since)
+        params: tuple[object, ...] = (since, since)
+    else:
+        sql = """
+            SELECT token_id, observed_at, received_at
+            FROM wss_book_updates
+            WHERE received_at >= %s
+            ORDER BY token_id, received_at
+        """
+        params = (since,)
     rows = store.conn.execute(sql, params).fetchall()
 
     by_token: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
@@ -97,7 +97,7 @@ def build_report(
         "since": since.isoformat(),
         "hours": hours,
         "min_updates": min_updates,
-        "market_filter": "all" if include_inactive else "active",
+        "market_filter": "live" if live_only else "all",
         "rows": len(rows),
         "tokens": len(by_token),
         "active_tokens": len(active),
@@ -119,9 +119,9 @@ def main() -> int:
         help="only include tokens with at least this many updates (default: 1)",
     )
     parser.add_argument(
-        "--include-inactive",
+        "--live-only",
         action="store_true",
-        help="include closed, non-accepting, and past-end-date markets",
+        help="only include markets currently open and accepting orders",
     )
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args()
@@ -132,7 +132,7 @@ def main() -> int:
             hours=args.hours,
             warmup_minutes=args.warmup_minutes,
             min_updates=args.min_updates,
-            include_inactive=args.include_inactive,
+            live_only=args.live_only,
         )
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
