@@ -25,6 +25,23 @@ Using it for 2026-11-14+ does not reuse any new-epoch outcome for fitting. The
 old epoch remains in `docs/forward-lock.json` for history but is no longer the
 active evaluation contract.
 
+## Locked result: target 2026-11-14
+
+`scripts/audit_forward_predictions.py` found 24 ladders, 0 invalid, 0 late or
+snapshot runs, and the locked primary covering the five stations × highest/lowest.
+`scripts/evaluate_predictions.py --forward-lock docs/forward-lock-2026-11-14.json
+--aggregate` scored the settled target:
+
+| Role | n | Brier | Log loss | ECE | Slope | Top-1 | Market n | Market Brier | Skill |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| primary nowcast@15 | 110 | 0.00200 | 0.0183 | 0.0172 | 13.16 | 1.000 | 22 | 0.0341 | +0.894 |
+| secondary ensemble | 110 | 0.07368 | 0.2354 | 0.0511 | 1.108 | 0.200 | 52 | 0.0966 | −0.0949 |
+
+This is one target day and does not close G2. The primary's near-separated
+probabilities produce a slope far outside 0.85–1.15; the secondary's market
+skill is negative on the overlapping quotes. The epoch remains open and the
+next targets accumulate under the same manifest.
+
 ## Rules
 
 ```bash

@@ -28,6 +28,11 @@ changes the forward lock.
   `live_book_gap` (per-token `wss_book_updates`). `live_book_gap` is
   `blocked` until 24 h of WSS deltas exist; a 1 h probe fails with p95 6.89 s
   and max 2,171 s over 293,232 gaps / 220 tokens.
+- The first active forward epoch was audited and scored for target 2026-11-14:
+  24 ladders, 0 invalid, no late/snapshot runs. The locked nowcast primary
+  scored Brier 0.00200 / ECE 0.0172 / top-1 1.000 on n=110, but its
+  near-separated slope 13.16 fails G2; the secondary ensemble scored Brier
+  0.07368 and market skill −0.0949. One target day; G2 remains open.
 - The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
   after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
   for the latest completed local target. The report is read-only and never
