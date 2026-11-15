@@ -317,7 +317,7 @@ Migration `migrations/0001_core.sql` is applied on Postgres 16 and creates:
 
 - Timescale hypertables by `observed_at` in `metar_reports`, `forecast_values`, `quote_ticks`, `trade_ticks`, `book_snapshots` (pending; v0 uses regular Postgres).
 - Indexes by `(market_id, ts)` and `(station_id, ts)`.
-- Monthly partitions are planned but not implemented. Raw L2 retention is **36 h** in v0 (`scripts/prune_wss_book_updates.py`, `polyweather-prune.timer`), because the stream is ~10.5M rows/day and the metadata alone is ~1.5 GB per 4.45 h; the 12-month target is not feasible on the current disk. Retention is snapshot-aware: a token's rows are reconstructable only from its latest snapshot; once that anchor leaves the window, all of the token's raw rows are removed. Aggregates are permanent once built.
+- Monthly partitions are planned but not implemented. Raw L2 retention is **36 h** in v0 (`scripts/prune_wss_book_updates.py`, `polyweather-prune.timer`), because the stream is ~10.5M rows/day and the metadata alone is ~1.5 GB per 4.45 h; the 12-month target is not feasible on the current disk. Retention deletes only rows older than the cutoff so `gate_g1` liveness keeps the current window. Raw rows are not a self-contained book: a replay must require a WSS snapshot and fail closed without one; REST snapshots cannot seed it because their levels have no `order_id`. Aggregates are permanent once built.
 - `predictions` partitioned by month; never updated, only inserted.
 
 ### 6.3 Parquet
