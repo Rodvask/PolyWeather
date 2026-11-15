@@ -148,3 +148,4 @@ class WssBookUpdateRecord:
     received_at: datetime
     sequence: int | None = None
     source: str = "wss"
+    is_snapshot: bool = False

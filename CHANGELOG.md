@@ -14,7 +14,9 @@ changes the forward lock.
 
 - The WSS collector now subscribes to L2 book deltas, persists append-only
   `wss_book_updates` rows per token, and records a `wss_book` `data_health`
-  heartbeat from the latest delta. The new read-only
+  heartbeat from the latest delta. New rows carry `is_snapshot` (true for a
+  full book reset, false for a delta; legacy rows are NULL; migration `0025`).
+  The new read-only
   `scripts/wss_book_gap_report.py` computes per-token event/reception gaps.
   The report defaults to the full window; `--live-only` filters markets that
   are currently closed or not accepting orders, but does not use scheduled

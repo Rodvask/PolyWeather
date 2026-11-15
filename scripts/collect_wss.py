@@ -39,8 +39,8 @@ from nautilus_trader.model import ActorId, BookType, ClientId, InstrumentId, Tra
 from polyweather.data.gamma import GammaClient, GammaEvent
 from polyweather.data.wss import (
     WssTickError,
+    book_update_record_from_deltas,
     instrument_id_for_market,
-    nanos_to_datetime,
     quote_record_from_tick,
     token_id_from_instrument_id,
     trade_record_from_tick,
@@ -436,15 +436,12 @@ class TickActor(DataActor):
             except WssTickError:
                 self.log.warning(f"book delta for unknown instrument {instrument_id}")
                 return
-        sequence = getattr(deltas, "sequence", None)
         self._writer.enqueue_book_update(
-            WssBookUpdateRecord(
+            book_update_record_from_deltas(
+                deltas,
                 token_id=token_id,
                 instrument_id=instrument_id,
                 market_id=self._market_by_token.get(token_id),
-                sequence=int(sequence) if sequence is not None else None,
-                observed_at=nanos_to_datetime(int(deltas.ts_event)),
-                received_at=nanos_to_datetime(int(deltas.ts_init)),
             )
         )
 

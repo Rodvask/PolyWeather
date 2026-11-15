@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from polyweather.domain.models import QuoteTickRecord, TradeTickRecord
+from polyweather.domain.models import QuoteTickRecord, TradeTickRecord, WssBookUpdateRecord
 
 
 class WssTickError(ValueError):
@@ -100,4 +100,25 @@ def trade_record_from_tick(
         observed_at=nanos_to_datetime(int(tick.ts_event)),
         received_at=nanos_to_datetime(int(tick.ts_init)),
         source=source,
+    )
+
+
+def book_update_record_from_deltas(
+    deltas: Any,
+    *,
+    token_id: str,
+    instrument_id: str,
+    market_id: str | None,
+    source: str = "wss",
+) -> WssBookUpdateRecord:
+    sequence = getattr(deltas, "sequence", None)
+    return WssBookUpdateRecord(
+        token_id=token_id,
+        instrument_id=instrument_id,
+        market_id=market_id,
+        sequence=int(sequence) if sequence is not None else None,
+        observed_at=nanos_to_datetime(int(deltas.ts_event)),
+        received_at=nanos_to_datetime(int(deltas.ts_init)),
+        source=source,
+        is_snapshot=bool(getattr(deltas, "is_snapshot", False)),
     )

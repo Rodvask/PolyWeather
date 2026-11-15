@@ -10,6 +10,7 @@ import pytest
 
 from polyweather.data.wss import (
     WssTickError,
+    book_update_record_from_deltas,
     instrument_id_for_market,
     nanos_to_datetime,
     quote_record_from_tick,
@@ -94,3 +95,28 @@ def test_invalid_decimal_rejected() -> None:
             instrument_id="0xabc-12345.POLYMARKET",
             market_id=None,
         )
+
+
+@pytest.mark.parametrize(("is_snapshot", "expected"), [(True, True), (False, False)])
+def test_book_update_record_marks_snapshot(
+    is_snapshot: bool,
+    expected: bool,
+) -> None:
+    deltas = SimpleNamespace(
+        sequence=7,
+        ts_event=1_700_000_000_000_000_000,
+        ts_init=1_700_000_001_000_000_000,
+        is_snapshot=is_snapshot,
+    )
+
+    record = book_update_record_from_deltas(
+        deltas,
+        token_id="12345",
+        instrument_id="0xabc-12345.POLYMARKET",
+        market_id="market-1",
+    )
+
+    assert record.is_snapshot is expected
+    assert record.sequence == 7
+    assert record.observed_at == datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
+    assert record.received_at == datetime(2023, 11, 14, 22, 13, 21, tzinfo=UTC)

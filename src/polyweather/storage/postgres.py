@@ -305,6 +305,7 @@ class PostgresStore:
                 record.observed_at,
                 record.received_at,
                 record.source,
+                record.is_snapshot,
             )
             for record in records
         ]
@@ -315,8 +316,8 @@ class PostgresStore:
                 """
                 INSERT INTO wss_book_updates (
                     token_id, instrument_id, market_id, sequence,
-                    observed_at, received_at, source
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    observed_at, received_at, source, is_snapshot
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT DO NOTHING
                 """,
                 rows,
