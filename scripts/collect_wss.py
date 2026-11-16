@@ -494,8 +494,8 @@ async def main() -> int:
 
     # Load instruments by their condition/token IDs. v2 markets are listed in
     # Gamma but their event and market slug endpoints return empty during the
-    # migration; passing event slugs makes the adapter warn and leave those
-    # instruments unloaded. The subscription set is already fully resolved.
+    # migration, so passing event slugs triggers missing-market warnings. The
+    # subscription set is already fully resolved.
     provider_config = PolymarketInstrumentProviderConfig(
         load_ids=[InstrumentId.from_str(instrument_id) for instrument_id in token_by_instrument],
         use_gamma_markets=True,
