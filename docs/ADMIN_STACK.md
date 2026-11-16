@@ -74,7 +74,10 @@ applications, Astro for content, SvelteKit for lean interactive apps
   and renews a Let's Encrypt certificate for
   `5-189-164-189.sslip.io`; set `ADMIN_COOKIE_SECURE=1` (already set by compose) so
   the session cookie is `Secure`. The admin host port stays loopback-only; do not
-  publish `8080` directly. UFW must allow 80/tcp and 443/tcp (and 443/udp for HTTP/3).
+  publish `8080` directly. Uvicorn trusts forwarded headers only from Caddy's
+  pinned `172.20.0.4` (`FORWARDED_ALLOW_IPS`), and Caddy overwrites
+  `X-Forwarded-For` with the real remote host, so login rate limits are per client
+  rather than per proxy. UFW must allow 80/tcp and 443/tcp (and 443/udp for HTTP/3).
   If the public IP changes, update the hostname in `docker/Caddyfile` and restart
   `web`. For a no-public-port alternative, use an SSH tunnel:
   `ssh -L 8080:127.0.0.1:8080 user@vps`, then open `http://127.0.0.1:8080`.

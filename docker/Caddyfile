@@ -5,7 +5,10 @@
 5-189-164-189.sslip.io {
 	encode zstd gzip
 
-	reverse_proxy app:8080
+	reverse_proxy app:8080 {
+		# Do not trust a client-supplied X-Forwarded-For chain.
+		header_up X-Forwarded-For {remote_host}
+	}
 
 	log {
 		output stdout

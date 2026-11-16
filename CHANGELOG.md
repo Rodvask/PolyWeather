@@ -83,6 +83,10 @@ changes the forward lock.
 
 ### Fixed
 
+- The admin login rate limit now keys on the real client behind Caddy. Uvicorn
+  trusts `X-Forwarded-For` only from Caddy's pinned `172.20.0.4`; Caddy overwrites
+  the header with the remote host. Five failures from one client no longer block
+  every remote login.
 - `daily_refresh` now resolves explicit calibration artifact paths through
   `ARTIFACTS_DIR`, so a host-registered path such as
   `/home/PolyWeather/artifacts/...` works inside the container instead of

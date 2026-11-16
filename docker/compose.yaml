@@ -37,6 +37,8 @@ services:
       ADMIN_HOST: 0.0.0.0
       ADMIN_PORT: "8080"
       ADMIN_COOKIE_SECURE: "1"
+      # Uvicorn trusts forwarded headers only from the pinned Caddy address.
+      FORWARDED_ALLOW_IPS: "172.20.0.4"
     depends_on:
       db:
         condition: service_healthy
@@ -63,6 +65,9 @@ services:
     image: caddy:2.10-alpine
     container_name: polyweather-web
     restart: unless-stopped
+    networks:
+      default:
+        ipv4_address: 172.20.0.4
     ports:
       - "80:80"
       - "443:443"
@@ -83,3 +88,9 @@ volumes:
   polyweather_runtime:
   polyweather_caddy_data:
   polyweather_caddy_config:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
