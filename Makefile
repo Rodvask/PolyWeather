@@ -1,6 +1,10 @@
 SHELL := /bin/bash
 PY := .venv/bin/python
-COMPOSE := docker compose --env-file .env -f docker/compose.yaml
+COMPOSE_FILES := -f docker/compose.yaml
+ifneq (,$(wildcard docker/compose.btl.yaml))
+COMPOSE_FILES += -f docker/compose.btl.yaml
+endif
+COMPOSE := docker compose --env-file .env $(COMPOSE_FILES)
 LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 
 .DEFAULT_GOAL := help

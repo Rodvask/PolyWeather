@@ -1,0 +1,13 @@
+# Local-only overlay for the Buber Trading Lab dashboard route.
+# Base PolyWeather Compose stays independent of the btl-edge network.
+# Usage: docker compose -f compose.yaml -f compose.btl.yaml up -d web
+services:
+  web:
+    networks:
+      edge:
+        ipv4_address: 172.30.0.4
+
+networks:
+  edge:
+    external: true
+    name: btl-edge
