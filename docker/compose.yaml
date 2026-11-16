@@ -36,6 +36,7 @@ services:
       PYTHONUNBUFFERED: "1"
       ADMIN_HOST: 0.0.0.0
       ADMIN_PORT: "8080"
+      ADMIN_COOKIE_SECURE: "1"
     depends_on:
       db:
         condition: service_healthy
@@ -58,7 +59,27 @@ services:
       retries: 3
       start_period: 5m
 
+  web:
+    image: caddy:2.10-alpine
+    container_name: polyweather-web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - polyweather_caddy_data:/data
+      - polyweather_caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   polyweather_pg:
   polyweather_artifacts:
   polyweather_runtime:
+  polyweather_caddy_data:
+  polyweather_caddy_config:

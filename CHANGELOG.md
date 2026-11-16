@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Added
 
+- The admin console can be served remotely over HTTPS through the Caddy `web`
+  service (`docker/Caddyfile`). Caddy obtains and renews a Let's Encrypt
+  certificate for `5-189-164-189.sslip.io`, while the admin host port remains
+  loopback-only; Compose sets `ADMIN_COOKIE_SECURE=1`.
 - The WSS collector now subscribes to L2 book deltas, persists append-only
   `wss_book_updates` rows per token, and records a `wss_book` `data_health`
   heartbeat from the latest delta. New rows carry `is_snapshot` (true for a
