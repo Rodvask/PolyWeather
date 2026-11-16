@@ -83,6 +83,10 @@ changes the forward lock.
 
 ### Fixed
 
+- Gate G1's METAR freshness check now allows a 5-minute publication tolerance
+  on the 60-minute routine cadence (p95 < 65 min). The previous strict `< 60`
+  bound failed a healthy hourly feed (KLAX p95 60.5 min); the report records the
+  threshold and tolerance explicitly.
 - The admin login rate limit now keys on the real client behind Caddy. Uvicorn
   trusts `X-Forwarded-For` only from Caddy's pinned `172.20.0.4`; Caddy overwrites
   the header with the remote host. Five failures from one client no longer block

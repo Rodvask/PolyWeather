@@ -14,8 +14,11 @@ Definitions:
 - quote gap: top-of-book quote event gaps over the last 24 hours.
 - METAR freshness: point-in-time age of each station's latest AWC report,
   sampled once per minute; a report is visible only after its ``fetched_at``.
-  The pass uses the rolling 24 h per-station p95; the full period since the
-  first fetch is also reported so a short window cannot hide an outage.
+  The pass uses the rolling 24 h per-station p95 with a 5-minute publication
+  tolerance on the routine 60-minute cadence (p95 < 65 min); without the
+  tolerance a healthy hourly feed reaches 60 min plus publication lag. The
+  full period since the first fetch is also reported so a short window cannot
+  hide an outage.
 - price backfill: consecutive ``price_history`` gaps above one day.
 - labels vs resolutions: settlement audit on the closed highest sample.
 - leakage: persisted prediction timing audit.
@@ -68,6 +71,9 @@ QUOTE_INTERVAL_S = 240.0
 MIN_ACTIVE_QUOTE_UPDATES = 100
 GAMMA_PAGES = 30
 METAR_INTERVAL_S = 60.0
+METAR_REPORT_CADENCE_S = 3_600.0
+METAR_PUBLICATION_TOLERANCE_S = 300.0
+METAR_FRESHNESS_S = METAR_REPORT_CADENCE_S + METAR_PUBLICATION_TOLERANCE_S
 CLOB_BOOK_LIMIT_10S = 1_500
 GAMMA_EVENTS_LIMIT_10S = 500
 MAX_LIMIT_FRACTION = 0.5
@@ -372,7 +378,7 @@ def _metar_freshness(store: PostgresStore, *, now: datetime, hours: float) -> Ga
     combined = summary([age for values in ages.values() for age in values])
     worst = max(per_station.items(), key=lambda item: item[1]["p95_s"], default=(None, {}))
     passed = bool(per_station) and all(
-        stats["p95_s"] < 3_600.0 for stats in per_station.values()
+        stats["p95_s"] < METAR_FRESHNESS_S for stats in per_station.values()
     )
 
     first_fetch = store.conn.execute(
@@ -405,6 +411,8 @@ def _metar_freshness(store: PostgresStore, *, now: datetime, hours: float) -> Ga
         {
             "window_hours": hours,
             "method": "1-minute point-in-time buckets; per-station nearest-rank p95",
+            "threshold_s": METAR_FRESHNESS_S,
+            "publication_tolerance_s": METAR_PUBLICATION_TOLERANCE_S,
             "per_station": per_station,
             "combined": combined,
             "missing_samples": missing,

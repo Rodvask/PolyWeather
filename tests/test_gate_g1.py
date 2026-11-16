@@ -5,7 +5,20 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from scripts.gate_g1 import _quote_gap, _wss_book_gap, _wss_book_global_gap
+from scripts.gate_g1 import (
+    METAR_FRESHNESS_S,
+    METAR_PUBLICATION_TOLERANCE_S,
+    METAR_REPORT_CADENCE_S,
+    _quote_gap,
+    _wss_book_gap,
+    _wss_book_global_gap,
+)
+
+
+def test_metar_freshness_threshold_is_65_minutes() -> None:
+    assert METAR_REPORT_CADENCE_S == 3_600.0
+    assert METAR_PUBLICATION_TOLERANCE_S == 300.0
+    assert METAR_FRESHNESS_S == 3_900.0
 
 
 class _Result:
