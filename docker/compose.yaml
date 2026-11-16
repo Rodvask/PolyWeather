@@ -68,6 +68,8 @@ services:
     networks:
       default:
         ipv4_address: 172.20.0.4
+      edge:
+        ipv4_address: 172.30.0.4
     ports:
       - "80:80"
       - "443:443"
@@ -94,3 +96,6 @@ networks:
     ipam:
       config:
         - subnet: 172.20.0.0/16
+  edge:
+    external: true
+    name: btl-edge

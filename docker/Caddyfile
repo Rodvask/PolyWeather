@@ -15,3 +15,21 @@
 		format console
 	}
 }
+
+buber.5-189-164-189.sslip.io {
+	encode zstd gzip
+
+	reverse_proxy btl-dashboard:8081 {
+		# Overwrite the client chain; the dashboard trusts only Caddy's edge IP.
+		header_up X-Forwarded-For {remote_host}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
