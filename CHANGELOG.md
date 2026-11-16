@@ -83,6 +83,11 @@ changes the forward lock.
 
 ### Fixed
 
+- The WSS collector now loads and subscribes to Polymarket instruments by
+  condition/token ID instead of event slug. Gamma's v2 event and market slug
+  endpoints currently return empty, so slug-based loading warned and skipped
+  those v2 subscriptions. A live run subscribed all 264 selected instruments
+  and resumed quote/L2 flushes with no missing-market warnings.
 - Gate G1's METAR freshness check now allows a 5-minute publication tolerance
   on the 60-minute routine cadence (p95 < 65 min). The previous strict `< 60`
   bound failed a healthy hourly feed (KLAX p95 60.5 min); the report records the
