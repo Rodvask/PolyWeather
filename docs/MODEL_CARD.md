@@ -3,7 +3,7 @@
 **Status:** phase 2, primary model locked for forward; **G2 not approved**.
 **Lock data cutoff:** 2026-11-09.
 **Holdout start:** 2026-11-10.
-**Last update:** 2026-11-11.
+**Last update:** 2026-11-18.
 
 ## 1. Purpose and scope
 
@@ -266,6 +266,7 @@ execution simulation.
 | CRPS vs raw ensemble | Not measured | Pending |
 | Forward L2 | 2026-11-10 highest: 55/55 books; 1 bracket with raw depth (KSEA 54-55°F, 234.84 shares), 0 deployable under 10–25%/1–2-tick policy; lowest stale | Partial |
 | Forward score | 2026-11-10→11: 220 brackets, Brier 0.0187, log loss 0.0710, ECE 0.0149, slope 0.8320, top-1 0.900; 40 market brackets, model 0.0707 vs market 0.0618, skill -0.1433 | Two targets; slope outside 0.85–1.15; no edge |
+| Forward score (epoch 2) | 2026-11-14→17: 440 primary brackets, Brier 0.0155, log loss 0.0579, ECE 0.0073, slope 0.992, top-1 0.900; 89 market brackets, model 0.04547 vs market 0.03959, skill −0.1487 | Four complete targets; calibration gates pass, market comparison does not |
 
 **Conclusion:** G2 **not approved**. The result is diagnostic, not an
 authorization to trade. The favorable Brier must not be presented as an economic
@@ -290,11 +291,26 @@ brackets on 2026-11-11; on its **64** market brackets model 0.0980 versus
 market 0.1058, skill **+0.0746**, which is not enough to offset the primary
 route.
 
-These are two targets and a small, non-random market subset. They do **not**
-demonstrate an edge and must not be presented as one. The scorer
-`scripts/forward_score.py` persisted the scorer snapshot with `scored_at`
-`2026-11-12T23:14:28Z` and `end` `2026-11-13` as
-`artifacts/forward/latest.json` with status `ok`;
+The epoch-1 sample is two targets and a small, non-random market subset. It does
+**not** demonstrate an edge and must not be presented as one.
+
+Epoch 2 now has four complete targets, 2026-11-14→17: **440** primary
+brackets, of which **89** have a fresh market quote. The locked primary
+`nowcast-15-2026-11-12-gfs_seamless-lead1` scores Brier **0.0155**, log loss
+**0.0579**, ECE **0.0073**, slope **0.992**, top-1 **0.900**. The calibration
+gates pass. On the market-matched brackets, however, the model Brier is
+**0.04547 vs market 0.03959**, skill **−0.1487**: the market criterion still
+fails. The calibration-ensemble candidate is a separate diagnostic: 462 pairs
+/ 190 market, Brier 0.0659, log loss 0.2099, ECE 0.0082, slope 1.035; on its
+market subset model 0.1373 vs market 0.1038, skill −0.3227, and the A/B delta
+confidence intervals include zero. The sample is still four days; the
+2026-11-18 target is partial and is excluded. G2 remains **not approved**.
+
+The scorer
+`scripts/forward_score.py` persisted the latest snapshot with `scored_at`
+`2026-11-18T10:00:27Z`, `start` `2026-11-14`, `end` `2026-11-18` and
+`required_target` `2026-11-17` as the container’s
+`/app/artifacts/forward/latest.json` with status `ok`;
 `scripts/audit_forward_predictions.py` reports `ok` with no missing primary
 stations.
 
