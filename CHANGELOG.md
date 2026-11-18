@@ -45,8 +45,8 @@ changes the forward lock.
   per-token max as informational; `wss_book_global_gap` is a separate
   informational connection diagnostic. A 1 h probe on the new definitions:
   quote-active p95 1.67 s, max 477.65 s (informational), coverage 35/35;
-  global p95 0.04 s / max 2.78 s. G1 remains open; the full 24 h measurement
-  is pending.
+  global p95 0.04 s / max 2.78 s. `live_book_gap` was still blocked pending the
+  full 24 h measurement; the 2026-11-18 audit later passed it.
 - Gate G1 now separates `quote_gap` (global `quote_ticks`) from
   `live_book_gap` (per-token `wss_book_updates` over quote-active tokens with
   full coverage) and reports `wss_book_global_gap` as an informational
@@ -80,6 +80,14 @@ changes the forward lock.
   statistic, event and bracket. It reports Brier/log-loss deltas with a
   deterministic cluster bootstrap over complete ladders, so the candidate
   track can be evaluated without promoting it.
+
+### Changed
+
+- Gate G1 now passes the documented evidence gate. The 2026-11-18 audit
+  covered 3,048/3,048 active markets, quote-gap p95 0.18 s, WSS book coverage
+  137/137 quote-active tokens, METAR p95 62.2 min, 4,924,847 price points with
+  no gaps > 1 day, 180/180 labels, zero leakage violations, and a deterministic
+  replay match. Redis/lake remain phase-1 infrastructure work, not G1 criteria.
 
 ### Fixed
 
