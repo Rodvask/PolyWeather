@@ -303,8 +303,9 @@ gates pass. On the market-matched brackets, however, the model Brier is
 fails. The calibration-ensemble candidate is a separate diagnostic: 462 pairs
 / 190 market, Brier 0.0659, log loss 0.2099, ECE 0.0082, slope 1.035; on its
 market subset model 0.1373 vs market 0.1038, skill −0.3227, and the A/B delta
-confidence intervals include zero. The sample is still four days; the
-2026-11-18 target is partial and is excluded. G2 remains **not approved**.
+confidence intervals include zero; it remains unpromoted and inconclusive. The
+sample is still four days; the 2026-11-18 target is partial and is excluded.
+G2 remains **not approved**.
 
 The scorer
 `scripts/forward_score.py` persisted the latest snapshot with `scored_at`
