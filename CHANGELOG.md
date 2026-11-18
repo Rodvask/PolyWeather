@@ -87,7 +87,10 @@ changes the forward lock.
   covered 3,048/3,048 active markets, quote-gap p95 0.18 s, WSS book coverage
   137/137 quote-active tokens, METAR p95 62.2 min, 4,924,847 price points with
   no gaps > 1 day, 180/180 labels, zero leakage violations, and a deterministic
-  replay match. Redis/lake remain phase-1 infrastructure work, not G1 criteria.
+  replay match. Redis/lake and broader historical event/price depth remain
+  phase-1 work, not G1 criteria. G1 does not prove V2 liquidity: current V2
+  markets have no quote ticks or two-sided top of book, so V1 remains the
+  execution fallback.
 
 ### Fixed
 
