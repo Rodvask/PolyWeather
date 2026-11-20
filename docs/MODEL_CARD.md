@@ -266,7 +266,7 @@ execution simulation.
 | CRPS vs raw ensemble | Not measured | Pending |
 | Forward L2 | 2026-11-10 highest: 55/55 books; 1 bracket with raw depth (KSEA 54-55°F, 234.84 shares), 0 deployable under 10–25%/1–2-tick policy; lowest stale | Partial |
 | Forward score | 2026-11-10→11: 220 brackets, Brier 0.0187, log loss 0.0710, ECE 0.0149, slope 0.8320, top-1 0.900; 40 market brackets, model 0.0707 vs market 0.0618, skill -0.1433 | Two targets; slope outside 0.85–1.15; no edge |
-| Forward score (epoch 2) | 2026-11-14→18: 550 primary brackets, Brier 0.0152, log loss 0.0572, ECE 0.0088, slope 1.000, top-1 0.900; 119 market brackets, model 0.04672 vs market 0.03805, skill −0.2279 | Five complete targets; calibration gates pass, market comparison does not |
+| Forward score (epoch 2) | 2026-11-14→19: 660 primary brackets, Brier 0.0176, log loss 0.0634, ECE 0.0093, slope 0.915, top-1 0.883; 140 market brackets, model 0.06302 vs market 0.04558, skill −0.3828 | Six complete targets; calibration gates pass, market comparison does not |
 
 **Conclusion:** G2 **not approved**. The result is diagnostic, not an
 authorization to trade. The favorable Brier must not be presented as an economic
@@ -294,24 +294,23 @@ route.
 The epoch-1 sample is two targets and a small, non-random market subset. It does
 **not** demonstrate an edge and must not be presented as one.
 
-Epoch 2 now has five complete targets, 2026-11-14→18: **550** primary
-brackets, of which **119** have a fresh market quote. The locked primary
-`nowcast-15-2026-11-12-gfs_seamless-lead1` scores Brier **0.0152**, log loss
-**0.0572**, ECE **0.0088**, slope **1.000**, top-1 **0.900**. The calibration
+Epoch 2 now has six complete targets, 2026-11-14→19: **660** primary
+brackets, of which **140** have a fresh market quote. The locked primary
+`nowcast-15-2026-11-12-gfs_seamless-lead1` scores Brier **0.0176**, log loss
+**0.0634**, ECE **0.0093**, slope **0.915**, top-1 **0.883**. The calibration
 gates pass. On the market-matched brackets, however, the model Brier is
-**0.04672 vs market 0.03805**, skill **−0.2279**: the market criterion still
+**0.06302 vs market 0.04558**, skill **−0.3828**: the market criterion still
 fails. The calibration-ensemble candidate is a separate diagnostic as of 11-17:
 462 pairs / 190 market, Brier 0.0659, log loss 0.2099, ECE 0.0082, slope 1.035;
 on its market subset model 0.1373 vs market 0.1038, skill −0.3227, and the A/B
 delta confidence intervals include zero; it remains unpromoted and
-inconclusive. The sample is still five days; 2026-11-19 is not yet due for
-settlement (08:00 ET on 11-20), and the 00:09 UTC check has 10 pending label
-pairs, so it is excluded. G2 remains **not approved**.
+inconclusive. The sample is still six days; 2026-11-20 is not yet due for
+settlement and is excluded. G2 remains **not approved**.
 
 The scorer
 `scripts/forward_score.py` persisted the latest snapshot with `scored_at`
-`2026-11-19T14:40:09Z`, `start` `2026-11-14`, `end` `2026-11-19` and
-`required_target` `2026-11-18` as the container’s
+`2026-11-20T08:59:39Z`, `start` `2026-11-14`, `end` `2026-11-20` and
+`required_target` `2026-11-19` as the container’s
 `/app/artifacts/forward/latest.json` with status `ok`;
 `scripts/audit_forward_predictions.py` reports `ok` with no missing primary
 stations.
