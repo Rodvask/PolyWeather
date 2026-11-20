@@ -77,6 +77,16 @@ produce a very large finite slope, so read it with the reliability table.
 target has yet been joined to a settled label; it does not imply an evaluator
 failure.
 
+### Model-market blend rule
+
+A production or challenger blend track must be pre-registered before its first
+forward target. The weight is fixed from the pre-holdout benchmark (the current
+reference is **0.5**, not selected on epoch 2), with its manifest version/SHA and
+model inputs recorded. Never choose, retune or compare weights on 2026-11-14→18
+or any later settled test target; a blend that needs test-set tuning is not a
+valid forward candidate. Until such a manifest exists, the blend remains
+diagnostic only.
+
 Before scoring, `scripts/audit_forward_predictions.py` replicates the lock, the
 local decision cutoff and the selection of the latest snapshot per
 `(model_version,target,lead,station)`. It verifies unique labels, probability
