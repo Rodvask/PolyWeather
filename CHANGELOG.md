@@ -95,8 +95,8 @@ changes the forward lock.
   scores Brier 0.0152, log loss 0.0572, ECE 0.0088, slope 1.000 and top-1
   0.900 over 550 brackets. On 119 fresh-book brackets it scores 0.04672 vs
   market 0.03805 (skill −0.2279), so the market criterion still fails; G2
-  remains open. The 2026-11-19 target has 10 missing label pairs and is
-  excluded.
+  remains open. The 2026-11-19 target is not due until 08:00 ET; the 00:09 UTC
+  check has 10 pending label pairs, so it is excluded.
 
 ### Fixed
 

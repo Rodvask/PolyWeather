@@ -304,8 +304,9 @@ fails. The calibration-ensemble candidate is a separate diagnostic as of 11-17:
 462 pairs / 190 market, Brier 0.0659, log loss 0.2099, ECE 0.0082, slope 1.035;
 on its market subset model 0.1373 vs market 0.1038, skill −0.3227, and the A/B
 delta confidence intervals include zero; it remains unpromoted and
-inconclusive. The sample is still five days; 2026-11-19 has 10 missing label
-pairs and is excluded. G2 remains **not approved**.
+inconclusive. The sample is still five days; 2026-11-19 is not yet due for
+settlement (08:00 ET on 11-20), and the 00:09 UTC check has 10 pending label
+pairs, so it is excluded. G2 remains **not approved**.
 
 The scorer
 `scripts/forward_score.py` persisted the latest snapshot with `scored_at`
