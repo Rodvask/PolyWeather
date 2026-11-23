@@ -91,11 +91,11 @@ changes the forward lock.
   phase-1 work, not G1 criteria. G1 does not prove V2 liquidity: current V2
   markets have no quote ticks or two-sided top of book, so V1 remains the
   execution fallback.
-- Recorded the 2026-11-14→19 forward G2 check: the locked primary nowcast
-  scores Brier 0.0176, log loss 0.0634, ECE 0.0093, slope 0.915 and top-1
-  0.883 over 660 brackets. On 140 fresh-book brackets it scores 0.06302 vs
-  market 0.04558 (skill −0.3828), so the market criterion still fails; G2
-  remains open. The 2026-11-20 target is not yet due and is excluded.
+- Recorded the 2026-11-14→21 forward G2 check: the locked primary nowcast
+  scores Brier 0.0186, log loss 0.0663, ECE 0.0075, slope 0.900 and top-1
+  0.875 over 880 brackets. On 194 fresh-book brackets it scores 0.06695 vs
+  market 0.05228 (skill −0.2807), so the market criterion still fails; G2
+  remains open. The 2026-11-22 target is not yet due and is excluded.
 
 ### Fixed
 
