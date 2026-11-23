@@ -99,6 +99,11 @@ changes the forward lock.
 
 ### Fixed
 
+- `scripts/forward_score.py` now keeps the last successful
+  `artifacts/forward/latest.json` and writes a degraded run to
+  `artifacts/forward/latest.degraded.json`, while still recording degraded
+  `data_health`. A scheduler tick before new labels exist can no longer
+  overwrite the valid gate snapshot.
 - The WSS collector now loads Polymarket instruments by condition/token ID
   instead of event slug. Gamma's v2 event and market slug endpoints currently
   return empty, and the slug path emitted `No markets found in event slug`

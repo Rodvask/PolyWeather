@@ -719,10 +719,14 @@ first attempt uses the 08:45 labels and the live AWC post-close routine METAR
 does not depend on the collector loop phase. 09:30/10:00 are retries for IEM
 latency or a missing label. The scorer
 calls the evaluator with `--forward-only --forward-lock`, requires at least one
-run with the `primary` role, writes `artifacts/forward/latest.json`, and records
-`data_health.forward_score`. It also requires, for every shortlist station, a
-routine post-close METAR from AWC or IEM (within two hours), so a label computed
-before the confirmation watermark is never scored as final. `ok` additionally
+run with the `primary` role, writes the last `ok` snapshot to
+`artifacts/forward/latest.json`, and records `data_health.forward_score`.
+A degraded run writes `artifacts/forward/latest.degraded.json` and leaves the
+last successful snapshot in place, so a scheduler tick that fires before new
+labels exist cannot hide the valid gate evidence. It also requires, for every
+shortlist station, a routine post-close METAR from AWC or IEM (within two
+hours), so a label computed before the confirmation watermark is never scored
+as final. `ok` additionally
 requires a scored primary run of the required target —the latest settlement day
 complete in every shortlist timezone, not UTC yesterday— with `metrics.n > 0`,
 plus the 10 `station × highest/lowest` pairs of the target in

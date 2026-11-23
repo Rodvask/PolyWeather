@@ -26,6 +26,19 @@ DEFAULT_REPORT = ROOT / "artifacts" / "forward" / "latest.json"
 CONFIRMATION_WINDOW = timedelta(hours=2)
 
 
+def _report_destination(path: Path, status: str) -> Path:
+    """Keep the last successful snapshot when a run is degraded.
+
+    The scheduler may run before the newest settlement labels exist. Writing
+    that degraded payload over ``latest.json`` would hide the last valid gate
+    snapshot, so degraded runs go to ``latest.degraded.json`` once a
+    successful artifact exists.
+    """
+    if status == "ok" or not path.exists():
+        return path
+    return path.with_name(f"{path.stem}.degraded{path.suffix}")
+
+
 def latest_complete_target(now: datetime) -> date:
     """Latest settlement date complete in every shortlist timezone.
 
@@ -338,8 +351,9 @@ def main() -> int:
     if args.dry_run:
         return 0 if status == "ok" else 1
 
-    args.json_out.parent.mkdir(parents=True, exist_ok=True)
-    args.json_out.write_text(
+    report_path = _report_destination(args.json_out, status)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
     )
     _record_health(

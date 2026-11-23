@@ -104,6 +104,18 @@ def test_forward_status_requires_primary_aggregate_metrics() -> None:
     assert _status(payload, required_target=date(2026, 11, 10)) == "degraded"
 
 
+def test_degraded_report_keeps_last_successful_snapshot(tmp_path) -> None:
+    latest = tmp_path / "latest.json"
+    latest.write_text("{}\n")
+    assert forward_score._report_destination(latest, "ok") == latest
+    assert (
+        forward_score._report_destination(latest, "degraded")
+        == tmp_path / "latest.degraded.json"
+    )
+    missing = tmp_path / "missing.json"
+    assert forward_score._report_destination(missing, "degraded") == missing
+
+
 def test_primary_run_ids_use_required_target_and_lock(monkeypatch, tmp_path) -> None:
     lock = tmp_path / "lock.json"
     lock.write_text('{"primary_model_version": "nowcast-test"}')
