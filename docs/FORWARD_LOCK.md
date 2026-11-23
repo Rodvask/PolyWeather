@@ -69,8 +69,9 @@ version not in the lock. A manifest is immutable once outcomes exist; a broken
 holdout is closed by registering a **new** epoch, never by editing the old one.
 
 For automation, `evaluate_predictions --json` returns an object with `status`,
-per-run metrics (including `calibration_slope`), aggregates, per-aggregate
-10-bin `reliability`, and discard counters; it does not print additional text.
+per-run metrics (including `station_id` and `calibration_slope`), aggregates,
+per-aggregate 10-bin `reliability`, and discard counters; it does not print
+additional text.
 A single outcome class leaves `calibration_slope` as `null`; near-separation can
 produce a very large finite slope, so read it with the reliability table.
 `status=no_settled_predictions` means that no persisted prediction of the

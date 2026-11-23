@@ -320,7 +320,7 @@ def main() -> int:
             == int(row[0])
         ]
 
-    run_meta: dict[int, tuple[date, str, str, int]] = {}
+    run_meta: dict[int, tuple[date, str, str, int, str]] = {}
     groups: dict[tuple[int, str, str, str], list[ScoredBracket]] = defaultdict(list)
     converted_units = 0
     units_by_group: dict[tuple[int, str, str, str], set[Unit]] = defaultdict(set)
@@ -364,6 +364,7 @@ def main() -> int:
             model,
             model_version,
             int(lead_days),
+            str(station_id),
         )
         group_key = (
             int(run_id),
@@ -423,13 +424,14 @@ def main() -> int:
 
     run_records = []
     for run_id in sorted(by_run):
-        target_date, model, model_version, lead_days = run_meta[run_id]
+        target_date, model, model_version, lead_days, station_id = run_meta[run_id]
         metrics = summarize_predictions(by_run[run_id])
         role = lock_roles.get(model_version, "-")
         run_records.append(
             {
                 "run_id": run_id,
                 "target_date": target_date.isoformat(),
+                "station_id": station_id,
                 "model": model,
                 "model_version": model_version,
                 "role": role,
@@ -439,7 +441,7 @@ def main() -> int:
         )
         if not args.json:
             print(
-                f"run={run_id} target={target_date} model={model} "
+                f"run={run_id} target={target_date} station={station_id} model={model} "
                 f"version={model_version} role={role} lead={lead_days} {_format(metrics)}",
             )
     aggregate_records = []

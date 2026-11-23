@@ -12,6 +12,11 @@ changes the forward lock.
 
 ### Added
 
+- Forward evaluator run records now include `station_id`. The epoch 2
+  breakdown (2026-11-14→21, 194 market brackets) shows only KLAX (+0.4375) and
+  KMIA (+0.0442) beat the market; KHOU (−0.4688), KSEA (−0.5091) and KDEN
+  (−0.5909) do not, so G2 station stability fails. This is diagnostic and does
+  not justify selecting stations on the forward test.
 - The admin console can be served remotely over HTTPS through the Caddy `web`
   service (`docker/Caddyfile`). Caddy obtains and renews a Let's Encrypt
   certificate for `5-189-164-189.sslip.io`, while the admin host port remains

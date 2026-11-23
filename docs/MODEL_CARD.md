@@ -266,7 +266,7 @@ execution simulation.
 | CRPS vs raw ensemble | Not measured | Pending |
 | Forward L2 | 2026-11-10 highest: 55/55 books; 1 bracket with raw depth (KSEA 54-55°F, 234.84 shares), 0 deployable under 10–25%/1–2-tick policy; lowest stale | Partial |
 | Forward score | 2026-11-10→11: 220 brackets, Brier 0.0187, log loss 0.0710, ECE 0.0149, slope 0.8320, top-1 0.900; 40 market brackets, model 0.0707 vs market 0.0618, skill -0.1433 | Two targets; slope outside 0.85–1.15; no edge |
-| Forward score (epoch 2) | 2026-11-14→21: 880 primary brackets, Brier 0.0186, log loss 0.0663, ECE 0.0075, slope 0.900, top-1 0.875; 194 market brackets, model 0.06695 vs market 0.05228, skill −0.2807 | Eight complete targets; calibration gates pass, market comparison does not |
+| Forward score (epoch 2) | 2026-11-14→21: 880 primary brackets, Brier 0.0186, log loss 0.0663, ECE 0.0075, slope 0.900, top-1 0.875; 194 market brackets, model 0.06695 vs market 0.05228, skill −0.2807; only KLAX (+0.44) and KMIA (+0.04) positive | Eight complete targets; calibration gates pass, market comparison and station stability do not |
 
 **Conclusion:** G2 **not approved**. The result is diagnostic, not an
 authorization to trade. The favorable Brier must not be presented as an economic
@@ -300,7 +300,22 @@ brackets, of which **194** have a fresh market quote. The locked primary
 **0.0663**, ECE **0.0075**, slope **0.900**, top-1 **0.875**. The calibration
 gates pass. On the market-matched brackets, however, the model Brier is
 **0.06695 vs market 0.05228**, skill **−0.2807**: the market criterion still
-fails. The calibration-ensemble candidate is a separate diagnostic as of 11-17:
+fails. A station breakdown of the same 194 market brackets shows the pooled
+result is not station-robust: only KLAX and KMIA beat the market.
+
+| Station | Market n | Model Brier | Market Brier | Skill |
+|---|---:|---:|---:|---:|
+| KLAX | 32 | 0.02909 | 0.05171 | **+0.4375** |
+| KMIA | 50 | 0.03487 | 0.03648 | **+0.0442** |
+| KHOU | 31 | 0.00551 | 0.00375 | −0.4688 |
+| KSEA | 38 | 0.13203 | 0.08749 | −0.5091 |
+| KDEN | 43 | 0.11920 | 0.07493 | −0.5909 |
+
+This is diagnostic, not a station filter: choosing KLAX/KMIA after seeing the
+forward test would overfit. It is evidence that one pooled model is not
+station-robust and that the next candidate should address local forecast bias
+before claiming G2. The calibration-ensemble candidate is a separate diagnostic
+as of 11-17:
 462 pairs / 190 market, Brier 0.0659, log loss 0.2099, ECE 0.0082, slope 1.035;
 on its market subset model 0.1373 vs market 0.1038, skill −0.3227, and the A/B
 delta confidence intervals include zero; it remains unpromoted and
