@@ -309,7 +309,7 @@ settlement and is excluded. G2 remains **not approved**.
 
 The scorer
 `scripts/forward_score.py` persisted the latest snapshot with `scored_at`
-`2026-11-23T04:29:54Z`, `start` `2026-11-14`, `end` `2026-11-23` and
+`2026-11-23T04:33:39Z`, `start` `2026-11-14`, `end` `2026-11-23` and
 `required_target` `2026-11-21` as the container’s
 `/app/artifacts/forward/latest.json` with status `ok`;
 `scripts/audit_forward_predictions.py` reports `ok` with no missing primary
