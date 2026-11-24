@@ -20,8 +20,9 @@ changes the forward lock.
   (`scripts/prune_quote_ticks.py`, scheduled every 6 h with the existing prune
   timer). The table was ~1.6 GB/day with no retention; older top-of-book rows
   are discarded because there is no Parquet/Redis archive yet, while
-  predictions, labels, book snapshots and aggregates are preserved. A BRIN
-  index on `received_at` (migration `0028`) keeps the cutoff scan cheap.
+  predictions, labels, book snapshots, `price_history` and aggregates are
+  preserved. A BRIN index on `received_at` (migration `0028`) keeps the cutoff
+  scan cheap.
 - Forward evaluator run records now include `station_id`. The epoch 2
   breakdown (2026-11-14→21, 194 market brackets) shows only KLAX (+0.4375) and
   KMIA (+0.0442) beat the market; KHOU (−0.4688), KSEA (−0.5091) and KDEN

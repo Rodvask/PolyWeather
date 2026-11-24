@@ -128,7 +128,8 @@ These are short summaries; the full measurements and dates are in
   formula; a real fill and reconciliation remain open.
 - **Limited history.** Historical L2 is unavailable; forward books started in
   November 2026. Raw top-of-book quotes are retained for 14 days, so older
-  microstructure is not available for replay. The ensemble archive is still
+  microstructure is not available for replay; `price_history` and settlement
+  labels remain the long-term market record. The ensemble archive is still
   young.
 - **Protocol transition.** Polymarket weather markets move from CTF v1 to
   Protocol v2 on 2026-11-23/24. The app dual-reads both; current v2 books are
