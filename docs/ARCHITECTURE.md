@@ -317,6 +317,7 @@ Migration `migrations/0001_core.sql` is applied on Postgres 16 and creates:
 
 - Timescale hypertables by `observed_at` in `metar_reports`, `forecast_values`, `quote_ticks`, `trade_ticks`, `book_snapshots` (pending; v0 uses regular Postgres).
 - Indexes by `(market_id, ts)` and `(station_id, ts)`.
+- The separate descending `(token_id, observed_at DESC)` indexes on `quote_ticks` and `wss_book_updates` were dropped (migration `0029`): the unique token/time keys already cover token-scoped ordered scans, and the duplicates consumed ~9 GB with negligible usage.
 - Monthly partitions are planned but not implemented. Raw L2 retention is **36 h** in v0 (`scripts/prune_wss_book_updates.py`, `polyweather-prune.timer` or the container scheduler), because the stream is ~10.5M rows/day and the metadata alone is ~1.5 GB per 4.45 h; the 12-month target is not feasible on the current disk. Raw top-of-book retention is **14 days** (`scripts/prune_quote_ticks.py`), because `quote_ticks` is ~1.6 GB/day and had no retention; the table reuses pruned space instead of growing without bound. Retention is by `received_at`, the same clock as `gate_g1` liveness. Raw rows are not a self-contained book: a replay must require a WSS snapshot and fail closed without one. REST snapshots are not used as an anchor because they are a separate polling path, not because price-level deltas would be inapplicable; the WSS snapshot is authoritative. Aggregates are permanent once built.
 - `predictions` partitioned by month; never updated, only inserted.
 

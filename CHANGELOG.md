@@ -12,6 +12,10 @@ changes the forward lock.
 
 ### Added
 
+- Dropped the redundant descending `(token_id, observed_at DESC)` indexes on
+  `quote_ticks` and `wss_book_updates` (migration `0029`). The unique
+  token/time keys cover the same ordered scans, and removing the duplicates
+  frees about 9 GB while reducing insert cost.
 - Raw `quote_ticks` now have a bounded **14-day** retention
   (`scripts/prune_quote_ticks.py`, scheduled every 6 h with the existing prune
   timer). The table was ~1.6 GB/day with no retention; older top-of-book rows
