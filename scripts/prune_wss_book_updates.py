@@ -8,8 +8,8 @@ This script defaults to a dry run: it reports how many rows are older than the
 cutoff and never deletes unless ``--apply`` is passed.
 
 Example:
-    .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 36
-    .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 36 --apply
+    .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30
+    .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30 --apply
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ def prune(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
-    parser.add_argument("--keep-hours", type=float, default=36.0)
+    parser.add_argument("--keep-hours", type=float, default=30.0)
     parser.add_argument("--batch-size", type=int, default=50_000)
     parser.add_argument(
         "--apply",

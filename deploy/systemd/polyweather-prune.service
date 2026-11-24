@@ -11,6 +11,6 @@ Type=oneshot
 WorkingDirectory=@PROJECT_DIR@
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-@PROJECT_DIR@/.env
-ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_wss_book_updates.py --apply --keep-hours 36 --batch-size 100000
-ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_quote_ticks.py --apply --keep-days 14 --batch-size 100000
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_wss_book_updates.py --apply --keep-hours 30 --batch-size 100000
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_quote_ticks.py --apply --keep-days 7 --batch-size 100000
 TimeoutStartSec=3600

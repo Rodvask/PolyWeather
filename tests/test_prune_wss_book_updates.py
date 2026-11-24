@@ -45,7 +45,7 @@ class _Store:
 
 def test_prune_dry_run_reports_candidates_without_deleting() -> None:
     conn = _Connection(count=7)
-    result = prune(_Store(conn), keep_hours=36, apply=False)
+    result = prune(_Store(conn), keep_hours=30, apply=False)
 
     assert result["applied"] is False
     assert result["candidates"] == 7

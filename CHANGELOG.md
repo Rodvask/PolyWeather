@@ -12,17 +12,6 @@ changes the forward lock.
 
 ### Added
 
-- Dropped the redundant descending `(token_id, observed_at DESC)` indexes on
-  `quote_ticks` and `wss_book_updates` (migration `0029`). The unique
-  token/time keys cover the same ordered scans, and removing the duplicates
-  frees about 9 GB while reducing insert cost.
-- Raw `quote_ticks` now have a bounded **14-day** retention
-  (`scripts/prune_quote_ticks.py`, scheduled every 6 h with the existing prune
-  timer). The table was ~1.6 GB/day with no retention; older top-of-book rows
-  are discarded because there is no Parquet/Redis archive yet, while
-  predictions, labels, book snapshots, `price_history` and aggregates are
-  preserved. A BRIN index on `received_at` (migration `0028`) keeps the cutoff
-  scan cheap.
 - Forward evaluator run records now include `station_id`. The epoch 2
   breakdown (2026-11-14→21, 194 market brackets) shows only KLAX (+0.4375) and
   KMIA (+0.0442) beat the market; KHOU (−0.4688), KSEA (−0.5091) and KDEN
@@ -37,7 +26,7 @@ changes the forward lock.
   heartbeat from the latest delta. New rows carry `is_snapshot` (true for a
   full book reset, false for a delta; legacy rows are NULL; migration `0025`)
   and the normalized `levels` JSONB array (`action`, `side`, `price`, `size`,
-  `order_id`; legacy NULL; migration `0026`). Raw L2 retention is 36 h:
+  `order_id`; legacy NULL; migration `0026`). Raw L2 retention is 30 h:
   `scripts/prune_wss_book_updates.py` defaults to dry-run and deletes in
   batches only with `--apply`; the host timer or the container scheduler runs
   it every 6 h. Retention is by `received_at`, the same clock as G1 liveness,
@@ -99,6 +88,15 @@ changes the forward lock.
 
 ### Changed
 
+- Dropped the redundant descending `(token_id, observed_at DESC)` indexes on
+  `quote_ticks` and `wss_book_updates` (migration `0029`). The unique
+  token/time keys cover the same ordered scans, and removing the duplicates
+  freed about 9 GB while reducing insert cost.
+- Bounded raw tick retention to **7 days** for `quote_ticks` and **30 h** for
+  `wss_book_updates` (down from 14 days and 36 h). The 30 h floor keeps the
+  24 h G1 window with margin. Predictions, labels, book snapshots,
+  `price_history` and aggregates are preserved; a BRIN index on
+  `quote_ticks.received_at` (migration `0028`) keeps the cutoff scan cheap.
 - Gate G1 now passes the documented evidence gate. The 2026-11-18 audit
   covered 3,048/3,048 active markets, quote-gap p95 0.18 s, WSS book coverage
   137/137 quote-active tokens, METAR p95 62.2 min, 4,924,847 price points with
