@@ -16,6 +16,23 @@
 	}
 }
 
+nfi.5-189-164-189.sslip.io {
+	encode zstd gzip
+
+	reverse_proxy nfi-x9-web:3000 {
+		header_up X-Forwarded-For {remote_host}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
 buber.5-189-164-189.sslip.io {
 	encode zstd gzip
 
