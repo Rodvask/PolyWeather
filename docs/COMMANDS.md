@@ -154,9 +154,9 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 # Raw L2 retention: dry run first, then apply (30 h keeps the 24 h G1 window).
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30 --apply
-# Raw quote-tick retention: 7 days bounds the largest raw table.
-.venv/bin/python scripts/prune_quote_ticks.py --keep-days 7
-.venv/bin/python scripts/prune_quote_ticks.py --keep-days 7 --apply
+# Raw quote-tick retention: 8 days bounds the largest raw table.
+.venv/bin/python scripts/prune_quote_ticks.py --keep-days 8
+.venv/bin/python scripts/prune_quote_ticks.py --keep-days 8 --apply
 # Snapshot-anchored WSS replay; fails closed if the token has no WSS snapshot.
 .venv/bin/python scripts/wss_l2_replay.py --latest --json
 .venv/bin/python scripts/volume_report.py --days 30

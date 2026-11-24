@@ -45,7 +45,7 @@ class _Store:
 
 def test_quote_prune_dry_run_reports_candidates_without_deleting() -> None:
     conn = _Connection(count=7)
-    result = prune(_Store(conn), keep_days=7, apply=False)
+    result = prune(_Store(conn), keep_days=8, apply=False)
 
     assert result["applied"] is False
     assert result["candidates"] == 7
@@ -56,7 +56,7 @@ def test_quote_prune_dry_run_reports_candidates_without_deleting() -> None:
 
 def test_quote_prune_apply_batches_until_short_batch() -> None:
     conn = _Connection(batches=[2, 1])
-    result = prune(_Store(conn), keep_days=7, batch_size=2, apply=True)
+    result = prune(_Store(conn), keep_days=8, batch_size=2, apply=True)
 
     assert result["applied"] is True
     assert result["deleted"] == 3
@@ -72,4 +72,4 @@ def test_quote_prune_rejects_retention_below_weekly_window() -> None:
 
 def test_quote_prune_rejects_invalid_batch_size() -> None:
     with pytest.raises(ValueError, match="batch_size"):
-        prune(_Store(_Connection()), keep_days=7, batch_size=0)
+        prune(_Store(_Connection()), keep_days=8, batch_size=0)

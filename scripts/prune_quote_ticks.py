@@ -7,13 +7,14 @@ reason as the L2 pruner: a delayed event with an old venue timestamp is kept
 for the full window after it was received. The default is a dry run; rows are
 deleted only with ``--apply``.
 
-The 7-day default keeps recent microstructure for replay and markouts while
-stopping the raw quote table from growing without bound. Bracket predictions,
-labels and aggregates are separate tables and are not affected.
+The 8-day default keeps the 7-day markout report complete, including its
+oldest day, while stopping the raw quote table from growing without bound.
+Bracket predictions, labels and aggregates are separate tables and are not
+affected.
 
 Example:
-    .venv/bin/python scripts/prune_quote_ticks.py --keep-days 7
-    .venv/bin/python scripts/prune_quote_ticks.py --keep-days 7 --apply
+    .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8
+    .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8 --apply
 """
 
 from __future__ import annotations
@@ -97,7 +98,7 @@ def prune(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
-    parser.add_argument("--keep-days", type=float, default=7.0)
+    parser.add_argument("--keep-days", type=float, default=8.0)
     parser.add_argument("--batch-size", type=int, default=100_000)
     parser.add_argument(
         "--apply",

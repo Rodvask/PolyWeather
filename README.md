@@ -127,7 +127,7 @@ These are short summaries; the full measurements and dates are in
 - **Paper fills only.** Fees are validated offline against the documented
   formula; a real fill and reconciliation remain open.
 - **Limited history.** Historical L2 is unavailable; forward books started in
-  November 2026. Raw top-of-book quotes are retained for 7 days, so older
+  November 2026. Raw top-of-book quotes are retained for 8 days, so older
   microstructure is not available for replay; `price_history` and settlement
   labels remain the long-term market record. The ensemble archive is still
   young.

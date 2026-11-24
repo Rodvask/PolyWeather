@@ -92,9 +92,10 @@ changes the forward lock.
   `quote_ticks` and `wss_book_updates` (migration `0029`). The unique
   token/time keys cover the same ordered scans, and removing the duplicates
   freed about 9 GB while reducing insert cost.
-- Bounded raw tick retention to **7 days** for `quote_ticks` and **30 h** for
+- Bounded raw tick retention to **8 days** for `quote_ticks` and **30 h** for
   `wss_book_updates` (down from 14 days and 36 h). The 30 h floor keeps the
-  24 h G1 window with margin. Predictions, labels, book snapshots,
+  24 h G1 window with margin; the 8-day quote floor keeps the 7-day markout
+  report complete. Predictions, labels, book snapshots,
   `price_history` and aggregates are preserved; a BRIN index on
   `quote_ticks.received_at` (migration `0028`) keeps the cutoff scan cheap.
 - Gate G1 now passes the documented evidence gate. The 2026-11-18 audit
