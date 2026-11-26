@@ -65,9 +65,10 @@ def test_quote_prune_apply_batches_until_short_batch() -> None:
     assert conn.commits == 2
 
 
-def test_quote_prune_rejects_retention_below_weekly_window() -> None:
-    with pytest.raises(ValueError, match=f"at least {MIN_KEEP_DAYS}"):
-        prune(_Store(_Connection()), keep_days=MIN_KEEP_DAYS - 0.1)
+def test_quote_prune_rejects_retention_below_markout_window() -> None:
+    assert MIN_KEEP_DAYS == 8
+    with pytest.raises(ValueError, match="at least 8"):
+        prune(_Store(_Connection()), keep_days=7)
 
 
 def test_quote_prune_rejects_invalid_batch_size() -> None:

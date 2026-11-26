@@ -31,7 +31,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-MIN_KEEP_DAYS = 7
+MIN_KEEP_DAYS = 8
 _AGE_SQL = """
     SELECT count(*)
     FROM quote_ticks
