@@ -89,7 +89,7 @@ jobs:
       - name: Import smoke test
         run: >-
           docker run --rm --entrypoint python polyweather:ci
-          -c "import polyweather, nautilus_trader; print(polyweather.__file__, nautilus_trader.__version__)"
+          -c "import polyweather, websockets; print(polyweather.__file__, websockets.__version__)"
 
       - name: Validate scheduler crontab
         run: docker run --rm --entrypoint supercronic polyweather:ci -test /etc/polyweather/crontab
