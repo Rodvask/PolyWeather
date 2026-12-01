@@ -17,7 +17,11 @@ connection stays open, discovery is re-run every ``--rediscover-minutes`` and
 the new outcome ids are subscribed on the same socket (the market stream
 accepts incremental ``subscribe`` / ``unsubscribe`` frames), so a daily roll
 never depends on a reconnect. Pending quote and snapshot state is stored on a
-timer, so a token that goes quiet does not keep its last state unpublished.
+timer, so a token that goes quiet does not keep its last state unpublished. A
+message that fails is logged and counted, forgets the books it may have
+half-applied when it can mutate them, and never ends the stream; a failing
+timer flush is logged and retried, and shutdown always forces the last flush
+and closes the writer.
 
 Example:
     docker compose --env-file .env -f docker/compose.yaml up -d
@@ -38,7 +42,7 @@ import signal
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -96,6 +100,8 @@ FLUSH_INTERVAL_S = 1.0
 """How often pending quote/snapshot state is stored without a new message."""
 DEFAULT_REDISCOVER_MINUTES = 60.0
 """How often markets are re-discovered on an open connection."""
+BOOK_MUTATING_EVENTS = frozenset({"book", "price_change"})
+"""Events whose handler applies levels to the local book."""
 
 QueueItem = tuple[str, QuoteTickRecord | TradeTickRecord | WssBookUpdateRecord] | None
 TopOfBook = tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]
@@ -283,8 +289,10 @@ class BookCache:
 
         Books and throttles of the tokens that stay subscribed are kept: the
         venue sends a book snapshot for each newly subscribed token, so only
-        those start uninitialized. Returns ``(added, removed)`` token ids for
-        the caller's incremental subscription frames.
+        those start uninitialized. A removed token never speaks on this
+        connection again, so its last observed state is stored before its book
+        is dropped. Returns ``(added, removed)`` token ids for the caller's
+        incremental subscription frames.
         """
         previous = self._tokens
         tracked: dict[str, TrackedToken] = {}
@@ -304,6 +312,11 @@ class BookCache:
         self._tokens = tracked
         added = sorted(token_id for token_id in tracked if token_id not in previous)
         removed = sorted(token_id for token_id in previous if token_id not in tracked)
+        self._flush_tokens(
+            [previous[token_id] for token_id in removed],
+            now=datetime.now(UTC),
+            force=True,
+        )
         return added, removed
 
     def handle(self, message: dict[str, Any], *, received_at: datetime) -> None:
@@ -322,22 +335,28 @@ class BookCache:
             LOG.warning("invalid market event %s: %s", event_type, message, exc_info=True)
             self._forget_books(message)
         except Exception:
-            # One malformed message must not end the stream, and only a
-            # WssTickError means the message may have half-applied a level:
-            # any other failure leaves the book intact, because the venue does
-            # not resend one until the next reconnect. Writer failures cannot
-            # land here: TickWriter logs a full queue itself, and a database
-            # outage is retried by its own thread.
+            # One malformed message must not end the stream. A ``book`` or
+            # ``price_change`` that fails may have applied part of its levels,
+            # and the venue does not resend a book until the next reconnect, so
+            # those books are forgotten instead of being stored half-applied.
+            # Other events only read the book, so it is kept.
             key = str(event_type)
             self.handler_errors[key] += 1
             LOG.exception(
-                "failed to process market event %s (%s such failures); keeping the book",
+                "failed to process market event %s (%s such failures)",
                 event_type,
                 self.handler_errors[key],
             )
+            if event_type in BOOK_MUTATING_EVENTS:
+                self._forget_books(message)
 
     def _forget_books(self, message: dict[str, Any]) -> None:
-        """Drop books a failed message may have half-applied until the next ``book``."""
+        """Drop books a failed message may have half-applied until the next ``book``.
+
+        Everything derived from the book is cleared too, so a timer flush cannot
+        store a snapshot of the emptied book or a top of book whose level the
+        failed message dropped.
+        """
         changes = message.get("price_changes")
         asset_ids = [message.get("asset_id")]
         if isinstance(changes, list):
@@ -347,6 +366,9 @@ class BookCache:
             if token is not None:
                 token.book = ReplayedBook()
                 token.initialized = False
+                token.pending = None
+                token.changed = False
+                token.changed_at = None
 
     def _token(self, token_id: Any) -> TrackedToken | None:
         token = self._tokens.get(str(token_id))
@@ -532,10 +554,25 @@ class BookCache:
         otherwise stay pending until the token speaks again or the connection
         ends. Each record keeps the venue time of the state it describes and
         gets ``now`` as ``received_at``. ``force`` ignores the throttles, which
-        the clean-shutdown flush uses to store the last observed state.
+        the clean-shutdown flush and a dropped subscription use to store the
+        last observed state.
         """
+        return self._flush_tokens(self._tokens.values(), now=now, force=force)
+
+    def _flush_tokens(
+        self,
+        tokens: Iterable[TrackedToken],
+        *,
+        now: datetime,
+        force: bool = False,
+    ) -> int:
+        """Store the pending state of ``tokens``, skipping uninitialized books."""
         flushed = 0
-        for token in self._tokens.values():
+        for token in tokens:
+            if not token.initialized:
+                # A reset or not yet snapshotted book holds no observed levels:
+                # storing it would fabricate an empty book.
+                continue
             if self._emit_pending_quote(token, received_at=now, force=force):
                 flushed += 1
             if not token.changed or token.changed_at is None:
@@ -790,15 +827,21 @@ async def _flush_periodically(
     """Store pending quote and snapshot state on a timer.
 
     A token that stops changing sends no message, so its pending state would
-    only be stored when it speaks again.
+    only be stored when it speaks again. A failing flush is logged and retried
+    on the next tick: letting it kill the task would silently stop every timer
+    flush until shutdown.
     """
     while True:
         try:
             await asyncio.wait_for(stop.wait(), interval)
         except TimeoutError:
+            pass
+        else:
+            return
+        try:
             cache.flush_pending(now=datetime.now(UTC))
-            continue
-        return
+        except Exception:
+            LOG.exception("periodic flush failed; retrying on the next tick")
 
 
 def resubscribe_frame(operation: str, token_ids: Sequence[str]) -> str:
@@ -916,7 +959,7 @@ async def _run_connection(
         await websocket.send(subscription_frame(token_ids))
         LOG.info("subscribed to %s tokens", len(token_ids))
         background = [
-            asyncio.create_task(_heartbeat(websocket)),
+            asyncio.create_task(_heartbeat(websocket), name="heartbeat"),
             asyncio.create_task(
                 _rediscover_into_socket(
                     websocket,
@@ -924,7 +967,8 @@ async def _run_connection(
                     token_ids,
                     stop,
                     interval=rediscover_seconds,
-                )
+                ),
+                name="rediscovery",
             ),
         ]
         try:
@@ -932,7 +976,18 @@ async def _run_connection(
         finally:
             for task in background:
                 task.cancel()
-            await asyncio.gather(*background, return_exceptions=True)
+            results = await asyncio.gather(*background, return_exceptions=True)
+            for task, result in zip(background, results, strict=True):
+                # Cancelling them is the normal close path; a task that died on
+                # its own is reported, so a silent heartbeat or rediscovery
+                # failure does not hide behind the reconnect.
+                if isinstance(result, Exception):
+                    LOG.warning(
+                        "background task %s failed: %r",
+                        task.get_name(),
+                        result,
+                        exc_info=result,
+                    )
 
 
 async def _stream_until(
@@ -1068,12 +1123,20 @@ async def run(args: argparse.Namespace) -> int:
                 await asyncio.wait_for(stop.wait(), delay)
     finally:
         flusher.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await flusher
-        # The last observed state of a token that went quiet must not be lost
-        # with the process.
-        cache.flush_pending(now=datetime.now(UTC), force=True)
-        writer.close()
+        try:
+            with contextlib.suppress(asyncio.CancelledError):
+                await flusher
+        except Exception:
+            # The flusher survives its own flush failures; a crash here must not
+            # cost the queued rows their last store.
+            LOG.exception("periodic flush task failed")
+        try:
+            # The last observed state of a token that went quiet must not be
+            # lost with the process.
+            cache.flush_pending(now=datetime.now(UTC), force=True)
+        finally:
+            # Rows already queued must reach Postgres even if that flush failed.
+            writer.close()
     return 0
 
 

@@ -204,6 +204,31 @@ class _Recorder:
         self.book_updates.append(record)
 
 
+class _FailingRecorder(_Recorder):
+    """Recorder that fails the next enqueue of one kind, like a writer error."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_next: str | None = None
+
+    def _maybe_fail(self, kind: str) -> None:
+        if self.fail_next == kind:
+            self.fail_next = None
+            raise RuntimeError(f"writer failed to enqueue {kind}")
+
+    def enqueue_quote(self, record: QuoteTickRecord) -> None:
+        self._maybe_fail("quote")
+        super().enqueue_quote(record)
+
+    def enqueue_trade(self, record: TradeTickRecord) -> None:
+        self._maybe_fail("trade")
+        super().enqueue_trade(record)
+
+    def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
+        self._maybe_fail("book")
+        super().enqueue_book_update(record)
+
+
 def _cache(
     recorder: _Recorder,
     *,
@@ -704,6 +729,135 @@ def test_timer_flush_writes_nothing_without_pending_state() -> None:
     assert len(recorder.book_updates) == 1
 
 
+def test_forced_flush_stores_nothing_derived_from_a_forgotten_book() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+    changed_at = T0 + timedelta(seconds=2)
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int(changed_at.timestamp() * 1000)),
+        ),
+        received_at=changed_at,
+    )
+    # A pending top of book and a changed book are waiting for the timer.
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 1
+
+    # A malformed book resets the token: its levels were never observed, so
+    # neither its pending top nor an empty snapshot may be stored.
+    cache.handle(
+        _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
+        received_at=T0 + timedelta(seconds=5),
+    )
+
+    assert cache.flush_pending(now=T0 + timedelta(seconds=6), force=True) == 0
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 1
+
+
+def test_subscription_update_flushes_only_the_removed_tokens() -> None:
+    recorder = _Recorder()
+    cache = collect_wss.BookCache(recorder, snapshot_seconds=60.0, quote_seconds=10.0)
+    cache.start_connection(
+        {
+            "0xmarket-yes-token.POLYMARKET": "yes-token",
+            "0xmarket2-no-token.POLYMARKET": "no-token",
+        },
+        {"yes-token": "market-1", "no-token": "market-2"},
+    )
+    cache.handle(_book_message(), received_at=T0)
+    cache.handle(_book_message() | {"asset_id": "no-token"}, received_at=T0)
+    changed_at = T0 + timedelta(seconds=2)
+    for token_id in ("yes-token", "no-token"):
+        cache.handle(
+            _price_change(
+                price="0.10",
+                size="5",
+                token_id=token_id,
+                timestamp=str(int(changed_at.timestamp() * 1000)),
+            ),
+            received_at=changed_at,
+        )
+    assert [quote.token_id for quote in recorder.quotes] == ["yes-token", "no-token"]
+    assert len(recorder.book_updates) == 2
+
+    added, removed = cache.update_subscriptions(
+        {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+        {"yes-token": "market-1"},
+    )
+
+    assert (added, removed) == ([], ["no-token"])
+    # The removed token's last observed state is stored before it is dropped:
+    # no further message for it will ever flush it.
+    assert [quote.token_id for quote in recorder.quotes] == [
+        "yes-token",
+        "no-token",
+        "no-token",
+    ]
+    dropped_quote = recorder.quotes[2]
+    assert (dropped_quote.bid_price, dropped_quote.bid_size) == (Decimal("0.10"), Decimal("5"))
+    assert dropped_quote.observed_at == changed_at
+    assert [snapshot.token_id for snapshot in recorder.book_updates] == [
+        "yes-token",
+        "no-token",
+        "no-token",
+    ]
+    dropped_snapshot = recorder.book_updates[2]
+    assert dropped_snapshot.is_snapshot is True
+    assert dropped_snapshot.observed_at == changed_at
+    assert ("BUY", "0.10", "5") in [
+        (level.side, level.price, level.size) for level in dropped_snapshot.levels
+    ]
+
+    # The kept token's throttles are untouched: its pending top waits for its
+    # own quote interval instead of being forced out by the update.
+    quiet_at = T0 + timedelta(seconds=12)
+    assert cache.flush_pending(now=quiet_at) == 1
+    assert [quote.token_id for quote in recorder.quotes] == [
+        "yes-token",
+        "no-token",
+        "no-token",
+        "yes-token",
+    ]
+    assert recorder.quotes[3].observed_at == changed_at
+
+
+def test_periodic_flush_logs_a_failure_and_keeps_flushing(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    flushes: list[int] = []
+
+    def flaky_flush(*, now: datetime, force: bool = False) -> int:
+        del now, force
+        flushes.append(1)
+        if len(flushes) == 1:
+            raise RuntimeError("flush exploded")
+        return 0
+
+    monkeypatch.setattr(cache, "flush_pending", flaky_flush)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(collect_wss._flush_periodically(cache, stop, interval=0.01))
+        try:
+            await _wait_until(lambda: len(flushes) >= 2)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        asyncio.run(scenario())
+
+    assert len(flushes) >= 2
+    assert "periodic flush failed" in caplog.text
+
+
 def test_periodic_flush_task_stores_a_quiet_tokens_pending_state() -> None:
     recorder = _Recorder()
     cache = _cache(recorder, quote_seconds=0.02)
@@ -735,27 +889,61 @@ def test_periodic_flush_task_stores_a_quiet_tokens_pending_state() -> None:
     assert quote.observed_at == changed_at
 
 
-def test_non_tick_error_keeps_the_book_and_counts_the_failure(
+def test_non_tick_error_on_a_book_mutating_event_forgets_the_book(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    recorder = _Recorder()
+    recorder = _FailingRecorder()
     cache = _cache(recorder)
     cache.handle(_book_message(), received_at=T0)
 
+    # The writer fails after the price level was applied to the book: part of
+    # the message landed, so the book can no longer be trusted.
+    recorder.fail_next = "quote"
+    later = T0 + timedelta(seconds=11)
     with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
         cache.handle(
-            {
-                "event_type": "price_change",
-                "timestamp": str(int((T0 + timedelta(seconds=1)).timestamp() * 1000)),
-                "price_changes": "oops",
-            },
-            received_at=T0 + timedelta(seconds=1),
+            _price_change(
+                price="0.10",
+                size="5",
+                timestamp=str(int(later.timestamp() * 1000)),
+            ),
+            received_at=later,
         )
 
     assert cache.handler_errors == {"price_change": 1}
     assert "failed to process market event price_change" in caplog.text
 
-    # The book is kept: a price change still applies without a fresh snapshot.
+    # The forgotten book takes no more price changes and stores nothing: only
+    # a fresh venue ``book`` recovers the token.
+    cache.handle(
+        _price_change(price="0.11", size="5"),
+        received_at=later + timedelta(seconds=20),
+    )
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 1
+    assert cache.flush_pending(now=later + timedelta(seconds=30), force=True) == 0
+    assert len(recorder.book_updates) == 1
+
+    cache.handle(_book_message(), received_at=later + timedelta(seconds=60))
+    assert len(recorder.quotes) == 2
+    assert len(recorder.book_updates) == 2
+
+
+def test_non_tick_error_on_a_non_mutating_event_keeps_the_book(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _FailingRecorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+
+    # A trade never mutates the book, so its failure cannot invalidate it.
+    recorder.fail_next = "trade"
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        cache.handle(_trade_message(), received_at=T0 + timedelta(seconds=1))
+
+    assert cache.handler_errors == {"last_trade_price": 1}
+    assert "failed to process market event last_trade_price" in caplog.text
+
     later = T0 + timedelta(seconds=11)
     cache.handle(
         _price_change(
@@ -1276,6 +1464,78 @@ def test_run_flushes_pending_state_at_clean_shutdown(
     ]
 
 
+def test_shutdown_flushes_and_closes_the_writer_when_the_flusher_crashed(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    quotes: list[QuoteTickRecord] = []
+    events: list[str] = []
+
+    class _Writer:
+        def __init__(self, dsn: str, **kwargs: object) -> None:
+            del dsn, kwargs
+
+        def enqueue_quote(self, record: QuoteTickRecord) -> None:
+            quotes.append(record)
+
+        def enqueue_trade(self, record: TradeTickRecord) -> None:
+            del record
+
+        def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
+            del record
+
+        def close(self) -> None:
+            events.append("close")
+
+    async def crashing_flusher(cache: object, stop: object, **_: object) -> None:
+        del cache, stop
+        raise RuntimeError("periodic flush crashed")
+
+    async def fake_discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
+        return (
+            ["slug"],
+            {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+            {"yes-token": "market-1"},
+        )
+
+    changed_at = T0 + timedelta(seconds=1)
+
+    async def fake_stream(
+        url: str,
+        cache: collect_wss.BookCache,
+        token_ids: list[str],
+        stop: asyncio.Event,
+        **_: object,
+    ) -> None:
+        del url, token_ids
+        cache.handle(_book_message(), received_at=T0)
+        # Inside the quote interval: the state is still pending at shutdown.
+        cache.handle(
+            _price_change(
+                price="0.10",
+                size="5",
+                timestamp=str(int(changed_at.timestamp() * 1000)),
+            ),
+            received_at=changed_at,
+        )
+        await stop.wait()
+
+    monkeypatch.setattr(collect_wss, "TickWriter", _Writer)
+    monkeypatch.setattr(collect_wss, "_flush_periodically", crashing_flusher)
+    monkeypatch.setattr(collect_wss, "_discover", fake_discover)
+    monkeypatch.setattr(collect_wss, "_stream_until", fake_stream)
+
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        assert asyncio.run(collect_wss.run(_args(seconds=0.05))) == 0
+
+    # A crashed flush task must not cost the queued rows their last store.
+    assert len(quotes) == 2
+    assert (quotes[1].bid_price, quotes[1].bid_size) == (Decimal("0.10"), Decimal("5"))
+    assert quotes[1].observed_at == changed_at
+    assert events == ["close"]
+    assert "periodic flush task failed" in caplog.text
+
+
 class _FakeSocket:
     """Stand-in for an open market connection that records sent frames."""
 
@@ -1569,6 +1829,60 @@ def test_rediscovery_returns_when_discovery_is_interrupted_by_stop(
     asyncio.run(scenario())
 
     assert socket.sent == []
+
+
+class _FakeConnection:
+    """Async context manager standing in for ``websockets.asyncio.client.connect``."""
+
+    def __init__(self, websocket: _FakeSocket) -> None:
+        self._websocket = websocket
+
+    async def __aenter__(self) -> _FakeSocket:
+        return self._websocket
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+def test_connection_background_task_failure_is_logged(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    socket = _FakeSocket()
+
+    async def failing_heartbeat(websocket: object, interval: float = 10.0) -> None:
+        del websocket, interval
+        raise ConnectionError("heartbeat send failed")
+
+    async def quiet_rediscovery(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        await asyncio.sleep(3600)
+
+    async def closed_stream(websocket: object, cache: object) -> None:
+        del websocket, cache
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(collect_wss, "connect", lambda *args, **kwargs: _FakeConnection(socket))
+    monkeypatch.setattr(collect_wss, "_heartbeat", failing_heartbeat)
+    monkeypatch.setattr(collect_wss, "_rediscover_into_socket", quiet_rediscovery)
+    monkeypatch.setattr(collect_wss, "_read_messages", closed_stream)
+
+    with caplog.at_level(logging.WARNING, logger="polyweather.wss"):
+        asyncio.run(
+            collect_wss._run_connection(
+                "wss://example.test/market",
+                _cache(_Recorder()),
+                ["yes-token"],
+                asyncio.Event(),
+                rediscover_seconds=60.0,
+            )
+        )
+
+    # A dead background task is reported instead of being swallowed, and only
+    # the failure is: cancelling one on connection close is not an error.
+    assert "background task heartbeat failed" in caplog.text
+    assert "heartbeat send failed" in caplog.text
+    assert caplog.text.count("background task") == 1
 
 
 class _FakeWebSocket:
