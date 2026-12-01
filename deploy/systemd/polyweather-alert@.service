@@ -1,0 +1,12 @@
+[Unit]
+PartOf=polyweather.target
+Description=PolyWeather failure alert for %i
+
+[Service]
+Type=oneshot
+WorkingDirectory=@PROJECT_DIR@
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-@PROJECT_DIR@/.env
+# OnFailure=polyweather-alert@%N.service passes the failed unit's name without
+# its type suffix as %i, so append the suffix back for a full unit name.
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/alert_unit_failure.py %i.service

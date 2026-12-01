@@ -158,6 +158,8 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 .venv/bin/python scripts/collect_wss.py --quote-seconds 10
 # Full-book snapshots, at most one per token per 60 s while the book changes.
 .venv/bin/python scripts/collect_wss.py --snapshot-seconds 60
+# Re-discover markets this often while connected, subscribing new tokens on the open socket (default: 60).
+.venv/bin/python scripts/collect_wss.py --rediscover-minutes 60
 # Raw WSS snapshot retention: dry run first, then apply (30 h keeps the 24 h G1 window).
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30 --apply

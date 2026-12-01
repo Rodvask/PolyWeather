@@ -36,6 +36,10 @@ Overlapping cron/systemd runs must not delete the same table twice. Every
 pruner wraps its work in :func:`prune_lock`, a session-level
 ``pg_try_advisory_lock`` keyed by the table name: the second run skips cleanly
 with exit code 0 instead of waiting or racing.
+
+A run that actually applied deletion records ``data_health.prune=ok`` through
+:func:`record_prune_health`, so the healthcheck can tell a scheduled job that
+stopped running from a table that merely has little to prune.
 """
 
 from __future__ import annotations
@@ -238,6 +242,9 @@ RETENTION_SPECS: tuple[RetentionSpec, ...] = (
 
 _SPECS_BY_NAME = {spec.name: spec for spec in RETENTION_SPECS}
 
+PRUNE_HEALTH_SOURCE = "prune"
+"""``data_health`` source of the scheduled retention job."""
+
 
 def get_spec(name: str) -> RetentionSpec:
     """Return the retention window registered for ``name``."""
@@ -388,6 +395,22 @@ def skipped_result(spec: RetentionSpec) -> dict[str, Any]:
     }
 
 
+def record_prune_health(store: PostgresStore) -> None:
+    """Upsert the ``prune`` health row after an applied run.
+
+    Only an applied run that pruned every table records it: a dry run and a run
+    that skipped a table because another retention process held its lock are not
+    evidence that the scheduled job works, so they leave the previous row and
+    its age alone and the healthcheck reports the job as stale instead.
+    """
+    store.record_health(
+        PRUNE_HEALTH_SOURCE,
+        last_ts=datetime.now(UTC),
+        status="ok",
+    )
+    store.commit()
+
+
 def report(results: Sequence[dict[str, Any]], *, as_json: bool) -> None:
     """Print retention results as JSON or as one line per table."""
     if as_json:
@@ -462,5 +485,7 @@ def run_retention_cli(
                         apply=args.apply,
                     ),
                 )
+        if args.apply and not any(result.get("skipped") for result in results):
+            record_prune_health(store)
     report(results, as_json=args.json)
     return 0

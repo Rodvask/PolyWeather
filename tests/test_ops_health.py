@@ -135,3 +135,30 @@ def test_drift_snapshot_threshold_covers_daily_gap() -> None:
     issues = evaluate_health(stale, now=NOW, required={"drift_snapshot"})
     assert [issue.severity for issue in issues] == ["warning"]
     assert "drift" in issues[0].message
+
+
+def test_wss_sources_are_critical_at_the_flush_cadence() -> None:
+    for source in ("wss", "wss_book"):
+        threshold = DEFAULT_THRESHOLDS[source]
+        assert threshold.severity == "critical", source
+        assert threshold.max_age_s == 180, source
+
+    stale = [HealthRow("wss", "ok", NOW - timedelta(seconds=181))]
+    issues = evaluate_health(stale, now=NOW, required={"wss"})
+    assert [issue.severity for issue in issues] == ["critical"]
+
+    fresh = [HealthRow("wss_book", "ok", NOW - timedelta(seconds=179))]
+    assert evaluate_health(fresh, now=NOW, required={"wss_book"}) == []
+
+
+def test_prune_threshold_covers_two_missed_timer_runs() -> None:
+    threshold = DEFAULT_THRESHOLDS["prune"]
+    assert threshold.optional is True
+    assert 2 * 6 * 3_600 < threshold.max_age_s <= 14 * 3_600
+
+    fresh = [HealthRow("prune", "ok", NOW - timedelta(hours=13))]
+    assert evaluate_health(fresh, now=NOW, required={"prune"}) == []
+
+    stale = [HealthRow("prune", "ok", NOW - timedelta(hours=14))]
+    issues = evaluate_health(stale, now=NOW, required={"prune"})
+    assert [issue.severity for issue in issues] == ["warning"]

@@ -1,6 +1,7 @@
 [Unit]
 PartOf=polyweather.target
 Description=PolyWeather CLOB WebSocket quote/trade collector
+OnFailure=polyweather-alert@%N.service
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service
 StartLimitIntervalSec=300

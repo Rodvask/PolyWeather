@@ -1,6 +1,7 @@
 [Unit]
 PartOf=polyweather.target
 Description=Prune raw WSS ticks, books and unreferenced catalog vintages outside retention
+OnFailure=polyweather-alert@%N.service
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service
 StartLimitIntervalSec=300

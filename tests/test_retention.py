@@ -73,12 +73,27 @@ class _Connection:
 class _Store:
     def __init__(self, conn: _Connection) -> None:
         self.conn = conn
+        self.health: list[tuple[str, datetime | None, str]] = []
 
     def __enter__(self) -> _Store:
         return self
 
     def __exit__(self, *exc: object) -> None:
         return None
+
+    def record_health(
+        self,
+        source: str,
+        *,
+        last_ts: datetime | None,
+        status: str,
+        lag_s: int | None = None,
+    ) -> None:
+        del lag_s
+        self.health.append((source, last_ts, status))
+
+    def commit(self) -> None:
+        self.conn.commit()
 
 
 def test_every_append_only_table_has_a_window_and_a_reason() -> None:
@@ -247,9 +262,10 @@ def test_lock_key_is_stable_and_table_specific() -> None:
 
 def test_cli_dry_run_prints_the_candidates(monkeypatch, capsys) -> None:
     conn = _Connection(count=4)
+    store = _Store(conn)
     monkeypatch.setattr(
         "polyweather.storage.retention.PostgresStore",
-        lambda dsn: _Store(conn),
+        lambda dsn: store,
     )
     code = run_retention_cli(
         [get_spec("trade_ticks")],
@@ -261,13 +277,36 @@ def test_cli_dry_run_prints_the_candidates(monkeypatch, capsys) -> None:
     output = capsys.readouterr().out
     assert "would delete=4 rows from trade_ticks" in output
     assert conn.deletes == 0
+    assert store.health == []
+
+
+def test_cli_apply_records_prune_health(monkeypatch, capsys) -> None:
+    conn = _Connection(batches=[1])
+    store = _Store(conn)
+    monkeypatch.setattr(
+        "polyweather.storage.retention.PostgresStore",
+        lambda dsn: store,
+    )
+    code = run_retention_cli(
+        [get_spec("trade_ticks")],
+        description="test",
+        argv=["--dsn", "postgresql://test", "--apply"],
+    )
+
+    assert code == 0
+    assert "deleted=1 rows from trade_ticks" in capsys.readouterr().out
+    assert [(source, status) for source, _, status in store.health] == [("prune", "ok")]
+    last_ts = store.health[0][1]
+    assert last_ts is not None
+    assert last_ts.tzinfo is not None
 
 
 def test_cli_skips_cleanly_when_the_lock_is_taken(monkeypatch, capsys) -> None:
     conn = _Connection(locked=False)
+    store = _Store(conn)
     monkeypatch.setattr(
         "polyweather.storage.retention.PostgresStore",
-        lambda dsn: _Store(conn),
+        lambda dsn: store,
     )
     code = run_retention_cli(
         [get_spec("book_snapshots")],
@@ -279,6 +318,8 @@ def test_cli_skips_cleanly_when_the_lock_is_taken(monkeypatch, capsys) -> None:
     output = capsys.readouterr().out
     assert "skipped book_snapshots" in output
     assert conn.deletes == 0
+    # A run that pruned nothing is not evidence that the job works.
+    assert store.health == []
 
 
 def test_cli_rejects_a_window_below_the_floor(monkeypatch, capsys) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -43,12 +44,27 @@ class _Connection:
 class _Store:
     def __init__(self, conn: _Connection) -> None:
         self.conn = conn
+        self.health: list[tuple[str, datetime | None, str]] = []
 
     def __enter__(self) -> _Store:
         return self
 
     def __exit__(self, *exc: object) -> None:
         return None
+
+    def record_health(
+        self,
+        source: str,
+        *,
+        last_ts: datetime | None,
+        status: str,
+        lag_s: int | None = None,
+    ) -> None:
+        del lag_s
+        self.health.append((source, last_ts, status))
+
+    def commit(self) -> None:
+        self.conn.commit()
 
 
 @contextmanager
@@ -111,7 +127,8 @@ def test_quote_prune_main_prunes_when_it_holds_the_lock(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     conn = _Connection(count=5)
-    monkeypatch.setattr("scripts.prune_quote_ticks.PostgresStore", lambda dsn: _Store(conn))
+    store = _Store(conn)
+    monkeypatch.setattr("scripts.prune_quote_ticks.PostgresStore", lambda dsn: store)
     monkeypatch.setattr(
         "scripts.prune_quote_ticks.prune_lock",
         lambda store_conn, name: _lock(True),
@@ -120,3 +137,25 @@ def test_quote_prune_main_prunes_when_it_holds_the_lock(
 
     assert main() == 0
     assert "would delete=5" in capsys.readouterr().out
+    assert store.health == []
+
+
+def test_quote_prune_main_records_prune_health_after_apply(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    conn = _Connection(batches=[1])
+    store = _Store(conn)
+    monkeypatch.setattr("scripts.prune_quote_ticks.PostgresStore", lambda dsn: store)
+    monkeypatch.setattr(
+        "scripts.prune_quote_ticks.prune_lock",
+        lambda store_conn, name: _lock(True),
+    )
+    monkeypatch.setattr(sys, "argv", ["prune_quote_ticks.py", "--apply"])
+
+    assert main() == 0
+    assert "deleted=1" in capsys.readouterr().out
+    assert [(source, status) for source, _, status in store.health] == [("prune", "ok")]
+    last_ts = store.health[0][1]
+    assert last_ts is not None
+    assert last_ts.tzinfo is not None

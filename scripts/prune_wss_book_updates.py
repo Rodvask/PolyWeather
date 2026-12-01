@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyweather.storage.postgres import PostgresStore
-from polyweather.storage.retention import prune_lock
+from polyweather.storage.retention import prune_lock, record_prune_health
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
@@ -108,16 +108,16 @@ def main() -> int:
     args = parser.parse_args()
 
     with PostgresStore(args.dsn) as store, prune_lock(store.conn, LOCK_NAME) as acquired:
-        result = (
-            prune(
+        result = None
+        if acquired:
+            result = prune(
                 store,
                 keep_hours=args.keep_hours,
                 batch_size=args.batch_size,
                 apply=args.apply,
             )
-            if acquired
-            else None
-        )
+            if result["applied"]:
+                record_prune_health(store)
     if result is None:
         if args.json:
             print(

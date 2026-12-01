@@ -37,8 +37,11 @@ class HealthIssue:
 
 DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
     "clob": HealthThreshold(600, "critical", "CLOB book/market"),
-    "wss": HealthThreshold(900, "warning", "WebSocket ticks"),
-    "wss_book": HealthThreshold(900, "warning", "WebSocket L2 book snapshots"),
+    # The collector flushes a quiet token's pending quote and snapshot every
+    # second, so a few minutes without a row means the stream is down rather
+    # than a token with no trades.
+    "wss": HealthThreshold(180, "critical", "WebSocket ticks"),
+    "wss_book": HealthThreshold(180, "critical", "WebSocket L2 book snapshots"),
     "gamma": HealthThreshold(3_600, "critical", "Gamma catalog"),
     "metar": HealthThreshold(7_200, "critical", "METAR live"),
     "forecasts": HealthThreshold(43_200, "warning", "ensemble forecasts"),
@@ -70,6 +73,12 @@ DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
         129_600,
         "warning",
         "daily drift snapshot",
+        optional=True,
+    ),
+    "prune": HealthThreshold(
+        46_800,
+        "warning",
+        "raw-table retention run",
         optional=True,
     ),
 }
