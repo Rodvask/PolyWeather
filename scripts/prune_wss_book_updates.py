@@ -1,11 +1,14 @@
 #!/usr/bin/env python
-"""Prune raw WSS L2 rows outside the retention window.
+"""Prune raw WSS L2 snapshot rows outside the retention window.
 
-The collector writes every L2 delta, so raw retention is disk-bound. Retention
-uses ``received_at``, the same clock as G1 liveness, so a delayed event with an
-old venue timestamp is not deleted before it has been retained for the window.
-This script defaults to a dry run: it reports how many rows are older than the
-cutoff and never deletes unless ``--apply`` is passed.
+The collector stores one full-book snapshot per token per interval instead of
+one row per L2 delta, so the table grows with tokens rather than with book
+churn. Retention still has to cover the 24 h G1 window and uses
+``received_at``, the same clock as G1 liveness, so a delayed event with an old
+venue timestamp is not deleted before it has been retained for the window (the
+default 30 h leaves a 6 h margin). This script defaults to a dry run: it
+reports how many rows are older than the cutoff and never deletes unless
+``--apply`` is passed.
 
 Example:
     .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30

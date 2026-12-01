@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Evaluate Gate G1 from persisted data and a deterministic Nautilus replay.
+"""Evaluate Gate G1 from persisted data and a deterministic fill-engine replay.
 
 The gate is intentionally read-only. A failed check is evidence, not an error:
 the process exits non-zero so automation cannot promote a model while the
@@ -8,9 +8,11 @@ dataset or feed still violates the gate.
 Definitions:
 - active markets: live Gamma current/future listing compared with the latest
   snapshot by market id and token ids; requires ``--live-gamma`` for a pass.
-- live book gap: per-token WSS L2 delta gaps over the last 24 hours,
-  restricted to quote-active tokens and requiring full coverage; the per-token
-  maximum is informational. A separate global WSS gap is informational.
+- live book gap: per-token WSS snapshot cadence over the last 24 hours,
+  restricted to quote-active tokens and requiring full coverage; a snapshot is
+  only written when the book changed and at most once per collector interval,
+  so the gap threshold is two intervals plus slack, and the per-token maximum
+  is informational. A separate global WSS gap is informational.
 - quote gap: top-of-book quote event gaps over the last 24 hours.
 - METAR freshness: point-in-time age of each station's latest AWC report,
   sampled once per minute; a report is visible only after its ``fetched_at``.
@@ -77,6 +79,13 @@ METAR_FRESHNESS_S = METAR_REPORT_CADENCE_S + METAR_PUBLICATION_TOLERANCE_S
 CLOB_BOOK_LIMIT_10S = 1_500
 GAMMA_EVENTS_LIMIT_10S = 500
 MAX_LIMIT_FRACTION = 0.5
+# The collector stores at most one full-book snapshot per token per interval and
+# only when the book changed, so consecutive snapshots are normally one
+# interval apart. Slack covers batching jitter and a quiet book that changes
+# just after a write.
+WSS_SNAPSHOT_INTERVAL_S = 60.0
+WSS_SNAPSHOT_SLACK_S = 30.0
+WSS_SNAPSHOT_GAP_S = 2 * WSS_SNAPSHOT_INTERVAL_S + WSS_SNAPSHOT_SLACK_S
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +266,7 @@ def _wss_book_gap(store: PostgresStore, *, now: datetime, hours: float) -> GateC
         SELECT token_id, received_at
         FROM wss_book_updates
         WHERE received_at >= %s AND received_at <= %s
+          AND is_snapshot IS TRUE
           AND token_id = ANY(%s)
         ORDER BY token_id, received_at
         """,
@@ -273,13 +283,18 @@ def _wss_book_gap(store: PostgresStore, *, now: datetime, hours: float) -> GateC
     for timestamps in by_token.values():
         all_gaps.extend(gaps(timestamps, warmup_minutes=5.0))
     stats = summary(all_gaps)
-    passed = bool(stats["n_gaps"]) and stats["p95_s"] < 5.0 and coverage == 1.0
+    passed = (
+        bool(stats["n_gaps"])
+        and stats["p95_s"] < WSS_SNAPSHOT_GAP_S
+        and coverage == 1.0
+    )
     return GateCheck(
         "live_book_gap",
         "pass" if passed else "fail",
         (
-            f"p95={stats['p95_s']:.2f}s max={stats['max_s']:.2f}s "
-            f"(max informational) coverage={len(covered)}/{len(quote_tokens)} "
+            f"snapshot cadence p95={stats['p95_s']:.2f}s "
+            f"max={stats['max_s']:.2f}s (max informational) "
+            f"gate={WSS_SNAPSHOT_GAP_S:.0f}s coverage={len(covered)}/{len(quote_tokens)} "
             f"over {stats['n_gaps']} gaps"
         ),
         {
@@ -289,6 +304,8 @@ def _wss_book_gap(store: PostgresStore, *, now: datetime, hours: float) -> GateC
             "quote_tokens": len(quote_tokens),
             "coverage": coverage,
             "rows": len(rows),
+            "snapshot_interval_s": WSS_SNAPSHOT_INTERVAL_S,
+            "snapshot_gap_s": WSS_SNAPSHOT_GAP_S,
             "max_informational": True,
         },
     )
