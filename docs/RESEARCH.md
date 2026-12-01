@@ -206,6 +206,8 @@ The official FAQ:
 
 ## 3. NautilusTrader
 
+> **Note (2026-12-01):** this section is the 2026-11-10 research record. `nautilus_trader` was removed as a dependency in task `drop-nautilus-lean-storage`; the feed now uses Polymarket's own market WebSocket directly and the fill engine is in-repo (see `docs/ARCHITECTURE.md` §8).
+
 ### 3.1 Versions
 
 | Version | Status | Date | Notes |
@@ -373,7 +375,7 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 
 1. `SettlementSpec` per venue/station/date; versioned and tested parser.
 2. Model separate from the engine; predictions as a data contract.
-3. Thin strategy; separate risk manager; Nautilus execution client.
+3. Thin strategy; separate risk manager; in-repo execution/fill engine (NautilusTrader was the original candidate).
 4. Fees and microstructure at the center; net edge, not gross probability.
 5. Point-in-time backtest; without historical L2, be conservative and document it. Train the weather model with METAR/CLI (independent of the venue), not only with Polymarket prices.
 6. Self-learning with gates; do not promote on a single metric.

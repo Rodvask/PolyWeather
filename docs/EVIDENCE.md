@@ -3,6 +3,13 @@
 > Updated 2026-11-13. These are research measurements, not a claim of live edge.
 > The summary and interpretation live in the [README](../README.md); the
 > underlying APIs, rules and sources live in [RESEARCH.md](RESEARCH.md).
+>
+> **Note (2026-12-01):** the NautilusTrader dependency and its scripts
+> (`smoke_nautilus.py`, `paper_order_smoke.py`, `smoke_wss.py`) were removed in
+> task `drop-nautilus-lean-storage`. The market feed now uses Polymarket's own
+> market WebSocket and the fill/settlement harness is in-repo, so entries that
+> name those scripts are dated evidence of the runs made at the time, not the
+> current tooling.
 
 ## Verified facts (updated 2026-11-13)
 

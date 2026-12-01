@@ -1,6 +1,6 @@
 # PolyWeather
 
-A paper-trading research bot for Polymarket daily temperature markets, built on NautilusTrader.
+A paper-trading research bot for Polymarket daily temperature markets, built in Python on Postgres.
 
 PolyWeather collects weather forecasts, airport observations, market order books and
 settlement labels. It turns them into per-bracket probabilities, compares those
@@ -16,7 +16,7 @@ It does not place live orders.
 | **Market** | Daily highest/lowest temperature brackets |
 | **Stations** | KLAX, KHOU, KDEN, KSEA, KMIA (KBKF appears in historical Denver data) |
 | **Mode** | Paper/shadow only; live execution is not enabled |
-| **Stack** | Python 3.13-3.14, Postgres 16, NautilusTrader `2.0.0rc9` |
+| **Stack** | Python 3.13-3.14, Postgres 16, Polymarket CLOB WebSocket, in-repo fill engine |
 | **Status** | End-to-end research system; no proven live edge yet |
 
 ## Quick start
@@ -163,7 +163,7 @@ human-gated commands. The automation target runs paper/shadow only.
 - [Master plan](docs/PLAN.md): decisions, model, self-learning, risk and success criteria.
 - [Research](docs/RESEARCH.md): primary sources, APIs, settlement rules and market evidence.
 - [Evidence](docs/EVIDENCE.md): measured results behind the README summary.
-- [Architecture](docs/ARCHITECTURE.md): components, data contracts and Nautilus integration.
+- [Architecture](docs/ARCHITECTURE.md): components, data contracts and the fill/settlement model.
 - [Model Card](docs/MODEL_CARD.md): assumptions, features, metrics and change rules.
 - [Roadmap](docs/ROADMAP.md): phases, tasks and acceptance gates.
 - [Forward lock](docs/FORWARD_LOCK.md): versions, SHAs and the reserved holdout.
