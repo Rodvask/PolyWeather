@@ -1,8 +1,8 @@
-"""Reconcile persisted paper fills against the Nautilus L2 matching engine.
+"""Reconcile persisted paper fills against the in-repo L2 matching engine.
 
 For each stored ``shadow_decisions`` BUY, load the exact L2 book at
 ``book_observed_at``, rebuild the plan limit from ``probability_lcb`` and the
-venue tick, and replay the same quantity through Nautilus. This measures the
+venue tick, and replay the same quantity through the fill engine. This measures the
 fill-model error that the paper path cannot see: depth walking, per-level fees,
 and engine rounding.
 
@@ -21,7 +21,7 @@ from datetime import datetime
 from decimal import ROUND_FLOOR, Decimal
 
 from polyweather.data.clob import OrderBook
-from polyweather.execution.nautilus_backtest import (
+from polyweather.execution.fill_engine import (
     BookSnapshot,
     Level,
     run_l2_entry_backtest,

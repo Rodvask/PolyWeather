@@ -1,4 +1,4 @@
-"""Replay persisted L2 book snapshots through the Nautilus entry harness.
+"""Replay persisted L2 book snapshots through the in-repo entry harness.
 
 Example:
     .venv/bin/python scripts/replay_l2_nautilus.py \
@@ -12,7 +12,7 @@ book reset; the order is one IOC at the first snapshot at/after ``--entry-at``
 paper fill for the same token and, unless ``--entry-at`` is given, aligns the
 replay entry to that decision's ``book_observed_at`` so both sides use the same
 book. This makes capacity and fee assumptions directly comparable to
-Nautilus's matching engine.
+the in-repo matcher.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from polyweather.data.clob import OrderBook
-from polyweather.execution.nautilus_backtest import (
+from polyweather.execution.fill_engine import (
     BookSnapshot,
     Level,
     run_l2_entry_backtest,
