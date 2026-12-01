@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -171,8 +173,19 @@ def _args(*, seconds: float) -> argparse.Namespace:
         seconds=seconds,
         snapshot_seconds=60.0,
         quote_seconds=10.0,
+        rediscover_minutes=60.0,
         dry_run=False,
     )
+
+
+async def _wait_until(predicate: Callable[[], bool], *, timeout: float = 2.0) -> None:
+    """Await ``predicate`` without a fixed sleep, failing the test on timeout."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        if loop.time() >= deadline:
+            raise AssertionError("condition not met before the test deadline")
+        await asyncio.sleep(0.005)
 
 
 class _Recorder:
@@ -455,6 +468,33 @@ def test_cli_rejects_non_positive_quote_seconds(
     assert "--quote-seconds must be positive" in capsys.readouterr().err
 
 
+def test_cli_default_rediscover_minutes_is_hourly(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, float] = {}
+
+    async def fake_run(args: argparse.Namespace) -> int:
+        seen["minutes"] = args.rediscover_minutes
+        return 0
+
+    monkeypatch.setattr(collect_wss, "run", fake_run)
+    monkeypatch.setattr("sys.argv", ["collect_wss.py"])
+
+    assert collect_wss.main() == 0
+    assert seen["minutes"] == 60.0
+
+
+def test_cli_rejects_non_positive_rediscover_minutes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("sys.argv", ["collect_wss.py", "--rediscover-minutes", "0"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        collect_wss.main()
+
+    assert excinfo.value.code == 2
+    assert "--rediscover-minutes must be positive" in capsys.readouterr().err
+
+
 def test_deeper_level_change_does_not_emit_quote_but_marks_book() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
@@ -579,6 +619,178 @@ def test_failed_message_drops_the_half_applied_book_until_next_snapshot() -> Non
     assert len(recorder.book_updates) == 1
     cache.handle(_book_message(), received_at=T0 + timedelta(seconds=90))
     assert len(recorder.book_updates) == 2
+
+
+# --- timer flush and handler failures ---------------------------------------
+
+
+def test_timer_flush_stores_a_quiet_tokens_pending_quote_with_its_venue_time() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+
+    changed_at = T0 + timedelta(seconds=2)
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int(changed_at.timestamp() * 1000)),
+        ),
+        received_at=changed_at,
+    )
+    assert len(recorder.quotes) == 1
+
+    # Inside the quote interval the pending top stays pending.
+    assert cache.flush_pending(now=T0 + timedelta(seconds=5)) == 0
+    assert len(recorder.quotes) == 1
+
+    # No message arrives for the token; the timer flush stores the state.
+    quiet_at = T0 + timedelta(seconds=12)
+    assert cache.flush_pending(now=quiet_at) == 1
+
+    assert len(recorder.quotes) == 2
+    quote = recorder.quotes[1]
+    assert (quote.bid_price, quote.bid_size) == (Decimal("0.10"), Decimal("5"))
+    assert quote.observed_at == changed_at
+    assert quote.received_at == quiet_at
+
+    # The stored state is no longer pending.
+    assert cache.flush_pending(now=T0 + timedelta(seconds=40)) == 0
+    assert len(recorder.quotes) == 2
+
+
+def test_timer_flush_stores_a_pending_snapshot_with_its_venue_time() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+
+    changed_at = T0 + timedelta(seconds=30)
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int(changed_at.timestamp() * 1000)),
+        ),
+        received_at=changed_at,
+    )
+    assert len(recorder.book_updates) == 1
+
+    quiet_at = T0 + timedelta(seconds=61)
+    assert cache.flush_pending(now=quiet_at) == 1
+
+    assert len(recorder.book_updates) == 2
+    snapshot = recorder.book_updates[1]
+    assert snapshot.is_snapshot is True
+    assert snapshot.observed_at == changed_at
+    assert snapshot.received_at == quiet_at
+    assert ("BUY", "0.10", "5") in [
+        (level.side, level.price, level.size) for level in snapshot.levels
+    ]
+
+    assert cache.flush_pending(now=T0 + timedelta(seconds=200)) == 0
+    assert len(recorder.book_updates) == 2
+
+
+def test_timer_flush_writes_nothing_without_pending_state() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+
+    assert cache.flush_pending(now=T0) == 0
+
+    cache.handle(_book_message(), received_at=T0)
+
+    assert cache.flush_pending(now=T0 + timedelta(seconds=120)) == 0
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 1
+
+
+def test_periodic_flush_task_stores_a_quiet_tokens_pending_state() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder, quote_seconds=0.02)
+    cache.handle(_book_message(), received_at=T0)
+    changed_at = T0 + timedelta(seconds=1)
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int(changed_at.timestamp() * 1000)),
+        ),
+        received_at=T0,
+    )
+    assert len(recorder.quotes) == 1
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(collect_wss._flush_periodically(cache, stop, interval=0.01))
+        try:
+            await _wait_until(lambda: len(recorder.quotes) == 2)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    asyncio.run(scenario())
+
+    quote = recorder.quotes[1]
+    assert (quote.bid_price, quote.bid_size) == (Decimal("0.10"), Decimal("5"))
+    assert quote.observed_at == changed_at
+
+
+def test_non_tick_error_keeps_the_book_and_counts_the_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        cache.handle(
+            {
+                "event_type": "price_change",
+                "timestamp": str(int((T0 + timedelta(seconds=1)).timestamp() * 1000)),
+                "price_changes": "oops",
+            },
+            received_at=T0 + timedelta(seconds=1),
+        )
+
+    assert cache.handler_errors == {"price_change": 1}
+    assert "failed to process market event price_change" in caplog.text
+
+    # The book is kept: a price change still applies without a fresh snapshot.
+    later = T0 + timedelta(seconds=11)
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int(later.timestamp() * 1000)),
+        ),
+        received_at=later,
+    )
+
+    assert len(recorder.quotes) == 2
+    quote = recorder.quotes[1]
+    assert (quote.bid_price, quote.bid_size) == (Decimal("0.10"), Decimal("5"))
+    assert quote.ask_price == Decimal("0.98")
+
+
+def test_tick_error_resets_the_book_without_counting_a_handler_failure() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+
+    cache.handle(
+        _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
+        received_at=T0 + timedelta(seconds=1),
+    )
+
+    assert cache.handler_errors == {}
+
+    # The reset book no longer accepts price changes; only a new book recovers it.
+    cache.handle(
+        _price_change(price="0.10", size="5"),
+        received_at=T0 + timedelta(seconds=20),
+    )
+
+    assert len(recorder.quotes) == 1
 
 
 def test_unsupported_events_and_unknown_tokens_are_ignored() -> None:
@@ -772,6 +984,7 @@ def test_run_rediscovers_and_resubscribes_after_a_dropped_stream(
         cache: object,
         token_ids: list[str],
         stop: object,
+        **_: object,
     ) -> None:
         del url, cache, stop
         events.append(("stream", tuple(token_ids)))
@@ -814,6 +1027,7 @@ def test_deadline_shutdown_is_not_reported_as_a_venue_close(
         cache: object,
         token_ids: list[str],
         stop: asyncio.Event,
+        **_: object,
     ) -> None:
         del url, cache, token_ids
         await stop.wait()
@@ -851,6 +1065,7 @@ def test_venue_close_is_still_reported(
         cache: object,
         token_ids: list[str],
         stop: asyncio.Event,
+        **_: object,
     ) -> None:
         del url, cache, token_ids, stop
 
@@ -895,6 +1110,7 @@ def test_discovery_failure_keeps_the_last_known_subscription_set(
         cache: object,
         token_ids: list[str],
         stop: asyncio.Event,
+        **_: object,
     ) -> None:
         del url, cache
         streams.append(tuple(token_ids))
@@ -955,6 +1171,404 @@ def test_stop_interrupts_a_slow_discovery(monkeypatch: pytest.MonkeyPatch) -> No
 
     assert time.monotonic() - started < 1
     assert len(attempts) == 1
+
+
+def test_run_passes_the_rediscovery_interval_to_the_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, float] = {}
+
+    async def fake_discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
+        return (
+            ["slug"],
+            {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+            {"yes-token": "market-1"},
+        )
+
+    async def fake_stream(
+        url: str,
+        cache: object,
+        token_ids: list[str],
+        stop: asyncio.Event,
+        *,
+        rediscover_seconds: float,
+    ) -> None:
+        del url, cache, token_ids
+        seen["rediscover_seconds"] = rediscover_seconds
+        await stop.wait()
+
+    monkeypatch.setattr(collect_wss, "TickWriter", _SilentWriter)
+    monkeypatch.setattr(collect_wss, "_discover", fake_discover)
+    monkeypatch.setattr(collect_wss, "_stream_until", fake_stream)
+    args = _args(seconds=0.05)
+    args.rediscover_minutes = 1.0
+
+    assert asyncio.run(collect_wss.run(args)) == 0
+
+    assert seen["rediscover_seconds"] == 60.0
+
+
+def test_run_flushes_pending_state_at_clean_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    quotes: list[QuoteTickRecord] = []
+    snapshots: list[WssBookUpdateRecord] = []
+
+    class _Writer:
+        def __init__(self, dsn: str, **kwargs: object) -> None:
+            del dsn, kwargs
+
+        def enqueue_quote(self, record: QuoteTickRecord) -> None:
+            quotes.append(record)
+
+        def enqueue_trade(self, record: TradeTickRecord) -> None:
+            del record
+
+        def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
+            snapshots.append(record)
+
+        def close(self) -> None:
+            return None
+
+    async def fake_discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
+        return (
+            ["slug"],
+            {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+            {"yes-token": "market-1"},
+        )
+
+    changed_at = T0 + timedelta(seconds=1)
+
+    async def fake_stream(
+        url: str,
+        cache: collect_wss.BookCache,
+        token_ids: list[str],
+        stop: asyncio.Event,
+        **_: object,
+    ) -> None:
+        del url, token_ids
+        cache.handle(_book_message(), received_at=T0)
+        # Inside the quote interval: nothing is stored while the collector runs.
+        cache.handle(
+            _price_change(
+                price="0.10",
+                size="5",
+                timestamp=str(int(changed_at.timestamp() * 1000)),
+            ),
+            received_at=changed_at,
+        )
+        await stop.wait()
+
+    monkeypatch.setattr(collect_wss, "TickWriter", _Writer)
+    monkeypatch.setattr(collect_wss, "_discover", fake_discover)
+    monkeypatch.setattr(collect_wss, "_stream_until", fake_stream)
+
+    assert asyncio.run(collect_wss.run(_args(seconds=0.05))) == 0
+
+    assert len(quotes) == 2
+    assert (quotes[1].bid_price, quotes[1].bid_size) == (Decimal("0.10"), Decimal("5"))
+    assert quotes[1].observed_at == changed_at
+    # The pending book change is stored at shutdown too, at its venue time.
+    assert len(snapshots) == 2
+    assert snapshots[1].observed_at == changed_at
+    assert ("BUY", "0.10", "5") in [
+        (level.side, level.price, level.size) for level in snapshots[1].levels
+    ]
+
+
+class _FakeSocket:
+    """Stand-in for an open market connection that records sent frames."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def send(self, frame: str) -> None:
+        self.sent.append(frame)
+
+
+def test_rediscovery_updates_the_live_subscription_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+    socket = _FakeSocket()
+    answers: list[tuple[list[str], dict[str, str], dict[str, str | None]]] = [
+        (
+            ["slug"],
+            {
+                "0xmarket-yes-token.POLYMARKET": "yes-token",
+                "0xmarket2-no-token.POLYMARKET": "no-token",
+            },
+            {"yes-token": "market-1", "no-token": "market-2"},
+        ),
+        (
+            ["slug"],
+            {"0xmarket2-no-token.POLYMARKET": "no-token"},
+            {"no-token": "market-2"},
+        ),
+    ]
+    calls: list[int] = []
+
+    async def fake_discover_until_stopped(
+        stop: asyncio.Event,
+    ) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+        del stop
+        index = min(len(calls), len(answers) - 1)
+        calls.append(index)
+        return answers[index]
+
+    monkeypatch.setattr(collect_wss, "_discover_until_stopped", fake_discover_until_stopped)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._rediscover_into_socket(
+                socket,
+                cache,
+                ["yes-token"],
+                stop,
+                interval=0.01,
+            )
+        )
+        try:
+            # The first update adds the new token and keeps the open one.
+            await _wait_until(lambda: len(socket.sent) >= 1)
+            # The existing book survived the update.
+            cache.handle(
+                _price_change(
+                    price="0.10",
+                    size="5",
+                    timestamp=str(int((T0 + timedelta(seconds=30)).timestamp() * 1000)),
+                ),
+                received_at=T0 + timedelta(seconds=30),
+            )
+            # The added token is tracked.
+            cache.handle(
+                _book_message() | {"asset_id": "no-token"},
+                received_at=T0 + timedelta(seconds=30),
+            )
+            # The second update drops the rolled-over token.
+            await _wait_until(lambda: len(socket.sent) >= 2)
+            cache.handle(
+                _book_message(timestamp=str(int((T0 + timedelta(seconds=60)).timestamp() * 1000))),
+                received_at=T0 + timedelta(seconds=60),
+            )
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    asyncio.run(scenario())
+
+    assert [json.loads(frame) for frame in socket.sent] == [
+        {"assets_ids": ["no-token"], "operation": "subscribe"},
+        {"assets_ids": ["yes-token"], "operation": "unsubscribe"},
+    ]
+
+    # The existing book survived the subscription update.
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int((T0 + timedelta(seconds=30)).timestamp() * 1000)),
+        ),
+        received_at=T0 + timedelta(seconds=30),
+    )
+    # The added token is tracked, the removed token is not.
+    cache.handle(
+        _book_message() | {"asset_id": "no-token"},
+        received_at=T0 + timedelta(seconds=30),
+    )
+    cache.handle(
+        _book_message(timestamp=str(int((T0 + timedelta(seconds=60)).timestamp() * 1000))),
+        received_at=T0 + timedelta(seconds=60),
+    )
+
+    assert [quote.token_id for quote in recorder.quotes] == [
+        "yes-token",
+        "yes-token",
+        "no-token",
+    ]
+    assert recorder.quotes[1].bid_price == Decimal("0.10")
+
+
+def test_rediscovery_with_an_unchanged_token_set_sends_no_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    socket = _FakeSocket()
+    calls: list[int] = []
+
+    async def fake_discover_until_stopped(
+        stop: asyncio.Event,
+    ) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+        del stop
+        calls.append(1)
+        return (
+            ["slug"],
+            {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+            {"yes-token": "market-1"},
+        )
+
+    monkeypatch.setattr(collect_wss, "_discover_until_stopped", fake_discover_until_stopped)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._rediscover_into_socket(socket, cache, ["yes-token"], stop, interval=0.01)
+        )
+        try:
+            await _wait_until(lambda: len(calls) >= 2)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    asyncio.run(scenario())
+
+    assert socket.sent == []
+
+
+def test_rediscovery_failure_keeps_the_current_subscriptions(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+    socket = _FakeSocket()
+    calls: list[int] = []
+
+    async def fake_discover_until_stopped(
+        stop: asyncio.Event,
+    ) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+        del stop
+        calls.append(1)
+        raise ConnectionError("gamma unavailable")
+
+    monkeypatch.setattr(collect_wss, "_discover_until_stopped", fake_discover_until_stopped)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._rediscover_into_socket(socket, cache, ["yes-token"], stop, interval=0.01)
+        )
+        try:
+            await _wait_until(lambda: len(calls) >= 2)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    with caplog.at_level(logging.WARNING, logger="polyweather.wss"):
+        asyncio.run(scenario())
+
+    assert socket.sent == []
+    assert "periodic rediscovery failed" in caplog.text
+    # The kept subscription is still tracked: its book applies price changes.
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int((T0 + timedelta(seconds=30)).timestamp() * 1000)),
+        ),
+        received_at=T0 + timedelta(seconds=30),
+    )
+    assert len(recorder.quotes) == 2
+
+
+def test_rediscovery_keeps_subscriptions_when_no_markets_are_found(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    socket = _FakeSocket()
+    calls: list[int] = []
+
+    async def fake_discover_until_stopped(
+        stop: asyncio.Event,
+    ) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+        del stop
+        calls.append(1)
+        return ([], {}, {})
+
+    monkeypatch.setattr(collect_wss, "_discover_until_stopped", fake_discover_until_stopped)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._rediscover_into_socket(socket, cache, ["yes-token"], stop, interval=0.01)
+        )
+        try:
+            await _wait_until(lambda: len(calls) >= 1)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    with caplog.at_level(logging.WARNING, logger="polyweather.wss"):
+        asyncio.run(scenario())
+
+    assert socket.sent == []
+    assert "periodic rediscovery found no markets" in caplog.text
+
+
+def test_rediscovery_loop_stops_while_waiting_for_the_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    socket = _FakeSocket()
+    calls: list[int] = []
+
+    async def fake_discover_until_stopped(
+        stop: asyncio.Event,
+    ) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+        del stop
+        calls.append(1)
+        return (["slug"], {}, {})
+
+    monkeypatch.setattr(collect_wss, "_discover_until_stopped", fake_discover_until_stopped)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._rediscover_into_socket(socket, cache, ["yes-token"], stop, interval=60.0)
+        )
+        await asyncio.sleep(0.02)
+        stop.set()
+        await asyncio.wait_for(task, 1.0)
+
+    asyncio.run(scenario())
+
+    assert calls == []
+    assert socket.sent == []
+
+
+def test_rediscovery_returns_when_discovery_is_interrupted_by_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    socket = _FakeSocket()
+
+    async def fake_discover_until_stopped(
+        stop: asyncio.Event,
+    ) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+        del stop
+        return None
+
+    monkeypatch.setattr(collect_wss, "_discover_until_stopped", fake_discover_until_stopped)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._rediscover_into_socket(socket, cache, ["yes-token"], stop, interval=0.01)
+        )
+        await asyncio.wait_for(task, 1.0)
+
+    asyncio.run(scenario())
+
+    assert socket.sent == []
 
 
 class _FakeWebSocket:
