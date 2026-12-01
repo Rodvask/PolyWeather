@@ -101,6 +101,107 @@ def test_catalog_hash_ignores_volatile_fields_and_market_order() -> None:
 
 
 @pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
+def test_market_vintage_is_written_only_when_the_market_changed() -> None:
+    """A new event vintage must not re-insert markets that did not change."""
+    assert TEST_DSN is not None
+    suffix = uuid4().hex[:8]
+    event_id_value = f"event-dedupe-{suffix}"
+    market_id_value = f"market-dedupe-{suffix}"
+    yes_token = f"yes-dedupe-{suffix}"
+
+    def payload(*, title: str, tick_size: float, last_trade: float) -> dict[str, object]:
+        return {
+            "id": event_id_value,
+            "slug": f"highest-temperature-in-dedupe-{suffix}",
+            "title": title,
+            "active": True,
+            "closed": False,
+            "negRisk": True,
+            "markets": [
+                {
+                    "id": market_id_value,
+                    "question": "10C?",
+                    "groupItemTitle": "10°C",
+                    "slug": market_id_value,
+                    "conditionId": f"0x{suffix}",
+                    "clobTokenIds": f'["{yes_token}", "no-dedupe-{suffix}"]',
+                    "outcomes": '["Yes", "No"]',
+                    "outcomePrices": '["0.5", "0.5"]',
+                    "version": "v1",
+                    "orderMinSize": 5,
+                    "orderPriceMinTickSize": tick_size,
+                    "negRisk": True,
+                    "acceptingOrders": True,
+                    "closed": False,
+                    "lastTradePrice": last_trade,
+                },
+            ],
+        }
+
+    start = datetime(2026, 11, 10, 2, tzinfo=UTC)
+    with PostgresStore(TEST_DSN) as store:
+        try:
+            first = parse_gamma_event(payload(title="Test", tick_size=0.01, last_trade=0.5))
+            first_event = store.record_event(first, start)
+            first_market = store.record_market(first_event, first.markets[0])
+
+            # A new event vintage with an unchanged market (a volatile market
+            # field and the event title changed) reuses the market row.
+            second = parse_gamma_event(payload(title="Test v2", tick_size=0.01, last_trade=0.6))
+            second_event = store.record_event(second, start + timedelta(hours=1))
+            assert second_event != first_event
+            assert store.record_market(second_event, second.markets[0]) == first_market
+
+            # A changed stable projection writes one new row for the new vintage.
+            third = parse_gamma_event(payload(title="Test v3", tick_size=0.001, last_trade=0.6))
+            third_event = store.record_event(third, start + timedelta(hours=2))
+            third_market = store.record_market(third_event, third.markets[0])
+            assert third_market != first_market
+
+            rows = store.conn.execute(
+                """
+                SELECT snapshot_id, event_snapshot_id, tick_size
+                FROM market_snapshots
+                WHERE market_id = %s
+                ORDER BY snapshot_id
+                """,
+                (market_id_value,),
+            ).fetchall()
+            assert [(row[1], Decimal(row[2])) for row in rows] == [
+                (first_event, Decimal("0.01")),
+                (third_event, Decimal("0.001")),
+            ]
+
+            # The point-in-time readers still resolve the state of the moment.
+            book = OrderBook(
+                token_id=yes_token,
+                market=market_id_value,
+                bids=(BookLevel(price=Decimal("0.48"), size=Decimal("10")),),
+                asks=(BookLevel(price=Decimal("0.52"), size=Decimal("12")),),
+                tick_size=Decimal("0.01"),
+                min_order_size=Decimal("5"),
+                neg_risk=True,
+                timestamp="1",
+            )
+            assert store.record_book(market_id_value, start + timedelta(minutes=30), book)
+            before = store.latest_book(yes_token, as_of=start + timedelta(minutes=30))
+            assert before is not None
+            assert before[1].tick_size == Decimal("0.01")
+            assert store.record_book(market_id_value, start + timedelta(hours=2), book)
+            after = store.latest_book(yes_token, as_of=start + timedelta(hours=2))
+            assert after is not None
+            assert after[1].tick_size == Decimal("0.001")
+
+            # Event-level readers still see the newest vintage.
+            events = store.latest_events()
+            assert [event.raw["title"] for event in events if event.event_id == event_id_value] == [
+                "Test v3"
+            ]
+        finally:
+            store.conn.rollback()
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
 def test_event_market_and_book_are_point_in_time() -> None:
     event = parse_gamma_event(
         {

@@ -41,9 +41,24 @@ from polyweather.domain.shadow import (
     ShadowSettlement,
 )
 from polyweather.models.baseline import ForecastSample
-from polyweather.storage import catalog_metadata_hash, forecast_content_hash, payload_hash
+from polyweather.storage import (
+    MARKET_METADATA_FIELDS,
+    catalog_metadata_hash,
+    forecast_content_hash,
+    payload_hash,
+)
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations"
+
+
+def market_metadata_hash(market: GammaMarket) -> str:
+    """Return the hash of the stable market projection of a catalog vintage.
+
+    It uses the same field set as the event-level ``catalog_metadata_hash``, so
+    a new event vintage is created by exactly the market changes that also
+    create a new market row.
+    """
+    return payload_hash({field: market.raw.get(field) for field in MARKET_METADATA_FIELDS})
 
 
 def _database_unit(value: object) -> Unit:
@@ -139,7 +154,18 @@ class PostgresStore:
         return int(row[0])
 
     def record_market(self, event_snapshot_id: int, market: GammaMarket) -> int:
+        """Insert a market snapshot only when its stable projection changed.
+
+        Every new event vintage used to re-insert all of its markets, so
+        ``market_snapshots`` grew with markets x event changes. The newest row
+        of the same market is reused when the stable projection is unchanged; a
+        changed projection still writes a new row tied to
+        ``event_snapshot_id``, so the point-in-time readers that pick the newest
+        row at or before ``as_of`` keep returning the state that was current at
+        that time.
+        """
         market_id = market.market_id or market.slug or ""
+        metadata_hash = market_metadata_hash(market)
         tokens = market.token_ids
         row = self.conn.execute(
             """
@@ -147,11 +173,17 @@ class PostgresStore:
                 event_snapshot_id, market_id, event_slug, slug, condition_id, question,
                 label, version, market_protocol, token_yes, token_no, tick_size,
                 min_order_size, neg_risk, accepting_orders, closed, end_date,
-                resolution_source, raw
-            ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s
+                resolution_source, raw, metadata_hash
             )
+            SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                   %s, %s, %s, %s, %s
+            WHERE (
+                SELECT newest.metadata_hash
+                FROM market_snapshots newest
+                WHERE newest.market_id = %s
+                ORDER BY newest.snapshot_id DESC
+                LIMIT 1
+            ) IS DISTINCT FROM %s
             ON CONFLICT (event_snapshot_id, market_id) DO NOTHING
             RETURNING snapshot_id
             """,
@@ -175,15 +207,20 @@ class PostgresStore:
                 market.end_date,
                 market.resolution_source,
                 Jsonb(market.raw),
+                metadata_hash,
+                market_id,
+                metadata_hash,
             ),
         ).fetchone()
         if row is None:
             row = self.conn.execute(
                 """
                 SELECT snapshot_id FROM market_snapshots
-                WHERE event_snapshot_id = %s AND market_id = %s
+                WHERE market_id = %s
+                ORDER BY snapshot_id DESC
+                LIMIT 1
                 """,
-                (event_snapshot_id, market_id),
+                (market_id,),
             ).fetchone()
         if row is None:
             raise RuntimeError(f"market snapshot disappeared: {market_id}")
