@@ -1,4 +1,4 @@
-"""Replay real persisted CLOB quotes through the Nautilus entry harness.
+"""Replay real persisted CLOB quotes through the in-repo entry harness.
 
 Example:
     .venv/bin/python scripts/replay_quotes_nautilus.py \
@@ -17,7 +17,7 @@ import os
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from polyweather.execution.nautilus_backtest import run_entry_backtest
+from polyweather.execution.fill_engine import run_entry_backtest
 from polyweather.execution.replay import datetime_to_ns, quotes_from_ticks
 from polyweather.storage.postgres import PostgresStore
 

@@ -1,12 +1,12 @@
 # Architecture — PolyWeather
 
-> Contracts and design. The snippets are pseudocode/contracts, not final implementation; they are adapted to the exact API of `nautilus_trader==2.0.0rc9`.
+> Contracts and design. The snippets are pseudocode/contracts, not final implementation.
 
 ## 1. Principles
 
 1. **Point-in-time by design.** Every feature and prediction carries `as_of` and `source_timestamp`; the builder rejects future data.
 2. **A single `SettlementSpec`.** Backtest and production use the same parser and the same bracket definition.
-3. **Model/execution separation.** The model runs in a service; Nautilus executes. The interface is a prediction contract.
+3. **Model/execution separation.** The model runs in a service; the execution layer consumes a prediction contract.
 4. **Thin strategy.** The strategy does not train, does not parse rules, and does not download data; it consumes predictions and books.
 5. **Reproducibility.** Model version, rule hash, data snapshot, and parser version in every prediction/trade.
 6. **Safe degradation.** If a critical datum is missing, size is reduced or trading is paused; it is never "filled in" with a silent assumption.
@@ -30,7 +30,7 @@ flowchart TB
     LAKE[(Parquet)]
     REDIS[(Redis)]
     MODEL[Model service]
-    TRADER[Nautilus trader]
+    TRADER[Paper execution]
     EVAL[Evaluator]
     OBS[Prometheus/Grafana]
   end
@@ -64,7 +64,7 @@ flowchart TB
 |---|---|---|
 | `collector` | Discover events, backfill, WSS of books/trades, METAR, forecasts, CLI/HKO | Stateless + checkpoint in DB/Redis |
 | `model` | Features, inference, calibration, blend, publication of predictions | Stateless; artifacts in registry |
-| `trader` | Nautilus node, strategy, risk manager, execution | Stateful (positions in Nautilus/DB) |
+| `trader` | Strategy, risk manager, paper execution | Stateful (positions in DB) |
 | `evaluator` | Labels, metrics, drift, champion/challenger | Batch |
 | `ops` | Prometheus, Grafana, alerts | Stateless |
 | `postgres` | Relational data + time series | Stateful |
@@ -154,7 +154,7 @@ PolyWeather/
 │   │   ├── slugs.py           # canonical event slug build/parse
 │   │   ├── catalog.py         # event -> station/spec/ladder validation
 │   │   ├── labels.py          # daily settlement labels from METAR
-│   │   ├── instruments.py     # mapping Polymarket -> Nautilus
+│   │   ├── instruments.py     # venue market metadata -> domain
 │   │   └── money.py
 │   ├── data/
 │   │   ├── gamma.py
@@ -230,10 +230,7 @@ PolyWeather/
 │   ├── backfill.py
 │   ├── promote_model.py
 │   ├── smoke_polymarket.py
-│   ├── smoke_nautilus.py
-│   ├── paper_order_smoke.py
 │   ├── smoke_settlement.py
-│   ├── smoke_wss.py
 │   ├── sweep_settlements.py
 │   ├── market_metadata.py
 │   ├── spread_report.py
@@ -293,7 +290,7 @@ Migration `migrations/0001_core.sql` is applied on Postgres 16 and creates:
 - `event_snapshots`: append-only Gamma catalog. Logical key `(event_id, metadata_hash)`; `observed_at` marks the first time that stable projection was seen.
 - `market_snapshots`: brackets and metadata tied to an `event_snapshot_id`; `UNIQUE (event_snapshot_id, market_id)`.
 - `book_snapshots`: raw CLOB book (bids/asks), best bid/ask, sizes, and `observed_at`; `UNIQUE (market_id, token_id, observed_at)`.
-- `quote_ticks` / `trade_ticks` (migration 0013): top-of-book and forward trades from the native WSS, normalized from Nautilus `QuoteTick`/`TradeTick`. `quote_ticks` deduplicates by `(token_id, observed_at, bid_price, ask_price, bid_size, ask_size)`; `trade_ticks` by `(token_id, observed_at, price, size, aggressor_side)`. `observed_at` is `ts_event` (venue timestamp) and `received_at` is `ts_init` (local reception/processing). Raw top-of-book ticks are retained for **8 days** by `received_at` (`scripts/prune_quote_ticks.py`); older rows are discarded because no Parquet/Redis archive exists yet. Predictions, labels, book snapshots, `price_history` and aggregates are separate and preserved; `price_history` plus labels remain the long-term market record. `received_at-observed_at` **is not pure latency**: a snapshot may have an old event timestamp because the token did not change or because the adapter re-emitted state; that is why the archive uses both timestamps and the execution filter is applied downstream. There may be multiple rows with the same `(token_id, observed_at)` and different size/state; do not deduplicate by timestamp alone. These are not full L2 books: those remain in `book_snapshots` via REST.
+- `quote_ticks` / `trade_ticks` (migration 0013): top-of-book and forward trades from the direct Polymarket market WebSocket (`scripts/collect_wss.py`). `quote_ticks` deduplicates by `(token_id, observed_at, bid_price, ask_price, bid_size, ask_size)`; `trade_ticks` by `(token_id, observed_at, price, size, aggressor_side)`. `observed_at` is the venue event timestamp and `received_at` is the local reception time. Raw top-of-book ticks are retained for **8 days** by `received_at` (`scripts/prune_quote_ticks.py`); older rows are discarded because no Parquet/Redis archive exists yet. Predictions, labels, book snapshots, `price_history` and aggregates are separate and preserved; `price_history` plus labels remain the long-term market record. `received_at-observed_at` **is not pure latency**: the collector re-emits its last known state for a token that did not change, so an old event timestamp is not a delayed write; that is why the archive uses both timestamps and the execution filter is applied downstream. There may be multiple rows with the same `(token_id, observed_at)` and different size/state; do not deduplicate by timestamp alone. Full WSS L2 books live in `wss_book_updates` as periodic snapshots; `book_snapshots` keeps the REST `/book` polling path.
 - `price_history`: CLOB points (`token_id`, `market_id`, `observed_at`, `price`, `fidelity_min`, `source`); PK `(token_id, observed_at)`. The backfill uses `startTs`/`endTs` with `fidelity` and without `interval` to avoid `max` downsampling.
 - `data_api_trades` / `data_api_activity` (migration 0021): historical Data API v2 feeds. `row_hash` is a SHA-256 over identity fields only (`condition`, token, wallet, side, price, size, timestamp, transaction hash, outcome index for trades; plus activity type and USDC size for activity), so profile/title enrichment does not create a new row. `ON CONFLICT (row_hash) DO NOTHING` makes backfills idempotent. `observed_at` is the API's block timestamp with one-second resolution; `raw` preserves the full upstream row. The trade `side` is the wallet's side, not the WSS aggressor side, hence the separate tables. The feed exposes no per-fill id, so two rows with the same identity projection (including transaction hash, token, wallet, side, price, size and timestamp) collapse into one; this is the idempotency tradeoff.
 - `metar_reports`: METAR/SPECI from aviationweather with `observed_at_utc`, `report_type`, `raw`, temperature, dew point, and `is_correction`; append-only revision by report hash.
@@ -318,7 +315,7 @@ Migration `migrations/0001_core.sql` is applied on Postgres 16 and creates:
 - Timescale hypertables by `observed_at` in `metar_reports`, `forecast_values`, `quote_ticks`, `trade_ticks`, `book_snapshots` (pending; v0 uses regular Postgres).
 - Indexes by `(market_id, ts)` and `(station_id, ts)`.
 - The separate descending `(token_id, observed_at DESC)` indexes on `quote_ticks` and `wss_book_updates` were dropped (migration `0029`): the unique token/time keys already cover token-scoped ordered scans, and the duplicates consumed ~9 GB with negligible usage.
-- Monthly partitions are planned but not implemented. Raw L2 retention is **30 h** in v0 (`scripts/prune_wss_book_updates.py`, `polyweather-prune.timer` or the container scheduler), because the stream is ~10.5M rows/day and the metadata alone is ~1.5 GB per 4.45 h; the 12-month target is not feasible on the current disk. Raw top-of-book retention is **8 days** (`scripts/prune_quote_ticks.py`), because `quote_ticks` is ~1.6 GB/day and had no retention; the table reuses pruned space instead of growing without bound. Retention is by `received_at`, the same clock as `gate_g1` liveness. Raw rows are not a self-contained book: a replay must require a WSS snapshot and fail closed without one. REST snapshots are not used as an anchor because they are a separate polling path, not because price-level deltas would be inapplicable; the WSS snapshot is authoritative. Aggregates are permanent once built.
+- Monthly partitions are planned but not implemented. Raw WSS retention is **30 h** in v0 (`scripts/prune_wss_book_updates.py`, `polyweather-prune.timer` or the container scheduler): the collector stores one full-book snapshot per token per collector interval instead of one row per L2 delta, so the table grows with the token count rather than with book churn, and 30 h covers the 24 h G1 window with a 6 h margin. Raw top-of-book retention is **8 days** (`scripts/prune_quote_ticks.py`), because `quote_ticks` was ~1.6 GB/day before conflation and had no retention; per-token conflation to one row per `--quote-seconds` (default 10) bounds its rate, and the table reuses pruned space instead of growing without bound. Retention is by `received_at`, the same clock as `gate_g1` liveness. Raw rows are not a self-contained book: a replay must require a WSS snapshot and fail closed without one. REST snapshots are not used as an anchor because they are a separate polling path, not because price-level deltas would be inapplicable; the WSS snapshot is authoritative. Aggregates are permanent once built.
 - `predictions` partitioned by month; never updated, only inserted.
 
 ### 6.3 Parquet
@@ -514,137 +511,42 @@ class OrderPlan:
 
 `src/polyweather/execution/sizing.py` implements fractional Kelly: `kelly_fraction(p_lcb, c)` returns `max(0, (p-c)/(1-c))`, `SizingPolicy` carries bankroll, `λ`, multiplier, and cap, and `size_order()` uses the unit cost of the expected fill (average price + fee) to convert the wager `B·λ·f*·m_t` into shares. The preflight probes at the maximum allowed, computes the quantity, and **replans** to obtain fill/edge at that size; the gate then applies the absolute caps. Shadow keeps size fixed so that signal measurement does not change with bankroll. Connecting live positions/fills, per-region correlation, and multiplier calibration is still pending.
 
-## 8. NautilusTrader integration
+## 8. Execution, fills and backtest
 
-### 8.1 Configuration
+`nautilus_trader` was removed on 2026-12-01 (task `drop-nautilus-lean-storage`): the market-data path is a direct WebSocket collector and the fill/settlement harness is in-repo. The NautilusTrader-era measurements in `docs/EVIDENCE.md` and `docs/ROADMAP.md` remain as dated history.
 
-Intent pseudocode with the names verified in `2.0.0rc9`:
+### 8.1 Market data
 
-```python
-from nautilus_trader.adapters.polymarket import (
-    PolymarketDataClientConfig,
-    PolymarketDataClientFactory,
-    PolymarketExecutionClientConfig,
-    PolymarketExecutionClientFactory,
-    PolymarketInstrumentProviderConfig,
-)
-from nautilus_trader.config import TradingNodeConfig
-
-provider = PolymarketInstrumentProviderConfig(
-    event_slugs=[...],  # or load_all / market_slugs
-)
-config = TradingNodeConfig(
-    trader_id="POLYWEATHER-001",
-    cache=None,
-    data_clients={
-        "POLYMARKET": PolymarketDataClientConfig(instrument_config=provider),
-    },
-    exec_clients={
-        "POLYMARKET": PolymarketExecutionClientConfig(instrument_config=provider),
-    },
-)
-node = TradingNode(config=config)
-node.add_data_client_factory("POLYMARKET", PolymarketDataClientFactory)
-node.add_exec_client_factory("POLYMARKET", PolymarketExecutionClientFactory)
-node.build()
-```
-
-- Environment variables: `POLYMARKET_PK`, `POLYMARKET_API_KEY`, `POLYMARKET_API_SECRET`, `POLYMARKET_PASSPHRASE`, `POLYMARKET_BUILDER_API_KEY`, `POLYMARKET_BUILDER_SECRET`, `POLYMARKET_BUILDER_PASSPHRASE`. Verify exact names in the pinned version.
-- One live instance per process.
-- The instrument provider loads active markets; the strategy subscribes by `instrument_id`.
-- For an individual instrument without starting the node: `loader = await PolymarketDataLoader.from_market_slug(slug)`; `loader.instrument` is the `BinaryOption`.
+- `scripts/collect_wss.py` connects to `wss://ws-subscriptions-clob.polymarket.com/ws/market` with `websockets`; there is no data-client node. It subscribes the current and next event per city/kind, builds a local L2 book per token from `book`, `price_change` and `last_trade_price` messages, and a background writer batches three streams to Postgres: `quote_ticks` (top of book), `trade_ticks`, and at most one full-book `wss_book_updates` row (`is_snapshot=true`) per token per `--snapshot-seconds` (default 60) and only when the book changed. `quote_ticks` is conflated to at most one row per token per `--quote-seconds` (default 10): a top-of-book change inside the interval stays pending and is stored on the next message for that token, with `observed_at` set to the venue time of that latest state, and the first quote of a connection is stored immediately.
+- The connection reconnects with backoff and re-runs discovery before resubscribing, so the daily market roll keeps working. `data_health` keeps the `wss` heartbeat and the `wss_book` book source.
+- `wss_book_updates` is unique on `(token_id, observed_at, sequence)`; `sequence` is derived from the venue timestamp, so a re-sent snapshot is deduplicated by `ON CONFLICT DO NOTHING`. Legacy pre-2026-12 delta rows (`is_snapshot=false`) are still replayed on top of their anchor snapshot.
+- For the past without L2: build a synthetic top-of-book quote; the venue book is the only L2 source.
 
 ### 8.2 Instruments
 
-- `BinaryOption` with `venue=POLYMARKET`, `currency=pUSD` in the probe, `expiration_ns` and `activation_ns`.
-- Observed `instrument_id`: `{condition_id}-{token_id}.POLYMARKET`; do not confuse the YES/NO token with the market.
-- `price_precision=4`, `size_precision=6`, `price_increment=0.001`, `size_increment=0.000001` in the loaded London market; validate per instrument (there are 0.01 ticks).
-- **`expiration_ns` comes from Gamma `endDate`**: in London lowest 10-Nov, `expiration=2026-11-10T12:00Z`, before the local day ends (23:59Z) and before settlement (~03Z on the 11th). Do not use that expiration as a cutoff or as the real contract end. Gate 0 must decide whether to override the instrument, ignore the expiration for the strategy, or use its own instrument.
-- `min_quantity` of the `BinaryOption` was `None`; the real CLOB minimum is 5 shares. Do not trust the instrument for minimum sizing.
-- The `SettlementSpec` does not live in Nautilus; it lives in our domain and is associated by `market_id`.
-- `instrument.info` carries `market_version`, `event_id`, `token_id`, `condition_id`, `market_id`, `question_id`, `market_slug`; it is used to reconcile the catalog.
-- **Protocol V2:** rc9 loads V2 markets and sets `market_version=v2`; V2 instrument IDs use `{condition_id}-{selected_position_id}` and Gamma's `positionIds`, never the v2 `clobTokenIds`. Discovery, catalog, WSS/book collection and storage now dual-read v1/v2; unknown versions are rejected. A live V2 weather market loaded with `pUSD`, tick 0.01 and `market_version=v2`; its current CLOB book is empty, so v1 remains the only source of executable liquidity until Polymarket seeds V2. See `docs/RESEARCH.md`.
+- A market is identified by `{condition_id}-{token_id}`; the YES/NO token is not the market.
+- The tick is not uniform: `price_increment` is 0.001 in most markets and 0.01 in others, and the real CLOB minimum is **5 shares**, so both are read from the stored market metadata rather than assumed. The observed venue grid was `price_precision=4`, `size_precision=6`, `size_increment=0.000001`.
+- **Expiration comes from Gamma `endDate`**: in London lowest 10-Nov it is `2026-11-10T12:00Z`, before the local day ends (23:59Z) and before settlement (~03Z on the 11th). Never use it as a cutoff or as the real contract end.
+- The `SettlementSpec` lives in our domain and is associated by `market_id`.
+- **Protocol V2:** V2 is identified by Gamma's `positionIds` and a `polyv2-...` slug, never the v2 `clobTokenIds`. Discovery, catalog, WSS/book collection and storage dual-read v1/v2; unknown versions are rejected. V2 books are still empty, so v1 remains the only source of executable liquidity until Polymarket seeds V2. See `docs/RESEARCH.md`.
 
-### 8.3 Data
+### 8.3 Fee model
 
-- The adapter delivers L2 deltas, quotes, and trades. For research, persist the deltas and rebuild snapshots.
-- For the past without L2: build synthetic `QuoteTick`s from `mid ± spread_model/2`; use `TradeTick` when available.
-- For predictions: precompute and publish to Redis; the strategy reads them in `on_timer` (e.g., every 5 s) or in a custom data handler. Avoid network polling inside `on_timer`; local cache only.
-- If custom data is used in Nautilus, define stable types and serialization; do not break the backtest.
+The taker fee is the documented `fee = 0.05 · shares · p · (1-p)` in pUSD, charged per fill level by `src/polyweather/models/economics.py:paper_fill_asks`. The paper path and the fill engine both call that helper, so they cannot drift; at 0/1 settlement the formula is zero, matching redemption. `tests/test_fee_engine.py` pins it: `p=0.5`, `qty=100` → **1.25 pUSD**; `p=0.1`, `qty=100` → 0.45 pUSD. A result of 6.25 for the first case would correspond to a 0.25 rate, not the documented 0.05; do not adjust the model to that value. Gamma returned empty `fees` in the probe and CLOB `maker_base_fee`/`taker_base_fee` (1000 in London) is unconfirmed, so a real fill and reconciliation remain pending.
 
-### 8.4 Fee model
+### 8.4 Backtest
 
-`2.0.0rc9` exports `nautilus_trader.adapters.polymarket.PolymarketFeeModel` with `get_commission(order, fill_quantity, fill_px, instrument)`. The native fee model is used, not a Python copy:
+`src/polyweather/execution/fill_engine.py` (`run_entry_backtest`, `run_l2_entry_backtest`, `run_plan_backtest`) is the in-repo matcher: a single BUY IOC, the taker fee above, and a cash ledger. `Quote` and `BookSnapshot` are explicit Decimal inputs with integer nanoseconds; quotes must be uncrossed with positive sizes and prices stay in `[0, 1]`. The order is evaluated only at the first quote or snapshot at or after `entry_ts_ns`, because it is a single point-in-time paper decision rather than a resting order. `run_entry_backtest` matches up to the top-of-book ask size. `run_l2_entry_backtest` treats each snapshot as a complete book reset and walks its ask levels in ascending price order, capped by the limit; the shared `paper_fill_asks` owns the walk and the per-level fee. The `run_plan_backtest` wrapper uses the shared `OrderPlan` limit and quantity without trimming. Passing `settlement_price` (0/1) closes the position at that price and `account_pnl` comes from the cash ledger, including the entry commission.
 
-```python
-from nautilus_trader.adapters.polymarket import PolymarketFeeModel
+The CLI keeps the historical `*_nautilus` names: `scripts/backtest_nautilus.py`, `scripts/replay_quotes_nautilus.py` and `scripts/replay_l2_nautilus.py` all run the in-repo engine, and `benchmark_closed.py --nautilus` is an alias of `--fill-engine`. `execution/replay.py` + `scripts/replay_quotes_nautilus.py` build the L1 series from real `quote_ticks` (`quote_window` deduplicates by timestamp and discards rows without price/size, crossings and non-positive sizes); with top-of-book only, the fill is limited to the top size. `PostgresStore.book_window` + `scripts/replay_l2_nautilus.py` feed L2 snapshots from `book_snapshots`. `scripts/reconcile_shadow_l2.py` replays shadow BUY decisions through the same engine.
 
-fee_model = PolymarketFeeModel()
-commission = fee_model.get_commission(order, fill_quantity, fill_px, instrument)
-```
+Pinned in `tests/test_fill_engine.py` and `tests/test_fee_engine.py`: buy 10 @0.50 → fee 0.125, settlement 1 → +4.875, settlement 0 → −5.125. This is a fill/fee/settlement check and a building block, **not a multi-event historical backtest**: quotes and books are caller input and there is no latency, slippage or maker fill.
 
-Caveat: Gamma returned empty `fees` in the probe; CLOB exposes `maker_base_fee`/`taker_base_fee` (1000 in London) but the semantics are unconfirmed. Gate 0 must validate the native fee against a real fill and reconcile. Theoretical tests with the documented formula `fee = 0.05 · shares · p · (1-p)`: `p=0.5`, `qty=100` → **1.25 pUSD**; `p=0.1`, `qty=100` → 0.45 pUSD. A result of 6.25 for the first case would correspond to a 0.25 rate, not the documented 0.05; do not adjust the model to that value. `tests/test_nautilus_fee.py` validates `PolymarketFeeModel` offline with a taker order (Submitted→Accepted→Filled) and Gamma `fee_schedule`; the real fill is still pending.
+The earlier NautilusTrader harness was measured on `2.0.0rc8` and `2.0.0rc9`: settlement through `InstrumentClose(CONTRACT_EXPIRED)`, a 100-share shadow BUY at 100 @ 0.10344 matching the paper fill, and 7/7 reconciled BUYs with a maximum P&L delta of 0.0000330645 pUSD. Those measurements stay in `docs/EVIDENCE.md` and `docs/ROADMAP.md` as dated history; the harness, the Nautilus smokes and `tests/test_nautilus_backtest.py`/`tests/test_nautilus_fee.py` were removed with the dependency. Pending: historical L2, latency/slippage, maker fill, and promotion of the replay to a strategy backtest.
 
-### 8.5 Backtest
+### 8.5 Strategy
 
-Current contract: `src/polyweather/execution/nautilus_backtest.py` (`run_entry_backtest`, `run_l2_entry_backtest`, `run_plan_backtest`) wraps a single BUY IOC in `BacktestEngine`; the `OrderPlan` wrapper uses the shared intent's limit and quantity without trimming. `Quotes` and `BookSnapshot` are explicit inputs (Decimal, nanoseconds); the instrument is a `BinaryOption` with tick 0.001, size 0.000001, `pUSD`, and Gamma `info.fee_schedule`. `execution/replay.py` + `scripts/replay_quotes_nautilus.py` build the L1 series from real `quote_ticks` (`quote_window` deduplicates by timestamp and discards rows without price/size); since there is only top-of-book, the fill is limited to the top size. For L2, `run_l2_entry_backtest` converts each `BookSnapshot` into an `OrderBookDeltas` with clear + sorted levels (bids descending, asks ascending), uses `book_type=L2_MBP`, and lets the matching engine walk depth; `PostgresStore.book_window` + `scripts/replay_l2_nautilus.py` feed it from `book_snapshots`.
-
-```python
-from nautilus_trader.adapters.polymarket import PolymarketFeeModel
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.model import (
-    AccountType, BinaryOption, BookType, Currency, InstrumentClose,
-    InstrumentCloseType, Money, OmsType, Venue,
-)
-
-engine = BacktestEngine(config=BacktestEngineConfig(trader_id="POLY-BACKTEST-001"))
-engine.add_venue(
-    venue=Venue("POLYMARKET"),
-    oms_type=OmsType.NETTING,
-    account_type=AccountType.CASH,
-    base_currency=Currency.from_str("pUSD"),
-    starting_balances=[Money(1000, Currency.from_str("pUSD"))],
-    book_type=BookType.L1_MBP,          # L2: BookType.L2_MBP with OrderBookDeltas
-    fee_model=PolymarketFeeModel(),      # required, even if the fee is zero
-)
-engine.add_instrument(instrument)
-engine.add_strategy(strategy)
-engine.add_data([*quotes, InstrumentClose(...)])  # close only if there is settlement
-engine.run(start=..., end=...)
-```
-
-Findings originally verified with `2.0.0rc8`; re-verified with `2.0.0rc9` (full test suite plus v1/v2 loader smokes):
-
-- The engine **does settle**: an `InstrumentClose` with `close_type=CONTRACT_EXPIRED` triggers a reduce-only SELL expiration order and closes the position. There is no need to simulate a manual SELL; with `close_price` 0/1 the fee is zero (`p·(1-p)=0`), consistent with redemption.
-- Portfolio P&L includes the entry commission: 10 shares @0.50 with fee 0.125 and settlement 1.0 leaves 1004.875 pUSD (`+4.875`); settlement 0 leaves 994.875 (`−5.125`). `account_pnl` is derived from `account.balance_total(pUSD)`.
-- `bypass_logging=True` alone does not silence the engine's INFO logs in this RC; the harness uses `LoggerConfig(stdout_level=ERROR, bypass_logging=True, print_config=False)`.
-- `InstrumentClose` is not the UMA event; the caller must resolve the outcome first (CLI/METAR/UMA).
-- **Paper lifecycle:** `scripts/paper_order_smoke.py` runs the same instrument through the live Polymarket data client and a Nautilus `SandboxExecutionClient` (`liquidity_consumption=True`) with `PolymarketFeeModel`. It requires both a quote and an L2 book snapshot before submitting, because the sandbox matches against Nautilus book events and a quote-only paper order cancels. On 2026-11-13 it filled 5 @ 0.0100 with commission 0.002470 pUSD; the script prefers v2 but fell back to v1 because no v2 weather market had a two-sided book, so this validates the lifecycle, not v2 execution. The resolution leg reads `PolymarketDataLoader.resolution_metadata`: v2 reports `closed`, `resolutionSource` and per-token winners, while `umaResolutionStatus` is null; redemption remains an explicit `PolymarketPositionClient` call, not a consequence of settlement.
-
-Verified with L2: 35 real snapshots and the exact snapshot of a 100-share shadow BUY decision gave 100 @ 0.10344 in Nautilus, equal to the paper fill; commission differed by 0.000014 pUSD due to per-level rounding. `benchmark_closed.py --nautilus` adds multi-event replay with a synthetic L1 quote: 2026-11-02→08, 35 events, baseline 28 trades −15.0879 pUSD and nowcast@15 10 trades +9.1165 pUSD with 5 shares; the engine matched the paper (`max_abs_diff` 0.000005). This is not edge: the synthetic quote has no historical L2. `scripts/reconcile_shadow_l2.py` closes the loop with shadow decisions: **7/7 BUYs** reproduced exact shares and average price in Nautilus; 6 settled losses reproduced with max abs P&L delta **0.0000330645 pUSD**, with engine fee ≤0.000033 pUSD below paper. Pending: historical L2, latency/slippage, maker fill, and promotion of the replay to a strategy backtest.
-
-### 8.6 Strategy
-
-```python
-class WeatherStrategy(Strategy):
-    def on_start(self):
-        self.subscribe_order_book_deltas(...)
-        self.subscribe_quotes(...)
-        self.clock.set_timer("predictions", timedelta(seconds=5), self.on_predictions)
-
-    def on_predictions(self, event):
-        pred = self.cache.get_prediction(...)
-        book = self.cache.order_book(...)
-        edge = compute_edge(pred, book, fee_model)
-        decision = self.risk.evaluate(edge)
-        if decision.allowed:
-            self.submit_order(intent)
-
-    def on_order_filled(self, event):
-        self.reconcile(event)
-```
-
-The strategy does not download forecasts or parse METAR. It only consumes `Prediction` + book + risk.
+There is no strategy node. `src/polyweather/execution/strategy.py:plan_buy_order` converts a prediction into an `OrderPlan`, `src/polyweather/execution/paper.py:execute_paper` or the fill engine consumes it, and the shadow scheduler drives the cycle. It does not download forecasts or parse METAR; it consumes `Prediction` + book + risk.
 
 **NO-side is not a free hedge:** `NO_i` pays 1 unless bracket `i`. Observed two-sided books satisfy `NO ask = 1 - YES bid` and `NO bid = 1 - YES ask`, so top-of-book NO edge is `b_i - p_i - fee` and can be evaluated from existing YES books; duplicate NO capture is only needed if the complement breaks or depth does not mirror. A low model probability alone does not create edge. `YES_k + NO_j` pays 2 if `k`, 0 if `j`, 1 otherwise (long-`k`/short-`j`), and buying NO on every `j != k` plus `YES_k` replicates `2*YES_k + (n-2)` cash. A conservative NO LCB requires `1 - p_upper`, not `1 - p_lcb`; `predict_brackets` now persists `probability_ucb` (migration 0020) and `scripts/no_side_report.py` evaluates `yes_bid - p_ucb - fee` from fresh cutoff books, rejecting `as_of > cutoff`; NO execution is still blocked until executable depth, worst-case event risk, and forward paper fills exist. `scripts/relative_value_report.py` extends the same point-in-time and book checks to ordered `YES_k + NO_j` pairs: conservative edge is `p_lcb_k - p_ucb_j - yes_ask_k + yes_bid_j - fees` (equivalently `1 + p_lcb_k - p_ucb_j - cost`), with capacity `min(ask_size_k, bid_size_j)`. Pairs are grouped by persisted `event_id`, so a v1 and v2 ladder for the same station/statistic cannot mix. It is read-only and does not imply executable depth.
 
@@ -914,7 +816,7 @@ services:
 
 | ADR | Decision | Reason | Consequence |
 |---|---|---|---|
-| ADR-001 | Nautilus `2.0.0rc9` | Latest v2; native adapter, Protocol V2 support | RC; pin and fallback |
+| ADR-001 | Direct Polymarket market WebSocket + in-repo fill engine | Drops the heavy `nautilus_trader` dependency and its L2-delta storage; the venue protocol and the fee contract are already documented and tested | One fewer runtime; the harness is ours to maintain |
 | ADR-002 | Model in a separate service | Avoids blocking the trader; research/live parity | Prediction interface |
 | ADR-003 | Postgres + Redis + Parquet | Relational + streams + lake | More components, but simple |
 | ADR-004 | Thin strategy | Fewer bugs; testable | Depends on predictions |

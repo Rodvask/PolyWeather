@@ -3,8 +3,9 @@
 
 The heartbeat in ``data_health`` proves that the book stream is alive. This
 report reads the append-only ``wss_book_updates`` table and computes both
-event-time and reception-time gaps per token, which is what the G1 L2 check
-needs.
+event-time and reception-time gaps per token. Stored rows are periodic full
+snapshots, so a healthy token shows one gap per snapshot interval; G1 uses the
+reception-time p95 as its snapshot-cadence check.
 
 Example:
     .venv/bin/python scripts/wss_book_gap_report.py --hours 1

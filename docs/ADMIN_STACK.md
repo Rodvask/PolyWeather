@@ -4,7 +4,7 @@ Status: accepted · 2026-11-12
 
 ## Context
 
-PolyWeather already runs Python 3.13 + NautilusTrader for research, simulation and
+PolyWeather already runs Python 3.13 for research, simulation and
 paper execution. The admin console is a **read-only, authenticated operations UI**:
 health, model registry, paper ledger, data freshness and autonomy readiness. It
 serves a handful of operators, not public traffic. There are no writes, no SEO
@@ -24,7 +24,7 @@ Raw request throughput is a secondary concern.
 | SvelteKit + FastAPI | Excellent DX, small bundles, fast UI | Smaller ecosystem/hiring pool for data grids and admin patterns | Viable if team prefers Svelte |
 | Go (Chi/Huma) + React | Small binary, low memory, simple concurrency | Duplicate SQL/domain/auth; second language; no Pydantic/OpenAPI continuity | Not justified at this scale |
 | Rust (Axum) + React | Best p99 and memory footprint | Highest implementation and compile cost; duplicate domain; performance is not the bottleneck | Reserve for hot ingestion paths |
-| TypeScript API (Fastify/Hono/Nest) + React | One language across frontend/backend | Duplicates the Python domain and the database contract; cannot replace NautilusTrader | Not viable |
+| TypeScript API (Fastify/Hono/Nest) + React | One language across frontend/backend | Duplicates the Python domain and the database contract; cannot replace the Python execution layer | Not viable |
 | FastAPI + Jinja/HTMX | Fewest moving parts, server-rendered, simple auth | Richer interactions (filters, live refresh, client tables) become custom JS | Good fallback, not the target UX |
 
 Framework benchmarks do not change the decision: at this dashboard's QPS, query
@@ -112,4 +112,4 @@ applications, Astro for content, SvelteKit for lean interactive apps
   the data and the UI is behind auth. Static export weakens route-level protection.
 - **Astro as the primary UI:** the dashboard is mostly interactive, so selective
   hydration does not pay for the extra framework layer.
-- **Full TypeScript stack:** incompatible with the existing NautilusTrader domain.
+- **Full TypeScript stack:** incompatible with the existing Python domain.

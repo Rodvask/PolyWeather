@@ -1,9 +1,18 @@
 #!/usr/bin/env python
-"""Collect CLOB top-of-book quotes and trades from the Polymarket WebSocket.
+"""Collect CLOB quotes, trades, and periodic L2 snapshots.
 
-The NautilusTrader Polymarket adapter owns the socket lifecycle. A small actor
-normalizes its ticks and a background writer batches them into Postgres so the
-market-data callbacks never block on database I/O.
+The collector talks directly to Polymarket's public market WebSocket:
+``book`` messages carry a full L2 snapshot per token, ``price_change``
+messages carry single-level updates, and ``last_trade_price`` messages carry
+trades. A local L2 book per token turns those messages into top-of-book
+``quote_ticks`` conflated to at most one row per token per
+``--quote-seconds``, ``trade_ticks``, and at most one full-book
+``wss_book_updates`` snapshot per token per ``--snapshot-seconds`` while the
+book changed. A background writer batches them into Postgres so the socket
+callback never blocks on database I/O.
+
+The connection is re-established with backoff and every reconnect re-runs
+discovery before resubscribing, so daily market roll keeps working.
 
 Example:
     docker compose --env-file .env -f docker/compose.yaml up -d
@@ -18,36 +27,45 @@ import contextlib
 import logging
 import os
 import queue
+import random
 import signal
 import threading
 import time
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from types import FrameType
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from nautilus_trader.adapters.polymarket import (
-    PolymarketDataClientConfig,
-    PolymarketDataClientFactory,
-    PolymarketInstrumentProviderConfig,
-)
-from nautilus_trader.common import DataActor, DataActorConfig, Environment
-from nautilus_trader.live import LiveNode
-from nautilus_trader.model import ActorId, BookType, ClientId, InstrumentId, TraderId
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
 
 from polyweather.data.gamma import GammaClient, GammaEvent
 from polyweather.data.wss import (
+    DEFAULT_SNAPSHOT_SECONDS,
+    MARKET_WS_URL,
+    PING_INTERVAL_S,
     WssTickError,
-    book_update_record_from_deltas,
+    book_levels_from_message,
+    book_snapshot_record,
+    decode_messages,
     instrument_id_for_market,
-    quote_record_from_tick,
-    token_id_from_instrument_id,
-    trade_record_from_tick,
+    millis_to_datetime,
+    price_change_levels,
+    quote_record_from_top,
+    subscription_frame,
+    trade_record_from_message,
 )
-from polyweather.domain.models import QuoteTickRecord, TradeTickRecord, WssBookUpdateRecord
+from polyweather.domain.models import (
+    QuoteTickRecord,
+    TradeTickRecord,
+    WssBookLevel,
+    WssBookUpdateRecord,
+)
 from polyweather.domain.slugs import parse_weather_event_slug
 from polyweather.domain.stations import initial_stations
+from polyweather.ops.wss_book import ReplayedBook
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -58,10 +76,30 @@ SHORTLIST_TIMEZONES = {
     station.slug_city: ZoneInfo(station.timezone) for station in initial_stations()
 }
 SHORTLIST = set(SHORTLIST_TIMEZONES)
-CLIENT_ID = ClientId.from_str("POLYMARKET")
 LOG = logging.getLogger("polyweather.wss")
+MAX_FRAME_BYTES = 8 * 1024 * 1024
+MAX_BACKOFF_S = 60.0
+MAX_BACKOFF_EXPONENT = 6
+"""Largest exponent fed to ``2 ** attempt``: 2 ** 6 = 64 >= MAX_BACKOFF_S."""
+READ_IDLE_TIMEOUT_S = 60.0
+"""Close a connection that receives no frame (heartbeat replies included)."""
+STABLE_CONNECTION_S = 60.0
+DEFAULT_QUOTE_SECONDS = 10.0
 
 QueueItem = tuple[str, QuoteTickRecord | TradeTickRecord | WssBookUpdateRecord] | None
+TopOfBook = tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]
+PendingTop = tuple[TopOfBook, datetime]
+
+
+def backoff_delay(attempt: int) -> float:
+    """Return the reconnect delay for a failed connection attempt.
+
+    Exponential from one second with jitter, capped so an outage does not spin
+    and many collectors do not reconnect in lockstep. The exponent is capped
+    too: ``2.0 ** attempt`` overflows a float long before an outage ends.
+    """
+    base = min(MAX_BACKOFF_S, 2.0 ** min(attempt, MAX_BACKOFF_EXPONENT))
+    return base * random.uniform(0.8, 1.0)
 
 
 def _version_rank(event: GammaEvent) -> int:
@@ -146,6 +184,263 @@ def _subscriptions(
             token_by_instrument[instrument_id] = token_id
             market_by_token[token_id] = market.market_id or None
     return sorted(event_slugs), token_by_instrument, market_by_token
+
+
+@dataclass(slots=True)
+class TrackedToken:
+    """Local L2 book and write-throttle state for one outcome token."""
+
+    token_id: str
+    instrument_id: str
+    market_id: str | None
+    book: ReplayedBook = field(default_factory=ReplayedBook)
+    initialized: bool = False
+    top: TopOfBook | None = None
+    pending: PendingTop | None = None
+    last_quote_at: datetime | None = None
+    changed: bool = False
+    last_snapshot_at: datetime | None = None
+
+
+class BookCache:
+    """Turn raw market-channel messages into ticks and throttled snapshots.
+
+    The book is built from the venue's own ``book`` snapshots plus
+    ``price_change`` levels. A price change that arrives before the first book
+    of a connection is ignored: applying it to an unknown book would fabricate
+    state we never observed.
+
+    Quotes are conflated: at most one row per token per ``quote_seconds``, and
+    a top-of-book change inside the interval stays pending until the next
+    message for that token. Nothing is flushed on a timer, so the stored series
+    ends at the last state that the next message for that token revealed.
+    """
+
+    def __init__(
+        self,
+        writer: Any,
+        *,
+        snapshot_seconds: float = DEFAULT_SNAPSHOT_SECONDS,
+        quote_seconds: float = DEFAULT_QUOTE_SECONDS,
+    ) -> None:
+        if snapshot_seconds <= 0:
+            raise ValueError("snapshot_seconds must be positive")
+        if quote_seconds <= 0:
+            raise ValueError("quote_seconds must be positive")
+        self._writer = writer
+        self._snapshot_seconds = snapshot_seconds
+        self._quote_seconds = quote_seconds
+        self._tokens: dict[str, TrackedToken] = {}
+
+    def start_connection(
+        self,
+        token_by_instrument: dict[str, str],
+        market_by_token: dict[str, str | None],
+    ) -> None:
+        """Refresh the tracked token set and reset book state for a new socket.
+
+        The snapshot throttle is kept across reconnects, so a reconnect cannot
+        write an extra snapshot inside the interval; the book itself is reset
+        because the venue re-sends it after the subscription. The quote
+        throttle is not kept: the first quote of a connection is stored
+        immediately.
+        """
+        self._tokens = {
+            token_id: TrackedToken(
+                token_id=token_id,
+                instrument_id=instrument_id,
+                market_id=market_by_token.get(token_id),
+                last_snapshot_at=(
+                    self._tokens[token_id].last_snapshot_at
+                    if token_id in self._tokens
+                    else None
+                ),
+            )
+            for instrument_id, token_id in token_by_instrument.items()
+        }
+
+    def handle(self, message: dict[str, Any], *, received_at: datetime) -> None:
+        """Dispatch one decoded message; unknown event types are ignored."""
+        event_type = message.get("event_type")
+        try:
+            if event_type == "book":
+                self._on_book(message, received_at=received_at)
+            elif event_type == "price_change":
+                self._on_price_change(message, received_at=received_at)
+            elif event_type == "last_trade_price":
+                self._on_last_trade(message, received_at=received_at)
+            else:
+                LOG.debug("ignoring market event %s", event_type)
+        except WssTickError:
+            LOG.warning("invalid market event %s: %s", event_type, message, exc_info=True)
+            self._forget_books(message)
+        except Exception:
+            # One malformed message must not end the stream. Writer failures
+            # cannot land here: TickWriter logs a full queue itself, and a
+            # database outage is retried by its own thread.
+            LOG.exception("failed to process market event %s; skipping", event_type)
+            self._forget_books(message)
+
+    def _forget_books(self, message: dict[str, Any]) -> None:
+        """Drop books a failed message may have half-applied until the next ``book``."""
+        changes = message.get("price_changes")
+        asset_ids = [message.get("asset_id")]
+        if isinstance(changes, list):
+            asset_ids += [c.get("asset_id") for c in changes if isinstance(c, dict)]
+        for asset_id in asset_ids:
+            token = self._tokens.get(str(asset_id))
+            if token is not None:
+                token.book = ReplayedBook()
+                token.initialized = False
+
+    def _token(self, token_id: Any) -> TrackedToken | None:
+        token = self._tokens.get(str(token_id))
+        if token is None:
+            LOG.debug("ignoring message for untracked token %s", token_id)
+        return token
+
+    def _on_book(self, message: dict[str, Any], *, received_at: datetime) -> None:
+        token = self._token(message.get("asset_id"))
+        if token is None:
+            return
+        levels = book_levels_from_message(message)
+        observed_at = millis_to_datetime(message.get("timestamp"))
+        token.book.apply_snapshot(levels)
+        token.initialized = True
+        token.changed = True
+        self._maybe_emit_quote(token, observed_at=observed_at, received_at=received_at)
+        self._maybe_snapshot(token, observed_at=observed_at, received_at=received_at)
+
+    def _on_price_change(self, message: dict[str, Any], *, received_at: datetime) -> None:
+        observed_at = millis_to_datetime(message.get("timestamp"))
+        for token_id, level in price_change_levels(message):
+            token = self._token(token_id)
+            if token is None or not token.initialized:
+                continue
+            changed = self._apply_level(token, level)
+            if changed:
+                token.changed = True
+            self._maybe_emit_quote(token, observed_at=observed_at, received_at=received_at)
+            if changed:
+                self._maybe_snapshot(
+                    token,
+                    observed_at=observed_at,
+                    received_at=received_at,
+                )
+
+    def _on_last_trade(self, message: dict[str, Any], *, received_at: datetime) -> None:
+        token = self._token(message.get("asset_id"))
+        if token is None:
+            return
+        record = trade_record_from_message(
+            message,
+            token_id=token.token_id,
+            instrument_id=token.instrument_id,
+            market_id=token.market_id,
+            received_at=received_at,
+        )
+        self._writer.enqueue_trade(record)
+        if token.initialized:
+            # A trade is the next message for this token: it can flush a top of
+            # book that was suppressed inside the quote interval.
+            self._maybe_emit_quote(
+                token,
+                observed_at=record.observed_at,
+                received_at=received_at,
+            )
+
+    @staticmethod
+    def _apply_level(token: TrackedToken, level: WssBookLevel) -> bool:
+        """Apply one price level and report whether the book actually changed."""
+        price = Decimal(level.price)
+        size = Decimal(level.size)
+        side_book = token.book.bids if level.side == "BUY" else token.book.asks
+        changed = price in side_book if size <= 0 else side_book.get(price) != size
+        token.book.apply_level(level)
+        return changed
+
+    @staticmethod
+    def _top_of_book(token: TrackedToken) -> TopOfBook:
+        best_bid = token.book.best_bid
+        best_ask = token.book.best_ask
+        return (
+            best_bid,
+            None if best_bid is None else token.book.bids[best_bid],
+            best_ask,
+            None if best_ask is None else token.book.asks[best_ask],
+        )
+
+    def _maybe_emit_quote(
+        self,
+        token: TrackedToken,
+        *,
+        observed_at: datetime,
+        received_at: datetime,
+    ) -> None:
+        """Store the current top of book at most once per quote interval.
+
+        A top-of-book change inside the interval is kept pending together with
+        the venue time of that state, and stored on the next message for the
+        token once the interval elapsed. That trailing edge keeps the last
+        observed state without a row per book churn.
+        """
+        top = self._top_of_book(token)
+        if top == token.top:
+            # The stored state is already the current one; nothing is pending.
+            token.pending = None
+            return
+        pending = token.pending
+        if pending is None or pending[0] != top:
+            pending = (top, observed_at)
+            token.pending = pending
+        if token.last_quote_at is not None:
+            elapsed = (received_at - token.last_quote_at).total_seconds()
+            if elapsed < self._quote_seconds:
+                return
+        best_bid, bid_size, best_ask, ask_size = pending[0]
+        token.top = pending[0]
+        token.last_quote_at = received_at
+        token.pending = None
+        self._writer.enqueue_quote(
+            quote_record_from_top(
+                token_id=token.token_id,
+                instrument_id=token.instrument_id,
+                market_id=token.market_id,
+                best_bid=best_bid,
+                bid_size=bid_size,
+                best_ask=best_ask,
+                ask_size=ask_size,
+                observed_at=pending[1],
+                received_at=received_at,
+            )
+        )
+
+    def _maybe_snapshot(
+        self,
+        token: TrackedToken,
+        *,
+        observed_at: datetime,
+        received_at: datetime,
+    ) -> None:
+        if not token.changed:
+            return
+        if token.last_snapshot_at is not None:
+            elapsed = (received_at - token.last_snapshot_at).total_seconds()
+            if elapsed < self._snapshot_seconds:
+                return
+        self._writer.enqueue_book_update(
+            book_snapshot_record(
+                token_id=token.token_id,
+                instrument_id=token.instrument_id,
+                market_id=token.market_id,
+                bids=token.book.bids,
+                asks=token.book.asks,
+                observed_at=observed_at,
+                received_at=received_at,
+            )
+        )
+        token.last_snapshot_at = received_at
+        token.changed = False
 
 
 class TickWriter:
@@ -339,113 +634,6 @@ class TickWriter:
         book_updates.clear()
 
 
-class TickActor(DataActor):
-    """Subscribe to the selected Polymarket instruments and persist their ticks."""
-
-    def __new__(cls, *args: Any, **kwargs: Any) -> TickActor:
-        return super().__new__(cls)
-
-    def __init__(
-        self,
-        *,
-        actor_id: str,
-        dsn: str,
-        token_by_instrument: dict[str, str],
-        market_by_token: dict[str, str | None],
-    ) -> None:
-        super().__init__(DataActorConfig(actor_id=ActorId.from_str(actor_id)))
-        self._dsn = dsn
-        self._token_by_instrument = token_by_instrument
-        self._market_by_token = market_by_token
-        self._instrument_ids = [
-            InstrumentId.from_str(instrument_id) for instrument_id in token_by_instrument
-        ]
-        self._writer: TickWriter | None = None
-
-    def on_start(self) -> None:
-        self._writer = TickWriter(self._dsn)
-        self.log.info(f"subscribing to {len(self._instrument_ids)} instruments via {CLIENT_ID}")
-        if self._instrument_ids:
-            self.subscribe_quotes(self._instrument_ids, client_id=CLIENT_ID)
-            self.subscribe_trades(self._instrument_ids, client_id=CLIENT_ID)
-            self.subscribe_book_deltas(
-                self._instrument_ids,
-                BookType.L2_MBP,
-                client_id=CLIENT_ID,
-            )
-
-    def on_stop(self) -> None:
-        if self._writer is not None:
-            self._writer.close()
-            self._writer = None
-
-    def on_quote(self, quote: Any) -> None:
-        if self._writer is None:
-            return
-        instrument_id = str(quote.instrument_id)
-        token_id = self._token_by_instrument.get(instrument_id)
-        if token_id is None:
-            try:
-                token_id = token_id_from_instrument_id(instrument_id)
-            except WssTickError:
-                self.log.warning(f"quote for unknown instrument {instrument_id}")
-                return
-        try:
-            record = quote_record_from_tick(
-                quote,
-                token_id=token_id,
-                instrument_id=instrument_id,
-                market_id=self._market_by_token.get(token_id),
-            )
-        except WssTickError:
-            self.log.exception(f"invalid quote tick for {instrument_id}")
-            return
-        self._writer.enqueue_quote(record)
-
-    def on_trade(self, trade: Any) -> None:
-        if self._writer is None:
-            return
-        instrument_id = str(trade.instrument_id)
-        token_id = self._token_by_instrument.get(instrument_id)
-        if token_id is None:
-            try:
-                token_id = token_id_from_instrument_id(instrument_id)
-            except WssTickError:
-                self.log.warning(f"trade for unknown instrument {instrument_id}")
-                return
-        try:
-            record = trade_record_from_tick(
-                trade,
-                token_id=token_id,
-                instrument_id=instrument_id,
-                market_id=self._market_by_token.get(token_id),
-            )
-        except WssTickError:
-            self.log.exception(f"invalid trade tick for {instrument_id}")
-            return
-        self._writer.enqueue_trade(record)
-
-    def on_book_deltas(self, deltas: Any) -> None:
-        if self._writer is None:
-            return
-        instrument_id = str(deltas.instrument_id)
-        token_id = self._token_by_instrument.get(instrument_id)
-        if token_id is None:
-            try:
-                token_id = token_id_from_instrument_id(instrument_id)
-            except WssTickError:
-                self.log.warning(f"book delta for unknown instrument {instrument_id}")
-                return
-        self._writer.enqueue_book_update(
-            book_update_record_from_deltas(
-                deltas,
-                token_id=token_id,
-                instrument_id=instrument_id,
-                market_id=self._market_by_token.get(token_id),
-            )
-        )
-
-
 async def _discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
     async with GammaClient(timeout=30) as gamma:
         events = await gamma.fetch_weather_events(limit=100, max_pages=30)
@@ -453,13 +641,210 @@ async def _discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]
     return _subscriptions(selected)
 
 
-def _handle_signal(handle: Any, signum: int, frame: FrameType | None) -> None:
-    del frame
-    LOG.info("received signal %s; stopping", signum)
-    handle.stop()
+async def _discover_until_stopped(
+    stop: asyncio.Event,
+) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+    """Run discovery, giving up when ``stop`` is set.
+
+    Gamma discovery can take its whole HTTP timeout; SIGTERM and the
+    ``--seconds`` deadline must not wait for it. ``None`` reports that the
+    collector stopped before discovery finished.
+    """
+    discovery = asyncio.create_task(_discover())
+    stopper = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({discovery, stopper}, return_when=asyncio.FIRST_COMPLETED)
+        if not discovery.done():
+            return None
+    finally:
+        stopper.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await stopper
+        if not discovery.done():
+            discovery.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await discovery
+    return discovery.result()
 
 
-async def main() -> int:
+async def _heartbeat(websocket: Any, interval: float = PING_INTERVAL_S) -> None:
+    """Send the venue's application-level heartbeat frame."""
+    while True:
+        await asyncio.sleep(interval)
+        await websocket.send("PING")
+
+
+async def _read_messages(websocket: Any, cache: BookCache) -> None:
+    """Read frames until the venue closes the socket or stops sending them.
+
+    Any inbound frame -- market data or a heartbeat ``PONG`` -- resets the idle
+    timeout. A half-open socket would otherwise never deliver another message
+    nor raise, so the connection is closed to let the loop reconnect.
+    """
+    frames = aiter(websocket)
+    while True:
+        try:
+            async with asyncio.timeout(READ_IDLE_TIMEOUT_S):
+                frame = await anext(frames)
+        except StopAsyncIteration:
+            return
+        except TimeoutError as exc:
+            raise ConnectionError(
+                f"no market frame received in {READ_IDLE_TIMEOUT_S:g}s"
+            ) from exc
+        received_at = datetime.now(UTC)
+        try:
+            messages = decode_messages(frame)
+        except WssTickError:
+            LOG.warning("undecodable market frame: %r", frame)
+            continue
+        for message in messages:
+            cache.handle(message, received_at=received_at)
+
+
+async def _run_connection(url: str, cache: BookCache, token_ids: list[str]) -> None:
+    """Stream one connection; returns when the venue closes it."""
+    async with connect(
+        url,
+        open_timeout=20,
+        ping_interval=None,
+        max_size=MAX_FRAME_BYTES,
+    ) as websocket:
+        await websocket.send(subscription_frame(token_ids))
+        LOG.info("subscribed to %s tokens", len(token_ids))
+        heartbeat = asyncio.create_task(_heartbeat(websocket))
+        try:
+            await _read_messages(websocket, cache)
+        finally:
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError, WebSocketException, OSError):
+                await heartbeat
+
+
+async def _stream_until(
+    url: str,
+    cache: BookCache,
+    token_ids: list[str],
+    stop: asyncio.Event,
+) -> None:
+    connection = asyncio.create_task(_run_connection(url, cache, token_ids))
+    stopper = asyncio.create_task(stop.wait())
+    try:
+        done, _ = await asyncio.wait(
+            {connection, stopper},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        stopper.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await stopper
+    if connection not in done:
+        connection.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await connection
+        return
+    connection.result()
+
+
+async def _print_subscriptions() -> int:
+    event_slugs, token_by_instrument, _ = await _discover()
+    if not token_by_instrument:
+        LOG.error("no active shortlisted v1/v2 markets found")
+        return 1
+    for instrument_id, token_id in list(token_by_instrument.items())[:10]:
+        print(f"{token_id} {instrument_id}")
+    print(f"event_slugs={event_slugs}")
+    print(f"tokens={len(token_by_instrument)}")
+    return 0
+
+
+async def run(args: argparse.Namespace) -> int:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(signum, stop.set)
+    if args.seconds > 0:
+        loop.call_later(args.seconds, stop.set)
+
+    if args.dry_run:
+        return await _print_subscriptions()
+
+    writer = TickWriter(args.dsn)
+    cache = BookCache(
+        writer,
+        snapshot_seconds=args.snapshot_seconds,
+        quote_seconds=args.quote_seconds,
+    )
+    attempt = 0
+    ever_subscribed = False
+    token_by_instrument: dict[str, str] = {}
+    market_by_token: dict[str, str | None] = {}
+    try:
+        while not stop.is_set():
+            discovered = False
+            try:
+                subscriptions = await _discover_until_stopped(stop)
+            except Exception:
+                # Rediscovery is how a reconnect learns the current markets, so
+                # a transient Gamma failure must not drop the subscription set:
+                # keep the last known good one and try the venue anyway.
+                LOG.warning(
+                    "discovery failed; %s",
+                    (
+                        f"keeping the last known {len(token_by_instrument)} subscriptions"
+                        if token_by_instrument
+                        else "retrying"
+                    ),
+                    exc_info=True,
+                )
+            else:
+                if subscriptions is None:
+                    break
+                _, token_by_instrument, market_by_token = subscriptions
+                discovered = True
+            if token_by_instrument:
+                if discovered:
+                    ever_subscribed = True
+                    LOG.info(
+                        "discovered instruments=%s markets=%s",
+                        len(token_by_instrument),
+                        len(set(market_by_token.values())),
+                    )
+                cache.start_connection(token_by_instrument, market_by_token)
+                started = time.monotonic()
+                try:
+                    await _stream_until(
+                        MARKET_WS_URL,
+                        cache,
+                        sorted(market_by_token),
+                        stop,
+                    )
+                    # A stop-triggered cancel of our own connection is not the
+                    # venue closing the stream.
+                    if not stop.is_set():
+                        LOG.warning("market stream closed by the venue")
+                except (WebSocketException, OSError) as exc:
+                    LOG.warning("market stream failed: %s", exc)
+                if time.monotonic() - started >= STABLE_CONNECTION_S:
+                    attempt = 0
+            elif discovered:
+                LOG.error("no active shortlisted v1/v2 markets found")
+                if not ever_subscribed:
+                    return 1
+            if stop.is_set():
+                break
+            delay = backoff_delay(attempt)
+            attempt += 1
+            LOG.info("reconnecting in %.1fs", delay)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), delay)
+    finally:
+        writer.close()
+    return 0
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
     parser.add_argument(
@@ -468,6 +853,24 @@ async def main() -> int:
         default=0,
         help="stop after this many seconds (default: run until SIGTERM)",
     )
+    parser.add_argument(
+        "--snapshot-seconds",
+        type=float,
+        default=DEFAULT_SNAPSHOT_SECONDS,
+        help=(
+            "minimum seconds between two full-book snapshots of one token "
+            f"(default: {DEFAULT_SNAPSHOT_SECONDS:g})"
+        ),
+    )
+    parser.add_argument(
+        "--quote-seconds",
+        type=float,
+        default=DEFAULT_QUOTE_SECONDS,
+        help=(
+            "minimum seconds between two top-of-book quotes of one token "
+            f"(default: {DEFAULT_QUOTE_SECONDS:g})"
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true", help="print subscriptions and exit")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
@@ -475,68 +878,12 @@ async def main() -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-
-    event_slugs, token_by_instrument, market_by_token = await _discover()
-    if not token_by_instrument:
-        LOG.error("no active shortlisted v1/v2 markets found")
-        return 1
-    LOG.info(
-        "discovered events=%s instruments=%s markets=%s",
-        len(event_slugs),
-        len(token_by_instrument),
-        len(set(market_by_token.values())),
-    )
-    if args.dry_run:
-        for instrument_id, token_id in list(token_by_instrument.items())[:10]:
-            print(f"{token_id} {instrument_id}")
-        print(f"event_slugs={event_slugs}")
-        return 0
-
-    # Load instruments by their condition/token IDs. v2 markets are listed in
-    # Gamma but their event and market slug endpoints return empty during the
-    # migration, so passing event slugs triggers missing-market warnings. The
-    # subscription set is already fully resolved.
-    provider_config = PolymarketInstrumentProviderConfig(
-        load_ids=[InstrumentId.from_str(instrument_id) for instrument_id in token_by_instrument],
-        use_gamma_markets=True,
-    )
-    data_config = PolymarketDataClientConfig(
-        instrument_config=provider_config,
-        update_instruments_interval_mins=1,
-    )
-    node = (
-        LiveNode.builder(
-            "POLYWEATHER-WSS",
-            TraderId.from_str("POLYWEATHER-WSS-000"),
-            Environment.LIVE,
-        )
-        .with_timeout_connection(20)
-        .add_data_client(None, PolymarketDataClientFactory(), data_config)
-        .build()
-    )
-    node.add_actor(
-        TickActor(
-            actor_id="POLYWEATHER-WSS-001",
-            dsn=args.dsn,
-            token_by_instrument=token_by_instrument,
-            market_by_token=market_by_token,
-        )
-    )
-    handle = node.handle()
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, lambda sig, frame: _handle_signal(handle, sig, frame))
-    stopper = threading.Timer(args.seconds, handle.stop) if args.seconds > 0 else None
-    if stopper is not None:
-        stopper.daemon = True
-        stopper.start()
-    try:
-        await node.run_async()
-    finally:
-        if stopper is not None:
-            stopper.cancel()
-        node.dispose()
-    return 0
+    if args.snapshot_seconds <= 0:
+        parser.error("--snapshot-seconds must be positive")
+    if args.quote_seconds <= 0:
+        parser.error("--quote-seconds must be positive")
+    return asyncio.run(run(args))
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    raise SystemExit(main())

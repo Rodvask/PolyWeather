@@ -1,4 +1,4 @@
-"""Convert persisted CLOB quote ticks into Nautilus-compatible quotes."""
+"""Convert persisted CLOB quote ticks into fill-engine quotes."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from polyweather.execution.nautilus_backtest import Quote
+from polyweather.execution.fill_engine import Quote
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 

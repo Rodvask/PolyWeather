@@ -1,10 +1,12 @@
 """Snapshot-anchored replay of stored WSS L2 levels.
 
-WSS rows are deltas, not full books. A replay is valid only when it starts at
-a native WSS snapshot for the token. REST levels are not used as an anchor:
-they come from a separate polling path, even though their price levels could
-be applied. The replay treats levels as price levels, which is how the venue
-emits them (``order_id`` is zero).
+WSS rows are periodic full-book snapshots, and each snapshot is its own anchor:
+a replay starts at a native WSS snapshot for the token and later snapshots
+reset the book. Legacy delta rows (written before the collector switched to
+snapshot cadence) still apply on top of their anchor snapshot. REST levels are
+not used as an anchor: they come from a separate polling path, even though
+their price levels could be applied. The replay treats levels as price levels,
+which is how the venue emits them (``order_id`` is zero).
 
 This module is pure: storage and reporting live in the CLI script.
 """

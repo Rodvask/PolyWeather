@@ -134,7 +134,8 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 .venv/bin/python scripts/promote_model.py --rollback --family <family> --lead <lead> --apply --confirm-version <previous_version> --reason "..."
 .venv/bin/python scripts/backfill_prices.py
 .venv/bin/python scripts/smoke_polymarket.py
-.venv/bin/python scripts/smoke_nautilus.py
+# backtest_nautilus/replay_*_nautilus keep their historical names; they run the
+# in-repo fill engine (src/polyweather/execution/fill_engine.py).
 .venv/bin/python scripts/backtest_nautilus.py --token-id TEST --market-id m \
   --quote 1700000000000000000,0.49,0.50,100,100 --quantity 10 --limit 0.50 --settlement yes
 .venv/bin/python scripts/replay_quotes_nautilus.py --token-id TOKEN --market-id MARKET \
@@ -145,13 +146,19 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 .venv/bin/python scripts/benchmark_closed.py --start 2026-11-02 --end 2026-11-08 \
   --cutoff-hour 6 --nowcast-cutoff 15 --economic --max-price-age-min 30 \
   --spread-cents 5 --price-lag-sec 900 --nautilus
+# --fill-engine is an alias of --nautilus (in-repo fill/settlement engine).
+.venv/bin/python scripts/benchmark_closed.py --start 2026-11-02 --end 2026-11-08 \
+  --cutoff-hour 6 --nowcast-cutoff 15 --economic --max-price-age-min 30 \
+  --spread-cents 5 --price-lag-sec 900 --fill-engine
 .venv/bin/python scripts/reconcile_shadow_l2.py --all
 .venv/bin/python scripts/data_gap_report.py --hours 2 --warmup-minutes 10
-.venv/bin/python scripts/paper_order_smoke.py
-.venv/bin/python scripts/smoke_wss.py --seconds 20
 .venv/bin/python scripts/collect_wss.py --seconds 30
 .venv/bin/python scripts/collect_wss.py
-# Raw L2 retention: dry run first, then apply (30 h keeps the 24 h G1 window).
+# Top-of-book quotes, at most one per token per 10 s (latest state is kept).
+.venv/bin/python scripts/collect_wss.py --quote-seconds 10
+# Full-book snapshots, at most one per token per 60 s while the book changes.
+.venv/bin/python scripts/collect_wss.py --snapshot-seconds 60
+# Raw WSS snapshot retention: dry run first, then apply (30 h keeps the 24 h G1 window).
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30 --apply
 # Raw quote-tick retention: 8 days bounds the largest raw table.

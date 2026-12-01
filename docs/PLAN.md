@@ -65,7 +65,9 @@ PolyWeather is an event-driven system that:
 - **Probe caveat:** Gamma returned `fees` empty/null in all 2,068 current markets; CLOB exposes `maker_base_fee`/`taker_base_fee` (1000 for London), whose exact semantics are not confirmed. Zero fee is not assumed, nor is the formula used without validating with a fill/reconciliation.
 - Theoretical impact: at `p=0.5` the fee per share is 1.25¢; a taker round trip exceeds 2.5¢ before spread. At `p=0.1` the fee per share is 0.45¢, but represents 4.5% of notional. **Edge must be compared in absolute value per share, not in percentage.**
 
-### 3.3 NautilusTrader
+### 3.3 NautilusTrader (removed)
+
+> Superseded 2026-12-01 (task `drop-nautilus-lean-storage`): `nautilus_trader` is no longer a dependency. The market feed uses Polymarket's own market WebSocket and the fill engine is in-repo (`src/polyweather/execution/fill_engine.py`); see `docs/ARCHITECTURE.md` §8. The findings below are the research record that drove the original adapter decision.
 
 - Pinned version: `nautilus_trader==2.0.0rc9` (latest v2 on PyPI/GitHub as of 2026-11-10), Python ≥3.13,<3.15. **There is no stable 2.0 as of 2026-11-12**: the latest stable is `1.231.0`. The exact RC is pinned; "latest" is not used without a pin.
 - The Polymarket adapter is native, Rust + Python, for CTF **v1** and **v2**. Production weather markets were still `version: "v1"` on 2026-11-10, but Protocol V2 weather starts on 2026-11-23 (NYC/Warsaw/Munich) and the remaining weather markets on 2026-11-24. rc9 is V2-capable; the application now dual-reads v1/v2 across discovery, catalog, WSS/book collection and storage, with the native loader verified on a live V2 market. V2 books are still empty, so execution remains v1-gated until liquidity appears.
@@ -129,7 +131,7 @@ flowchart LR
   end
 
   subgraph Trading
-    NT[NautilusTrader node]
+    NT[Execution layer]
     ST[Strategy]
     RSK[Risk manager]
     EX[Execution client]
@@ -180,7 +182,7 @@ flowchart LR
 | **Feature builder** | Build point-in-time features per station/day | Does not use future data |
 | **Model service** | Settlement distribution + bracket probabilities | Does not know the book |
 | **Blender** | Combine model, market, and context; calibrate | Does not execute |
-| **Nautilus node** | Event loop, clock, portfolio, data/exec clients | Does not train models |
+| **Execution layer** | Orders, fills, portfolio, risk gate | Does not train models |
 | **Strategy** | Fair value, edge, sizing, orders | Does not parse rules |
 | **Risk manager** | Limits, Kelly, drawdown, kill switch | Does not generate signal |
 | **Evaluator** | Labels, metrics, drift, champion/challenger | Does not trade live |
@@ -522,7 +524,7 @@ Rule: the rebate is not counted as base edge; it must exceed expected adverse se
 | MARKET | Prohibited | No slippage control |
 | STOP | Not supported | Do not use |
 
-- For BUY, Nautilus uses quote quantity (pUSD) in market orders; for limit, the semantics are validated with the adapter.
+- For BUY market orders the venue uses quote quantity (pUSD); limit-order semantics are not yet validated with a live order.
 - For SELL, base quantity (shares).
 - `post_only` is used for maker; if the adapter does not expose it, it is implemented with a passive price and cancellation.
 
@@ -638,7 +640,7 @@ See [ROADMAP.md](ROADMAP.md). Summary:
 | Fees/spread destroy edge | High | High | Net edge; maker-first; capacity |
 | Settlement rule misparsed | Medium | High | Golden tests; validation against resolutions |
 | Rule/station change | Medium | Medium | Hash; alert; pause |
-| RC adapter failure | Medium | Medium | Pin; smoke test; SDK fallback |
+| Execution-engine defect | Medium | Medium | In-repo tests; replay against paper fills; pinned data contracts |
 | Regulatory issue | Medium | High | Legal review; Polymarket US if applicable |
 | Compromised key/wallet | Low | High | Limited hot wallet; secrets; withdrawals |
 | Limited capacity | High | Medium | Small size; measure impact |
@@ -647,7 +649,7 @@ See [ROADMAP.md](ROADMAP.md). Summary:
 
 | ID | Decision | Phase | Criterion |
 |---|---|---|---|
-| D1 | Nautilus 2.0.0rc9 vs 1.231.0 | 0 | Smoke test; if RC fails, stable + fallback |
+| D1 | Backtest engine: NautilusTrader vs in-repo | 0 | **Decided 2026-12-01:** in-repo fill engine; the dependency was dropped |
 | D2 | EMOS vs GBM vs hybrid | 2 | Walk-forward CRPS/Brier |
 | D3 | 5 US as data baseline; international in G3 | 1-2 | 30d volume, international METAR backfill, complexity; London/HK are candidates by volume |
 | D4 | Maker-first vs selective taker | 3 | Fill/markout simulation |
@@ -675,10 +677,9 @@ The project does not go live if:
 
 The full sources are in [RESEARCH.md](RESEARCH.md). Main ones:
 
-- Polymarket Docs: markets/events, CLOB, WSS, fees, negRisk, resolution.
+- Polymarket Docs: markets/events, CLOB, WSS market channel, fees, negRisk, resolution.
 - Polymarket US: Weather FAQs (CLI).
 - Wethr.net: resolution and stations for Polymarket.com.
-- NautilusTrader: Polymarket integration, backtesting, BinaryOption.
 - Open-Meteo: ensemble, historical forecast, previous runs.
 - Aviation Weather Center: METAR API.
 - IEM: ASOS archive.

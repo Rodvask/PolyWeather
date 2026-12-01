@@ -70,7 +70,7 @@ from polyweather.domain.models import SettlementStatistic, Unit, Venue
 from polyweather.domain.predictions import ModelVersion
 from polyweather.domain.settlement import temperature_for_unit
 from polyweather.domain.stations import StationSpec, all_stations
-from polyweather.execution.nautilus_backtest import Quote, run_entry_backtest
+from polyweather.execution.fill_engine import Quote, run_entry_backtest
 from polyweather.execution.replay import datetime_to_ns
 from polyweather.features.nowcast import observed_so_far_f
 from polyweather.models.artifacts import NOWCAST_MODEL_FAMILY
@@ -351,7 +351,7 @@ def _replay_trade_nautilus(
     won: bool,
     description: str,
 ) -> tuple[float, float] | None:
-    """Replay one selected bracket through Nautilus with a synthetic L1 ask."""
+    """Replay one selected bracket through the in-repo engine with a synthetic L1 ask."""
     token_id = item.yes_token
     market_id = item.market.market_id
     if token_id is None or market_id is None:
@@ -1828,7 +1828,12 @@ def main() -> int:
     parser.add_argument(
         "--nautilus",
         action="store_true",
-        help="also replay each economic trade through the Nautilus fill/settlement engine",
+        help="also replay each economic trade through the in-repo fill/settlement engine",
+    )
+    parser.add_argument(
+        "--fill-engine",
+        action="store_true",
+        help="alias for --nautilus (in-repo fill/settlement engine)",
     )
     parser.add_argument(
         "--nautilus-quantity",
@@ -2105,6 +2110,8 @@ def main() -> int:
         )
     if args.temperature_min_history < 1:
         parser.error("--temperature-min-history must be positive")
+    if args.fill_engine:
+        args.nautilus = True
     if args.nautilus and not args.economic:
         parser.error("--nautilus requires --economic")
     if args.economic_walk_forward and not args.economic:

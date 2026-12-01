@@ -1,3 +1,11 @@
+"""Contract tests for the in-repo Polymarket fill/settlement engine.
+
+Ported from ``tests/test_nautilus_backtest.py`` when the NautilusTrader backtest
+harness was replaced by ``polyweather.execution.fill_engine``. The numeric
+expectations are unchanged because the fee, fill, and settlement contract is
+unchanged.
+"""
+
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
@@ -6,7 +14,7 @@ from decimal import Decimal
 import pytest
 
 from polyweather.execution import OrderPolicy, plan_buy_order
-from polyweather.execution.nautilus_backtest import (
+from polyweather.execution.fill_engine import (
     BookSnapshot,
     Level,
     Quote,
@@ -29,7 +37,7 @@ def _quote(ts_ns: int, bid: str, ask: str) -> Quote:
     )
 
 
-def test_entry_fill_uses_native_polymarket_fee_and_settles_at_redemption() -> None:
+def test_entry_fill_uses_polymarket_fee_and_settles_at_redemption() -> None:
     result = run_entry_backtest(
         token_id="TEST",
         market_id="market-1",

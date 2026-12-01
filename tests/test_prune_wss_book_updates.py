@@ -70,6 +70,16 @@ def test_prune_rejects_retention_shorter_than_g1_window() -> None:
         prune(_Store(_Connection()), keep_hours=23.9)
 
 
+def test_prune_allows_exactly_the_g1_window() -> None:
+    # Snapshot-only rows are cheap to keep, but the default retention still has
+    # to cover the 24 h G1 window.
+    conn = _Connection(count=1)
+    result = prune(_Store(conn), keep_hours=24)
+
+    assert result["keep_hours"] == 24
+    assert result["candidates"] == 1
+
+
 def test_prune_rejects_invalid_batch_size() -> None:
     with pytest.raises(ValueError, match="batch_size"):
         prune(_Store(_Connection()), keep_hours=24, batch_size=0)

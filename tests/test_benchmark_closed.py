@@ -70,6 +70,23 @@ def test_benchmark_cli_requires_walk_forward_for_stress(
         main()
 
 
+def test_benchmark_cli_fill_engine_is_an_alias_for_nautilus(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["benchmark_closed", "--start", "2026-11-10", "--end", "2026-11-11", "--fill-engine"],
+    )
+
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+
+    assert exit_info.value.code == 2
+    assert "--nautilus requires --economic" in capsys.readouterr().err
+
+
 def test_nowcast_samples_use_cached_anchor_without_observation_lookup() -> None:
     station = require_station(Venue.POLYMARKET_GLOBAL, "KLAX")
     target = date(2026, 11, 10)
