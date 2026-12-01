@@ -273,11 +273,25 @@ class BookCache:
                 LOG.debug("ignoring market event %s", event_type)
         except WssTickError:
             LOG.warning("invalid market event %s: %s", event_type, message, exc_info=True)
+            self._forget_books(message)
         except Exception:
             # One malformed message must not end the stream. Writer failures
             # cannot land here: TickWriter logs a full queue itself, and a
             # database outage is retried by its own thread.
             LOG.exception("failed to process market event %s; skipping", event_type)
+            self._forget_books(message)
+
+    def _forget_books(self, message: dict[str, Any]) -> None:
+        """Drop books a failed message may have half-applied until the next ``book``."""
+        changes = message.get("price_changes")
+        asset_ids = [message.get("asset_id")]
+        if isinstance(changes, list):
+            asset_ids += [c.get("asset_id") for c in changes if isinstance(c, dict)]
+        for asset_id in asset_ids:
+            token = self._tokens.get(str(asset_id))
+            if token is not None:
+                token.book = ReplayedBook()
+                token.initialized = False
 
     def _token(self, token_id: Any) -> TrackedToken | None:
         token = self._tokens.get(str(token_id))

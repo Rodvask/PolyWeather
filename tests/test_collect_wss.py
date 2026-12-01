@@ -565,6 +565,22 @@ def test_malformed_message_is_skipped_without_killing_the_stream(
     assert "failed to process market event price_change" in caplog.text
 
 
+def test_failed_message_drops_the_half_applied_book_until_next_snapshot() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+    bad = _price_change(price="0.10", size="5")
+    bad["price_changes"].append({"asset_id": "yes-token", "price": "x", "size": "1", "side": "BUY"})
+
+    cache.handle(bad, received_at=T0 + timedelta(seconds=30))
+    cache.handle(_price_change(price="0.11", size="5"), received_at=T0 + timedelta(seconds=60))
+
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 1
+    cache.handle(_book_message(), received_at=T0 + timedelta(seconds=90))
+    assert len(recorder.book_updates) == 2
+
+
 def test_unsupported_events_and_unknown_tokens_are_ignored() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
