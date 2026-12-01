@@ -10,7 +10,8 @@ deleted only with ``--apply``.
 The 8-day default keeps the 7-day markout report complete, including its
 oldest day, while stopping the raw quote table from growing without bound.
 Bracket predictions, labels and aggregates are separate tables and are not
-affected.
+affected. Overlapping cron/systemd runs take a per-table advisory lock: the
+second run skips cleanly instead of deleting the same rows twice.
 
 Example:
     .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8
@@ -26,12 +27,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyweather.storage.postgres import PostgresStore
+from polyweather.storage.retention import prune_lock
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
 MIN_KEEP_DAYS = 8
+LOCK_NAME = "quote_ticks"
 _AGE_SQL = """
     SELECT count(*)
     FROM quote_ticks
@@ -108,13 +111,28 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args()
 
-    with PostgresStore(args.dsn) as store:
-        result = prune(
-            store,
-            keep_days=args.keep_days,
-            batch_size=args.batch_size,
-            apply=args.apply,
+    with PostgresStore(args.dsn) as store, prune_lock(store.conn, LOCK_NAME) as acquired:
+        result = (
+            prune(
+                store,
+                keep_days=args.keep_days,
+                batch_size=args.batch_size,
+                apply=args.apply,
+            )
+            if acquired
+            else None
         )
+    if result is None:
+        if args.json:
+            print(
+                json.dumps(
+                    {"locked": False, "skipped": True, "table": "quote_ticks"},
+                    indent=2,
+                ),
+            )
+        else:
+            print("skipped: another quote_ticks retention run holds the advisory lock")
+        return 0
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0

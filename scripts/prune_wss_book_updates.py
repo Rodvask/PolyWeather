@@ -8,7 +8,8 @@ churn. Retention still has to cover the 24 h G1 window and uses
 venue timestamp is not deleted before it has been retained for the window (the
 default 30 h leaves a 6 h margin). This script defaults to a dry run: it
 reports how many rows are older than the cutoff and never deletes unless
-``--apply`` is passed.
+``--apply`` is passed. Overlapping cron/systemd runs take a per-table advisory
+lock: the second run skips cleanly instead of deleting the same rows twice.
 
 Example:
     .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30
@@ -24,11 +25,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyweather.storage.postgres import PostgresStore
+from polyweather.storage.retention import prune_lock
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
+LOCK_NAME = "wss_book_updates"
 _AGE_SQL = """
     SELECT count(*)
     FROM wss_book_updates
@@ -104,13 +107,28 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args()
 
-    with PostgresStore(args.dsn) as store:
-        result = prune(
-            store,
-            keep_hours=args.keep_hours,
-            batch_size=args.batch_size,
-            apply=args.apply,
+    with PostgresStore(args.dsn) as store, prune_lock(store.conn, LOCK_NAME) as acquired:
+        result = (
+            prune(
+                store,
+                keep_hours=args.keep_hours,
+                batch_size=args.batch_size,
+                apply=args.apply,
+            )
+            if acquired
+            else None
         )
+    if result is None:
+        if args.json:
+            print(
+                json.dumps(
+                    {"locked": False, "skipped": True, "table": "wss_book_updates"},
+                    indent=2,
+                ),
+            )
+        else:
+            print("skipped: another wss_book_updates retention run holds the advisory lock")
+        return 0
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0

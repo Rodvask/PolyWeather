@@ -1,6 +1,6 @@
 [Unit]
 PartOf=polyweather.target
-Description=Prune raw PolyWeather WSS L2 and quote ticks outside retention
+Description=Prune raw WSS ticks, books and unreferenced catalog vintages outside retention
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service
 StartLimitIntervalSec=300
@@ -13,4 +13,8 @@ Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-@PROJECT_DIR@/.env
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_wss_book_updates.py --apply --keep-hours 30 --batch-size 100000
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_quote_ticks.py --apply --keep-days 8 --batch-size 100000
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_trade_ticks.py --apply --keep-days 8 --batch-size 100000
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_book_snapshots.py --apply --keep-days 30 --batch-size 50000
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_catalog_snapshots.py --apply --keep-days 30 --batch-size 5000
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_data_api.py --apply --keep-days 730 --batch-size 50000
 TimeoutStartSec=3600

@@ -164,6 +164,22 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 # Raw quote-tick retention: 8 days bounds the largest raw table.
 .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8
 .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8 --apply
+# Forward trade ticks: 8 days, the same window the quote retention keeps.
+.venv/bin/python scripts/prune_trade_ticks.py --keep-days 8
+.venv/bin/python scripts/prune_trade_ticks.py --keep-days 8 --apply
+# REST books: 30 days; a book a prediction or paper/shadow row used is never deleted.
+.venv/bin/python scripts/prune_book_snapshots.py --keep-days 30
+.venv/bin/python scripts/prune_book_snapshots.py --keep-days 30 --apply
+# Gamma catalog churn: 30 days; the newest vintage per market/event is always kept.
+.venv/bin/python scripts/prune_catalog_snapshots.py --keep-days 30
+.venv/bin/python scripts/prune_catalog_snapshots.py --keep-days 30 --apply
+# Historical Data API feeds: 730 days, re-fetchable by condition id.
+.venv/bin/python scripts/prune_data_api.py --keep-days 730
+.venv/bin/python scripts/prune_data_api.py --keep-days 730 --apply
+# Each pruner takes a per-table pg_try_advisory_lock and exits 0 printing
+# "skipped <table>" when a cron and a systemd run overlap. Every window is also
+# a floor, so a shorter --keep-days is rejected. Catalog windows count reception
+# age (created_at), so a historical backfill keeps its full window.
 # Snapshot-anchored WSS replay; fails closed if the token has no WSS snapshot.
 .venv/bin/python scripts/wss_l2_replay.py --latest --json
 .venv/bin/python scripts/volume_report.py --days 30

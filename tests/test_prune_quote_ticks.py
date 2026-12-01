@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import sys
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 
-from scripts.prune_quote_ticks import MIN_KEEP_DAYS, prune
+from scripts.prune_quote_ticks import MIN_KEEP_DAYS, main, prune
 
 
 class _Cursor:
@@ -42,6 +44,17 @@ class _Store:
     def __init__(self, conn: _Connection) -> None:
         self.conn = conn
 
+    def __enter__(self) -> _Store:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+@contextmanager
+def _lock(acquired: bool) -> Any:
+    yield acquired
+
 
 def test_quote_prune_dry_run_reports_candidates_without_deleting() -> None:
     conn = _Connection(count=7)
@@ -74,3 +87,36 @@ def test_quote_prune_rejects_retention_below_markout_window() -> None:
 def test_quote_prune_rejects_invalid_batch_size() -> None:
     with pytest.raises(ValueError, match="batch_size"):
         prune(_Store(_Connection()), keep_days=8, batch_size=0)
+
+
+def test_quote_prune_main_skips_when_the_advisory_lock_is_taken(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    conn = _Connection(count=5)
+    monkeypatch.setattr("scripts.prune_quote_ticks.PostgresStore", lambda dsn: _Store(conn))
+    monkeypatch.setattr(
+        "scripts.prune_quote_ticks.prune_lock",
+        lambda store_conn, name: _lock(False),
+    )
+    monkeypatch.setattr(sys, "argv", ["prune_quote_ticks.py", "--apply"])
+
+    assert main() == 0
+    assert "skipped" in capsys.readouterr().out
+    assert conn.delete_calls == 0
+
+
+def test_quote_prune_main_prunes_when_it_holds_the_lock(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    conn = _Connection(count=5)
+    monkeypatch.setattr("scripts.prune_quote_ticks.PostgresStore", lambda dsn: _Store(conn))
+    monkeypatch.setattr(
+        "scripts.prune_quote_ticks.prune_lock",
+        lambda store_conn, name: _lock(True),
+    )
+    monkeypatch.setattr(sys, "argv", ["prune_quote_ticks.py"])
+
+    assert main() == 0
+    assert "would delete=5" in capsys.readouterr().out
