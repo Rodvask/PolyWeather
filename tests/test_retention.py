@@ -295,7 +295,7 @@ def test_cli_apply_records_prune_health(monkeypatch, capsys) -> None:
 
     assert code == 0
     assert "deleted=1 rows from trade_ticks" in capsys.readouterr().out
-    assert [(source, status) for source, _, status in store.health] == [("prune", "ok")]
+    assert [(source, status) for source, _, status in store.health] == [("prune_trade_ticks", "ok")]
     last_ts = store.health[0][1]
     assert last_ts is not None
     assert last_ts.tzinfo is not None

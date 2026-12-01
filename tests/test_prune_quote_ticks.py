@@ -155,7 +155,7 @@ def test_quote_prune_main_records_prune_health_after_apply(
 
     assert main() == 0
     assert "deleted=1" in capsys.readouterr().out
-    assert [(source, status) for source, _, status in store.health] == [("prune", "ok")]
+    assert [(source, status) for source, _, status in store.health] == [("prune_quote_ticks", "ok")]
     last_ts = store.health[0][1]
     assert last_ts is not None
     assert last_ts.tzinfo is not None

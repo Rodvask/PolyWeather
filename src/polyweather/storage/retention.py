@@ -242,8 +242,9 @@ RETENTION_SPECS: tuple[RetentionSpec, ...] = (
 
 _SPECS_BY_NAME = {spec.name: spec for spec in RETENTION_SPECS}
 
-PRUNE_HEALTH_SOURCE = "prune"
-"""``data_health`` source of the scheduled retention job."""
+def prune_health_source(table: str) -> str:
+    """``data_health`` source of one table's scheduled retention run."""
+    return f"prune_{table}"
 
 
 def get_spec(name: str) -> RetentionSpec:
@@ -395,16 +396,16 @@ def skipped_result(spec: RetentionSpec) -> dict[str, Any]:
     }
 
 
-def record_prune_health(store: PostgresStore) -> None:
-    """Upsert the ``prune`` health row after an applied run.
+def record_prune_health(store: PostgresStore, table: str) -> None:
+    """Upsert ``table``'s retention health row after an applied run.
 
-    Only an applied run that pruned every table records it: a dry run and a run
-    that skipped a table because another retention process held its lock are not
-    evidence that the scheduled job works, so they leave the previous row and
-    its age alone and the healthcheck reports the job as stale instead.
+    Only an applied run that pruned the table records it: a dry run and a run
+    that skipped the table because another retention process held its lock are
+    not evidence that the scheduled job works, so they leave the previous row
+    and its age alone and the healthcheck reports the job as stale instead.
     """
     store.record_health(
-        PRUNE_HEALTH_SOURCE,
+        prune_health_source(table),
         last_ts=datetime.now(UTC),
         status="ok",
     )
@@ -485,7 +486,9 @@ def run_retention_cli(
                         apply=args.apply,
                     ),
                 )
-        if args.apply and not any(result.get("skipped") for result in results):
-            record_prune_health(store)
+        if args.apply:
+            for spec, result in zip(specs, results, strict=True):
+                if not result.get("skipped"):
+                    record_prune_health(store, spec.name)
     report(results, as_json=args.json)
     return 0

@@ -121,7 +121,7 @@ def main() -> int:
                 apply=args.apply,
             )
             if result["applied"]:
-                record_prune_health(store)
+                record_prune_health(store, "quote_ticks")
     if result is None:
         if args.json:
             print(

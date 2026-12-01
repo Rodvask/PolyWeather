@@ -16,7 +16,6 @@ ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/collect_wss.py
 Restart=always
 RestartSec=5
 # Re-discover the nearest event ladders periodically as daily markets roll.
-RuntimeMaxSec=6h
 TimeoutStopSec=45
 
 [Install]

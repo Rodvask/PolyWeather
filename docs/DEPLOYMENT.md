@@ -62,7 +62,7 @@ The Docker runtime has **no per-job failure hook**. `supercronic` has no on-fail
 command, and a supervisord event listener would need an extra long-running
 program inside the container, so a failed one-shot is visible only in
 `docker compose logs` and, indirectly, through the every-5-minute healthcheck:
-that alerts on stale `data_health` rows and on `wss`/`wss_book`/`data_health.prune`
+that alerts on stale `data_health` rows and on `wss`/`wss_book`/`prune_<table>`
 freshness, not on the failed unit itself. Run the systemd runtime when per-job
 failure alerting is required.
 
@@ -100,9 +100,10 @@ failing unit is never hidden by the first. State lives under `ALERT_UNIT_STATE`
 hook is a no-op and the failure stays visible in
 `systemctl --user list-units --failed` and `journalctl --user -u <unit>`.
 
-Freshness thresholds that matter after the collector and retention work: `wss`
-and `wss_book` are **critical after 180 s** without a row (the collector flushes
-pending state every second) and `data_health.prune` warns after **13 h**, two
-missed 6 h retention runs. A prune run that pruned nothing because another run
-held the advisory lock records no health row, so a job that never completes its
-work shows up as stale instead of as success.
+Freshness thresholds that matter after the collector and retention work: rows
+are change-gated (no heartbeat), so `wss` pages **critical after 900 s** and
+`wss_book` **warns after 900 s** without a row. Each pruned table records its
+own `prune_<table>` row, which warns after **13 h** (two missed 6 h runs), so a
+failing pruner cannot hide behind another's success. A run that skipped a table
+because another run held its advisory lock records no row for it, so a job that
+never completes its work shows up as stale instead of as success.
