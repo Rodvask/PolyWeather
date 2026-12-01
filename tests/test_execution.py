@@ -68,19 +68,44 @@ def test_plan_rejects_when_no_ask_is_at_or_below_limit() -> None:
     assert plan is None
 
 
-def test_plan_keeps_below_edge_candidate_for_diagnostics() -> None:
-    plan = _plan(probability_lcb=0.54, asks=[(0.52, 20.0)])
-    assert plan is not None
-    assert plan.expected_edge < 0.05
-    execution = execute_paper(
-        plan,
-        [(0.52, 20.0)],
-        fee_rate=0.05,
-        min_order_size=5.0,
+def test_plan_enforces_min_edge() -> None:
+    """A candidate below the edge gate must not become an order plan."""
+    reasons: list[str] = []
+    assert (
+        _plan(probability_lcb=0.54, asks=[(0.52, 20.0)], rejection_reasons=reasons)
+        is None
     )
-    assert execution is not None
-    assert execution.net_edge == pytest.approx(plan.expected_edge)
-    assert execution.net_edge < 0.05
+    assert reasons == ["edge_below_min"]
+
+
+def test_plan_accepts_edge_exactly_at_the_gate() -> None:
+    zero_fee = OrderPolicy(
+        max_shares=20.0,
+        min_order_size=5.0,
+        min_edge=0.25,
+        fee_rate=0.0,
+        max_depth_fraction=1.0,
+    )
+    at_gate = _plan(
+        probability_lcb=0.75,
+        asks=[(0.50, 20.0)],
+        policy=zero_fee,
+        tick_size=0.01,
+    )
+    assert at_gate is not None
+    assert at_gate.expected_edge == pytest.approx(0.25)
+    below_reasons: list[str] = []
+    assert (
+        _plan(
+            probability_lcb=0.74,
+            asks=[(0.50, 20.0)],
+            policy=zero_fee,
+            tick_size=0.01,
+            rejection_reasons=below_reasons,
+        )
+        is None
+    )
+    assert below_reasons == ["edge_below_min"]
 
 
 def test_plan_rejects_insufficient_depth() -> None:
@@ -248,10 +273,12 @@ def test_shared_plan_matches_legacy_fill_decisions(
         policy=policy,
         tick_size=0.001,
     )
-    if legacy_fill is None:
-        assert plan is None
-    else:
-        assert plan is not None
+    # The plan now owns the edge gate: only a BUY keeps a candidate. A legacy
+    # NO_EDGE row had a fill but no order plan any more, so shadow reporting
+    # rebuilds it with a zero-edge diagnostic policy.
+    assert (plan is not None) == (legacy_decision == "BUY")
+    if plan is not None:
+        assert legacy_fill is not None
         execution = execute_paper(
             plan,
             asks,
@@ -262,8 +289,7 @@ def test_shared_plan_matches_legacy_fill_decisions(
         assert execution.fill.shares == pytest.approx(legacy_fill.shares)
         assert execution.fill.average_price == pytest.approx(legacy_fill.average_price)
         assert execution.fill.fee == pytest.approx(legacy_fill.fee)
-        new_decision = "BUY" if execution.net_edge >= policy.min_edge else "NO_EDGE"
-        assert new_decision == legacy_decision
+        assert execution.net_edge >= policy.min_edge
 
     assert legacy_decision == expected_decision
 
@@ -273,6 +299,7 @@ def test_shared_plan_matches_legacy_fill_decisions(
     [
         (0.0, [(0.01, 20.0)], "limit_nonpositive"),
         (0.04, [(0.01, 20.0)], "max_edge_below_min"),
+        (0.54, [(0.52, 20.0)], "edge_below_min"),
         (0.60, [], "no_asks"),
         (0.53, [(0.531, 20.0)], "ask_above_limit"),
         (0.60, [(0.51, 4.0)], "depth_below_min"),

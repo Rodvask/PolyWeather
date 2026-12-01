@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
-from polyweather.execution import OrderPolicy
+from polyweather.execution import OrderPolicy, plan_buy_order
 from polyweather.models.drift import DriftMultiplierIndex
 from polyweather.models.drift_source import DriftReport
 from scripts.shadow_fills import (
@@ -10,10 +10,78 @@ from scripts.shadow_fills import (
     _book_rejection_reason,
     _drift_multiplier,
     _is_late_decision,
+    _plan_with_diagnostics,
     _policy_for_drift,
     _select_event_winners,
     _suppress_prior_buys,
 )
+
+
+def _make_plan(probability_lcb: float, asks: list[tuple[float, float]]):
+    def build(*, policy: OrderPolicy, rejection_reasons: list[str]):
+        return plan_buy_order(
+            prediction_id=1,
+            event_id="event-1",
+            target_date=date(2026, 11, 11),
+            station_id="polymarket_global:KLAX",
+            statistic="highest",
+            market_id="market-1",
+            token_id="token-yes",
+            bracket_label="70-71",
+            probability_lcb=probability_lcb,
+            venue_min_order_size=5.0,
+            asks=asks,
+            policy=policy,
+            tick_size=0.01,
+            config_hash="config-a",
+            created_at=datetime(2026, 11, 10, 12, 0, tzinfo=UTC),
+            rejection_reasons=rejection_reasons,
+        )
+
+    return build
+
+
+def _policy(min_edge: float = 0.05) -> OrderPolicy:
+    return OrderPolicy(
+        max_shares=100.0,
+        min_order_size=5.0,
+        min_edge=min_edge,
+        fee_rate=0.05,
+        max_depth_fraction=1.0,
+    )
+
+
+def test_plan_with_diagnostics_keeps_the_below_gate_fill() -> None:
+    """The order plan enforces min_edge; the NO_EDGE report still needs a fill."""
+    plan, reasons = _plan_with_diagnostics(
+        _make_plan(0.54, [(0.52, 20.0)]),
+        _policy(),
+    )
+
+    assert reasons == []
+    assert plan is not None
+    assert plan.expected_edge < 0.05
+
+
+def test_plan_with_diagnostics_reports_other_rejections() -> None:
+    plan, reasons = _plan_with_diagnostics(
+        _make_plan(0.60, [(0.61, 20.0)]),
+        _policy(),
+    )
+
+    assert plan is None
+    assert reasons == ["ask_above_limit"]
+
+
+def test_plan_with_diagnostics_keeps_an_above_gate_plan_unchanged() -> None:
+    plan, reasons = _plan_with_diagnostics(
+        _make_plan(0.597, [(0.52, 20.0), (0.51, 10.0)]),
+        _policy(),
+    )
+
+    assert reasons == []
+    assert plan is not None
+    assert plan.expected_edge >= 0.05
 
 
 def test_select_event_winners_keeps_best_buy_per_event() -> None:

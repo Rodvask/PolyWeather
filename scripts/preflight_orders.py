@@ -17,6 +17,7 @@ import asyncio
 import json
 import os
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -95,6 +96,18 @@ def _sizing_for_drift(
         sizing_policy,
         multiplier=sizing_policy.multiplier * multiplier,
     )
+
+
+def _replan_at(
+    make_plan: Callable[..., OrderPlan | None],
+    policy: OrderPolicy,
+) -> Callable[[float], OrderPlan | None]:
+    """Return a plan builder for a candidate share count at the same book."""
+
+    def build(size: float) -> OrderPlan | None:
+        return make_plan(policy=replace(policy, max_shares=size))
+
+    return build
 
 
 def _intent_report(
@@ -376,7 +389,7 @@ def main() -> int:
             market_id,
             token_id,
             bracket,
-            _probability,
+            probability,
             lcb,
             event_id,
         ) in rows:
@@ -455,7 +468,14 @@ def main() -> int:
                 no_fill += 1
                 continue
             if row_sizing is not None:
-                shares = size_order(plan, row_sizing)
+                # Kelly sizes on the point estimate and rebuilds the plan so
+                # the unit cost is the fill cost at the resized share count.
+                shares = size_order(
+                    plan,
+                    row_sizing,
+                    probability=float(probability),
+                    replan=_replan_at(make_plan, policy),
+                )
                 if shares <= 0.0:
                     no_size += 1
                     continue

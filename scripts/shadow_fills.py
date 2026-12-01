@@ -24,12 +24,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 
 from polyweather.domain.shadow import ShadowDecision
-from polyweather.execution import OrderPolicy, execute_paper, plan_buy_order
+from polyweather.execution import OrderPlan, OrderPolicy, execute_paper, plan_buy_order
 from polyweather.models.drift_source import (
     DriftReport,
     load_drift_report,
@@ -200,6 +202,34 @@ def _policy_for_drift(policy: OrderPolicy, multiplier: float) -> OrderPolicy:
     if multiplier >= 1.0:
         return policy
     return replace(policy, max_shares=policy.max_shares * multiplier)
+
+
+def _plan_with_diagnostics(
+    make_plan: Callable[..., OrderPlan | None],
+    policy: OrderPolicy,
+) -> tuple[OrderPlan | None, list[str]]:
+    """Plan above the edge gate, or rebuild the below-gate fill for reporting.
+
+    ``plan_buy_order`` enforces ``min_edge``, so a row below it has no order
+    plan. The shadow report still needs that fill to persist its ``NO_EDGE``
+    counterfactual, so the same ladder is planned again with a zero-edge policy;
+    the returned plan is never a BUY at the configured edge. Other rejections
+    (no asks, thin depth, ...) are returned unchanged.
+    """
+    reasons: list[str] = []
+    plan = make_plan(policy=policy, rejection_reasons=reasons)
+    if plan is not None:
+        return plan, []
+    if reasons[:1] != ["edge_below_min"]:
+        return None, reasons
+    diagnostic: list[str] = []
+    rebuilt = make_plan(
+        policy=replace(policy, min_edge=0.0),
+        rejection_reasons=diagnostic,
+    )
+    if rebuilt is None:
+        return None, diagnostic or reasons
+    return rebuilt, []
 
 
 def _drift_config(
@@ -558,8 +588,9 @@ def main() -> int:
             if drift_multiplier < 1.0:
                 drift_reduced += 1
             executable_books += 1
-            rejection_reasons: list[str] = []
-            plan = plan_buy_order(
+
+            make_plan = partial(
+                plan_buy_order,
                 prediction_id=int(prediction_id),
                 event_id=None if event_id is None else str(event_id),
                 target_date=target_date,
@@ -571,12 +602,14 @@ def main() -> int:
                 probability_lcb=float(lcb),
                 venue_min_order_size=venue_min_order_size,
                 asks=asks,
-                policy=_policy_for_drift(policy, drift_multiplier),
                 tick_size=tick_size,
                 config_hash=config_hash,
                 created_at=as_of,
                 best_bid=(None if book.best_bid is None else float(book.best_bid.price)),
-                rejection_reasons=rejection_reasons,
+            )
+            plan, rejection_reasons = _plan_with_diagnostics(
+                make_plan,
+                _policy_for_drift(policy, drift_multiplier),
             )
             if plan is None:
                 no_fill += 1

@@ -101,9 +101,22 @@ def shadow_pnl(
     fee: float,
     won: bool,
 ) -> float:
-    """P&L for a fully filled binary YES position."""
+    """P&L for a fully filled binary position (YES or NO)."""
     payout = shares if won else 0.0
     return payout - notional - fee
+
+
+def settled_won(*, bracket_won: bool, side: str = "YES") -> bool:
+    """Return whether a bought side wins when its bracket settles.
+
+    A YES buy pays when the bracket wins; a NO buy pays when it does not, so
+    settlement must read the recorded side before computing P&L.
+    """
+    if side == "YES":
+        return bracket_won
+    if side == "NO":
+        return not bracket_won
+    raise ValueError(f"side must be 'YES' or 'NO', got {side!r}")
 
 
 def valid_group_outcomes(
