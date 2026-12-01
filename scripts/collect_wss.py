@@ -79,6 +79,10 @@ SHORTLIST = set(SHORTLIST_TIMEZONES)
 LOG = logging.getLogger("polyweather.wss")
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 MAX_BACKOFF_S = 60.0
+MAX_BACKOFF_EXPONENT = 6
+"""Largest exponent fed to ``2 ** attempt``: 2 ** 6 = 64 >= MAX_BACKOFF_S."""
+READ_IDLE_TIMEOUT_S = 60.0
+"""Close a connection that receives no frame (heartbeat replies included)."""
 STABLE_CONNECTION_S = 60.0
 DEFAULT_QUOTE_SECONDS = 10.0
 
@@ -91,9 +95,10 @@ def backoff_delay(attempt: int) -> float:
     """Return the reconnect delay for a failed connection attempt.
 
     Exponential from one second with jitter, capped so an outage does not spin
-    and many collectors do not reconnect in lockstep.
+    and many collectors do not reconnect in lockstep. The exponent is capped
+    too: ``2.0 ** attempt`` overflows a float long before an outage ends.
     """
-    base = min(MAX_BACKOFF_S, 2.0**attempt)
+    base = min(MAX_BACKOFF_S, 2.0 ** min(attempt, MAX_BACKOFF_EXPONENT))
     return base * random.uniform(0.8, 1.0)
 
 
@@ -207,8 +212,8 @@ class BookCache:
 
     Quotes are conflated: at most one row per token per ``quote_seconds``, and
     a top-of-book change inside the interval stays pending until the next
-    message for that token, so the stored series still ends at the latest
-    observed state.
+    message for that token. Nothing is flushed on a timer, so the stored series
+    ends at the last state that the next message for that token revealed.
     """
 
     def __init__(
@@ -268,6 +273,11 @@ class BookCache:
                 LOG.debug("ignoring market event %s", event_type)
         except WssTickError:
             LOG.warning("invalid market event %s: %s", event_type, message, exc_info=True)
+        except Exception:
+            # One malformed message must not end the stream. Writer failures
+            # cannot land here: TickWriter logs a full queue itself, and a
+            # database outage is retried by its own thread.
+            LOG.exception("failed to process market event %s; skipping", event_type)
 
     def _token(self, token_id: Any) -> TrackedToken | None:
         token = self._tokens.get(str(token_id))
@@ -617,6 +627,32 @@ async def _discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]
     return _subscriptions(selected)
 
 
+async def _discover_until_stopped(
+    stop: asyncio.Event,
+) -> tuple[list[str], dict[str, str], dict[str, str | None]] | None:
+    """Run discovery, giving up when ``stop`` is set.
+
+    Gamma discovery can take its whole HTTP timeout; SIGTERM and the
+    ``--seconds`` deadline must not wait for it. ``None`` reports that the
+    collector stopped before discovery finished.
+    """
+    discovery = asyncio.create_task(_discover())
+    stopper = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({discovery, stopper}, return_when=asyncio.FIRST_COMPLETED)
+        if not discovery.done():
+            return None
+    finally:
+        stopper.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await stopper
+        if not discovery.done():
+            discovery.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await discovery
+    return discovery.result()
+
+
 async def _heartbeat(websocket: Any, interval: float = PING_INTERVAL_S) -> None:
     """Send the venue's application-level heartbeat frame."""
     while True:
@@ -625,7 +661,23 @@ async def _heartbeat(websocket: Any, interval: float = PING_INTERVAL_S) -> None:
 
 
 async def _read_messages(websocket: Any, cache: BookCache) -> None:
-    async for frame in websocket:
+    """Read frames until the venue closes the socket or stops sending them.
+
+    Any inbound frame -- market data or a heartbeat ``PONG`` -- resets the idle
+    timeout. A half-open socket would otherwise never deliver another message
+    nor raise, so the connection is closed to let the loop reconnect.
+    """
+    frames = aiter(websocket)
+    while True:
+        try:
+            async with asyncio.timeout(READ_IDLE_TIMEOUT_S):
+                frame = await anext(frames)
+        except StopAsyncIteration:
+            return
+        except TimeoutError as exc:
+            raise ConnectionError(
+                f"no market frame received in {READ_IDLE_TIMEOUT_S:g}s"
+            ) from exc
         received_at = datetime.now(UTC)
         try:
             messages = decode_messages(frame)
@@ -712,20 +764,39 @@ async def run(args: argparse.Namespace) -> int:
     )
     attempt = 0
     ever_subscribed = False
+    token_by_instrument: dict[str, str] = {}
+    market_by_token: dict[str, str | None] = {}
     try:
         while not stop.is_set():
+            discovered = False
             try:
-                _, token_by_instrument, market_by_token = await _discover()
+                subscriptions = await _discover_until_stopped(stop)
             except Exception:
-                LOG.exception("discovery failed; retrying")
-                token_by_instrument, market_by_token = {}, {}
-            if token_by_instrument:
-                ever_subscribed = True
-                LOG.info(
-                    "discovered instruments=%s markets=%s",
-                    len(token_by_instrument),
-                    len(set(market_by_token.values())),
+                # Rediscovery is how a reconnect learns the current markets, so
+                # a transient Gamma failure must not drop the subscription set:
+                # keep the last known good one and try the venue anyway.
+                LOG.warning(
+                    "discovery failed; %s",
+                    (
+                        f"keeping the last known {len(token_by_instrument)} subscriptions"
+                        if token_by_instrument
+                        else "retrying"
+                    ),
+                    exc_info=True,
                 )
+            else:
+                if subscriptions is None:
+                    break
+                _, token_by_instrument, market_by_token = subscriptions
+                discovered = True
+            if token_by_instrument:
+                if discovered:
+                    ever_subscribed = True
+                    LOG.info(
+                        "discovered instruments=%s markets=%s",
+                        len(token_by_instrument),
+                        len(set(market_by_token.values())),
+                    )
                 cache.start_connection(token_by_instrument, market_by_token)
                 started = time.monotonic()
                 try:
@@ -743,7 +814,7 @@ async def run(args: argparse.Namespace) -> int:
                     LOG.warning("market stream failed: %s", exc)
                 if time.monotonic() - started >= STABLE_CONNECTION_S:
                     attempt = 0
-            else:
+            elif discovered:
                 LOG.error("no active shortlisted v1/v2 markets found")
                 if not ever_subscribed:
                     return 1

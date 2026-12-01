@@ -541,6 +541,30 @@ def test_invalid_message_is_skipped_without_killing_the_stream() -> None:
     assert len(recorder.quotes) == 1
 
 
+def test_malformed_message_is_skipped_without_killing_the_stream(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+
+    # Not a WssTickError: iterating a string where the venue sends a list.
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        cache.handle(
+            {
+                "event_type": "price_change",
+                "timestamp": str(int(T0.timestamp() * 1000)),
+                "price_changes": "oops",
+            },
+            received_at=T0,
+        )
+
+    cache.handle(_book_message(), received_at=T0)
+
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 1
+    assert "failed to process market event price_change" in caplog.text
+
+
 def test_unsupported_events_and_unknown_tokens_are_ignored() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
@@ -698,6 +722,13 @@ def test_backoff_is_capped_and_backs_off() -> None:
     assert max(delays) <= collect_wss.MAX_BACKOFF_S
 
 
+def test_backoff_delay_survives_a_long_outage() -> None:
+    # An outage of a thousand failed attempts must not overflow the exponent.
+    delay = collect_wss.backoff_delay(10_000)
+
+    assert 0 < delay <= collect_wss.MAX_BACKOFF_S
+
+
 def test_run_rediscovers_and_resubscribes_after_a_dropped_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -816,6 +847,153 @@ def test_venue_close_is_still_reported(
         assert asyncio.run(collect_wss.run(_args(seconds=0.1))) == 0
 
     assert "market stream closed by the venue" in caplog.text
+
+
+class _SilentWriter:
+    def __init__(self, dsn: str, **kwargs: object) -> None:
+        del dsn, kwargs
+
+    def close(self) -> None:
+        return None
+
+
+def test_discovery_failure_keeps_the_last_known_subscription_set(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    discoveries: list[str] = []
+    streams: list[tuple[str, ...]] = []
+
+    async def fake_discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
+        discoveries.append("discover")
+        if len(discoveries) == 1:
+            return (
+                ["slug"],
+                {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+                {"yes-token": "market-1"},
+            )
+        raise ConnectionError("gamma unavailable")
+
+    async def fake_stream(
+        url: str,
+        cache: object,
+        token_ids: list[str],
+        stop: asyncio.Event,
+    ) -> None:
+        del url, cache
+        streams.append(tuple(token_ids))
+        if len(streams) == 1:
+            raise OSError("socket reset")
+        await stop.wait()
+
+    monkeypatch.setattr(collect_wss, "TickWriter", _SilentWriter)
+    monkeypatch.setattr(collect_wss, "_discover", fake_discover)
+    monkeypatch.setattr(collect_wss, "_stream_until", fake_stream)
+    monkeypatch.setattr(collect_wss, "backoff_delay", lambda attempt: 0.01)
+
+    with caplog.at_level(logging.WARNING, logger="polyweather.wss"):
+        assert asyncio.run(collect_wss.run(_args(seconds=0.15))) == 0
+
+    assert len(discoveries) >= 2
+    # The failed rediscovery resubscribes to the set that was last known good.
+    assert streams == [("yes-token",), ("yes-token",)]
+    assert "discovery failed" in caplog.text
+    assert "no active shortlisted v1/v2 markets found" not in caplog.text
+
+
+def test_run_retries_when_discovery_never_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts: list[str] = []
+
+    async def fake_discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
+        attempts.append("discover")
+        raise ConnectionError("gamma down")
+
+    async def fake_stream(*args: object, **kwargs: object) -> None:
+        raise AssertionError("must not stream without a discovered subscription set")
+
+    monkeypatch.setattr(collect_wss, "TickWriter", _SilentWriter)
+    monkeypatch.setattr(collect_wss, "_discover", fake_discover)
+    monkeypatch.setattr(collect_wss, "_stream_until", fake_stream)
+    monkeypatch.setattr(collect_wss, "backoff_delay", lambda attempt: 0.01)
+
+    assert asyncio.run(collect_wss.run(_args(seconds=0.15))) == 0
+
+    assert len(attempts) >= 2
+
+
+def test_stop_interrupts_a_slow_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts: list[str] = []
+
+    async def fake_discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
+        attempts.append("discover")
+        await asyncio.sleep(2.0)
+        raise AssertionError("discovery must be interrupted by stop")
+
+    monkeypatch.setattr(collect_wss, "TickWriter", _SilentWriter)
+    monkeypatch.setattr(collect_wss, "_discover", fake_discover)
+
+    started = time.monotonic()
+    assert asyncio.run(collect_wss.run(_args(seconds=0.05))) == 0
+
+    assert time.monotonic() - started < 1
+    assert len(attempts) == 1
+
+
+class _FakeWebSocket:
+    """Minimal async-iterator stand-in for one market connection."""
+
+    def __init__(
+        self,
+        frames: list[str],
+        *,
+        delay: float = 0.0,
+        silent_after: bool = False,
+    ) -> None:
+        self._frames = list(frames)
+        self._delay = delay
+        self._silent_after = silent_after
+
+    def __aiter__(self) -> _FakeWebSocket:
+        return self
+
+    async def __anext__(self) -> str:
+        if self._delay:
+            await asyncio.sleep(self._delay)
+        if self._frames:
+            return self._frames.pop(0)
+        if self._silent_after:
+            await asyncio.sleep(3600)
+        raise StopAsyncIteration
+
+
+def test_silent_connection_is_closed_for_reconnect(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collect_wss, "READ_IDLE_TIMEOUT_S", 0.05)
+    websocket = _FakeWebSocket([], silent_after=True)
+
+    with pytest.raises(ConnectionError, match="no market frame"):
+        asyncio.run(
+            asyncio.wait_for(
+                collect_wss._read_messages(websocket, _cache(_Recorder())),
+                5.0,
+            )
+        )
+
+
+def test_inbound_frames_including_pong_reset_the_idle_timer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(collect_wss, "READ_IDLE_TIMEOUT_S", 0.2)
+    # Three frames 0.1s apart outlive the idle timeout without any market data.
+    websocket = _FakeWebSocket(["PONG", "PONG", "PONG"], delay=0.1)
+
+    asyncio.run(
+        asyncio.wait_for(
+            collect_wss._read_messages(websocket, _cache(_Recorder())),
+            5.0,
+        )
+    )
 
 
 def test_run_exits_when_no_markets_are_discovered(
