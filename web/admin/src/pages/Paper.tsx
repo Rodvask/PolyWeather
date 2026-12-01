@@ -21,7 +21,9 @@ function PositionRow({ position }: { position: OpenPosition }) {
         <span className="strong">
           {position.station_id} · {position.bracket_label}
         </span>
-        <div className="tiny muted">{position.statistic}</div>
+        <div className="tiny muted">
+          {position.side} · {position.statistic}
+        </div>
       </td>
       <td className="mono nowrap">{date(position.target_date)}</td>
       <td className="num">{decimal(position.fill_average_price)}</td>
@@ -52,7 +54,7 @@ function LedgerRow({ decision }: { decision: Decision }) {
       </td>
       <td>
         <span className="strong">
-          {decision.station_id} · {decision.bracket_label}
+          {decision.side} · {decision.station_id} · {decision.bracket_label}
         </span>
         <div className="tiny muted">
           {decision.statistic} · {date(decision.target_date)} · {truncate(decision.model_version, 34)}

@@ -1,8 +1,10 @@
 """Reconcile persisted paper fills against the in-repo L2 matching engine.
 
-For each stored ``shadow_decisions`` BUY, load the exact L2 book at
+For each stored YES-side ``shadow_decisions`` BUY, load the exact L2 book at
 ``book_observed_at``, rebuild the plan limit from ``probability_lcb`` and the
-venue tick, and replay the same quantity through the fill engine. This measures the
+venue tick, and replay the same quantity through the fill engine. NO-side BUYs
+are skipped: they were priced on the mirrored bid ladder of the YES book and an
+entry replay against the ask side would compare different contracts. This measures the
 fill-model error that the paper path cannot see: depth walking, per-level fees,
 and engine rounding.
 
@@ -49,6 +51,28 @@ def _plan_limit(probability_lcb: Decimal, tick_size: Decimal | None) -> Decimal:
     return (limit / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
 
 
+def _buy_decisions(store: PostgresStore, *, run_id: int | None) -> list[tuple[object, ...]]:
+    """Return the persisted YES-side BUYs this script can replay."""
+    where = "decision = 'BUY' AND fill_shares > 0 AND side = 'YES'"
+    params: list[object] = []
+    if run_id is not None:
+        where += " AND run_id = %s"
+        params.append(run_id)
+    return list(
+        store.conn.execute(
+            f"""
+            SELECT decision_id, run_id, yes_token, market_id, bracket_label,
+                   fill_shares, fill_average_price, fill_fee, probability_lcb,
+                   book_observed_at, config, outcome, pnl
+            FROM shadow_decisions
+            WHERE {where}
+            ORDER BY decision_id
+            """,
+            params,
+        ).fetchall(),
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn", default=DEFAULT_DSN)
@@ -59,22 +83,7 @@ def main() -> int:
         parser.error("pass --run-id or --all")
 
     with PostgresStore(args.dsn) as store:
-        where = "decision = 'BUY' AND fill_shares > 0"
-        params: list[object] = []
-        if args.run_id is not None:
-            where += " AND run_id = %s"
-            params.append(args.run_id)
-        decisions = store.conn.execute(
-            f"""
-            SELECT decision_id, run_id, yes_token, market_id, bracket_label,
-                   fill_shares, fill_average_price, fill_fee, probability_lcb,
-                   book_observed_at, config, outcome, pnl
-            FROM shadow_decisions
-            WHERE {where}
-            ORDER BY decision_id
-            """,
-            params,
-        ).fetchall()
+        decisions = _buy_decisions(store, run_id=args.run_id)
 
         rows: list[tuple[object, ...]] = []
         skipped = 0

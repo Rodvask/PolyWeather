@@ -326,3 +326,44 @@ def test_plan_has_no_rejection_reason_when_executable() -> None:
     plan = _plan(rejection_reasons=reasons)
     assert plan is not None
     assert reasons == []
+
+
+def test_plan_pricing_is_independent_of_the_edge_gate() -> None:
+    """``min_edge`` only decides plan existence, never price or ladder walk.
+
+    The shadow NO_EDGE counterfactual rebuilds a below-gate plan with
+    ``min_edge=0``; if the gate influenced the limit or the depth cap, that
+    rebuild would fill a different contract than the baseline candidate.
+    """
+    asks = [(0.52, 20.0), (0.51, 10.0)]
+
+    def policy(min_edge: float) -> OrderPolicy:
+        return OrderPolicy(
+            max_shares=20.0,
+            min_order_size=5.0,
+            min_edge=min_edge,
+            fee_rate=0.05,
+            max_depth_fraction=1.0,
+        )
+
+    ungated = _plan(probability_lcb=0.597, asks=asks, policy=policy(0.0))
+    gated = _plan(probability_lcb=0.597, asks=asks, policy=policy(0.05))
+    assert ungated is not None
+    assert gated is not None
+    assert gated.intent.limit_price == pytest.approx(0.59)
+    assert ungated.intent == gated.intent
+    assert ungated.expected_fill == gated.expected_fill
+    assert ungated.capacity_policy == gated.capacity_policy
+    assert ungated.expected_edge == pytest.approx(gated.expected_edge)
+
+    reasons: list[str] = []
+    assert (
+        _plan(
+            probability_lcb=0.597,
+            asks=asks,
+            policy=policy(0.5),
+            rejection_reasons=reasons,
+        )
+        is None
+    )
+    assert reasons == ["edge_below_min"]

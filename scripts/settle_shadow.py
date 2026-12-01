@@ -5,9 +5,12 @@ Only rows whose target date has a usable label are updated. A label is chosen
 with the same precedence as ``evaluate_predictions.py``: NWS CLI first, then
 routine METAR. Outcomes are computed for every bracket in a run/event group and
 only groups with exactly one winning bracket are settled; zero or multiple
-winners mean the ladder is incomplete or overlapping. P&L is recorded only for
-the selected ``BUY``; ``NO_EDGE`` and ``DUPLICATE_EVENT`` rows keep their
-counterfactual outcome but no P&L. The chosen ``label_id`` and label
+winners mean the ladder is incomplete or overlapping. A ``YES`` buy wins when
+its bracket wins and a ``NO`` buy wins when it does not, so the persisted
+``side`` decides the contract's outcome and the stored ``outcome`` is always
+"the traded side won". P&L is recorded only for the selected ``BUY``;
+``NO_EDGE`` and ``DUPLICATE_EVENT`` rows keep their counterfactual outcome but
+no P&L. The chosen ``label_id`` and label
 ``computed_at`` are persisted on the decision; ``--resettle`` recomputes
 already-settled decisions so a later CLI or METAR correction cannot leave stale
 paper P&L or a wall-clock settlement time.
@@ -17,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -26,6 +29,7 @@ from polyweather.domain.models import Bracket, BracketKind, Unit
 from polyweather.domain.settlement import convert_temperature
 from polyweather.domain.shadow import (
     ShadowSettlement,
+    settled_won,
     shadow_pnl,
     valid_group_outcomes,
 )
@@ -61,7 +65,7 @@ def main() -> int:
     with PostgresStore(args.dsn) as store:
         shadow_rows = store.conn.execute(
             f"""
-            SELECT d.decision_id, d.prediction_id, d.run_id, d.decision,
+            SELECT d.decision_id, d.prediction_id, d.run_id, d.decision, d.side,
                    d.fill_shares, d.fill_notional, d.fill_fee
             FROM shadow_decisions d
             JOIN prediction_runs r ON r.run_id = d.run_id
@@ -170,11 +174,13 @@ def main() -> int:
     skipped_no_outcome = 0
     buys = wins = 0
     notional = fee = pnl = 0.0
+    buy_sides: Counter[str] = Counter()
     for (
         decision_id,
         prediction_id,
         _run_id,
         decision,
+        side,
         shares,
         fill_notional,
         fill_fee,
@@ -182,26 +188,28 @@ def main() -> int:
         if int(prediction_id) not in valid_outcomes:
             skipped_no_outcome += 1
             continue
-        outcome = valid_outcomes[int(prediction_id)]
+        bracket_won = valid_outcomes[int(prediction_id)]
+        won = settled_won(bracket_won=bracket_won, side=str(side))
         row_pnl = None
         if decision == "BUY":
             row_pnl = shadow_pnl(
                 shares=float(shares),
                 notional=float(fill_notional),
                 fee=float(fill_fee),
-                won=outcome,
+                won=won,
             )
             buys += 1
+            buy_sides[str(side)] += 1
             notional += float(fill_notional)
             fee += float(fill_fee)
             pnl += row_pnl
-            wins += int(outcome)
+            wins += int(won)
         label_id, label_computed_at = valid_label_info[int(prediction_id)]
         settlements.append(
             ShadowSettlement(
                 decision_id=int(decision_id),
                 label_id=label_id,
-                outcome=outcome,
+                outcome=won,
                 pnl=row_pnl,
                 settled_at=label_computed_at,
             )
@@ -221,7 +229,8 @@ def main() -> int:
         f"shadow_rows={len(shadow_rows)} candidates={len(settlements)} "
         f"settled={settled} skipped_no_outcome={skipped_no_outcome} "
         f"converted_units={converted_units} invalid_groups={invalid_groups} "
-        f"buys={buys} wins={wins_text} notional={notional:.4f} "
+        f"buys={buys} buy_sides={dict(sorted(buy_sides.items()))} "
+        f"wins={wins_text} notional={notional:.4f} "
         f"fee={fee:.4f} pnl={pnl:.4f} roi={roi:.2%}"
         + (" resettle=1" if args.resettle else "")
         + (" dry_run=1" if args.dry_run else ""),

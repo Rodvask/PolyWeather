@@ -39,6 +39,7 @@ from polyweather.domain.shadow import (
     ShadowPnl,
     ShadowPosition,
     ShadowSettlement,
+    position_mark_bid,
 )
 from polyweather.models.baseline import ForecastSample
 from polyweather.storage import (
@@ -816,10 +817,10 @@ class PostgresStore:
                         probability, probability_lcb, book_observed_at, best_ask,
                         fill_shares, fill_average_price, fill_notional, fill_fee,
                         fee_per_share, net_edge, decision, drift_multiplier,
-                        drift_reason
+                        drift_reason, side
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (run_id, prediction_id, config_hash) DO NOTHING
                     RETURNING decision_id
@@ -848,6 +849,7 @@ class PostgresStore:
                         decision.decision,
                         decision.drift_multiplier,
                         decision.drift_reason,
+                        decision.side,
                     ),
                 ).fetchone()
                 if row is not None:
@@ -925,6 +927,7 @@ class PostgresStore:
                     d.fill_notional,
                     d.settled_at,
                     d.pnl,
+                    d.side,
                     coalesce(
                         d.event_id,
                         d.station_id || '|' || d.statistic || '|' || r.target_date::text
@@ -954,10 +957,11 @@ class PostgresStore:
             + """
             SELECT c.target_date, c.station_id, c.statistic, c.event_id,
                    c.fill_notional, c.decision_id, c.yes_token,
-                   c.fill_shares, c.fill_fee, b.best_bid, b.observed_at
+                   c.fill_shares, c.fill_fee, c.side, b.best_bid, b.best_ask,
+                   b.observed_at
             FROM chosen c
             LEFT JOIN LATERAL (
-                SELECT bs.best_bid, bs.observed_at
+                SELECT bs.best_bid, bs.best_ask, bs.observed_at
                 FROM book_snapshots bs
                 WHERE bs.token_id = c.yes_token
                   AND c.yes_token IS NOT NULL
@@ -993,8 +997,12 @@ class PostgresStore:
                     token_id=None if row[6] is None else str(row[6]),
                     shares=float(row[7]),
                     fee=float(row[8]),
-                    mark_bid=None if row[9] is None else float(row[9]),
-                    mark_observed_at=row[10],
+                    mark_bid=position_mark_bid(
+                        side=str(row[9]),
+                        best_bid=row[10],
+                        best_ask=row[11],
+                    ),
+                    mark_observed_at=row[12],
                 )
                 for row in positions
             ],

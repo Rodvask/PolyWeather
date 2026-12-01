@@ -75,11 +75,14 @@ def size_order(
     """Return a 2-decimal share count for the plan's expected fill.
 
     ``plan`` is a probe at the maximum allowed size, so its fill cost is the
-    worst case. ``probability`` is the model's point estimate; the conservative
-    bound only gates the edge inside ``plan_buy_order``. ``replan`` rebuilds the
-    order at a candidate share count and must return ``None`` when that size is
-    not executable. The caller rebuilds the order for the returned quantity
-    before risk approval and submission.
+    worst case. It may be a below-gate diagnostic plan: the maximum-size fill is
+    the worst fill on the ladder, so the configured ``min_edge`` must be applied
+    to the resized plan, not to the probe (``scripts/preflight_orders.py`` does
+    that). ``probability`` is the model's point estimate; the conservative bound
+    only gates the edge inside ``plan_buy_order``. ``replan`` rebuilds the order
+    at a candidate share count and must return ``None`` when that size is not
+    executable. The caller rebuilds the order for the returned quantity before
+    risk approval and submission.
     """
     probe_cost = _unit_cost(plan)
     if probe_cost <= 0.0:

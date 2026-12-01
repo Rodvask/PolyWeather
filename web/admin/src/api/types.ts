@@ -111,9 +111,13 @@ export interface PredictionRun {
 
 export type DecisionKind = "BUY" | "NO_EDGE" | "DUPLICATE_EVENT";
 
+/** Contract the paper fill bought: YES pays when the bracket settles. */
+export type DecisionSide = "YES" | "NO";
+
 export interface Decision {
   decision_id: number;
   decision: DecisionKind;
+  side: DecisionSide;
   station_id: string;
   statistic: string;
   bracket_label: string;
@@ -135,6 +139,7 @@ export interface Decision {
 
 export interface OpenPosition {
   decision_id: number;
+  side: DecisionSide;
   station_id: string;
   statistic: string;
   bracket_label: string;

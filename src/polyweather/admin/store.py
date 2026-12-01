@@ -46,6 +46,7 @@ _SHADOW_CHOSEN_CTE = """
             d.statistic,
             d.event_id,
             d.bracket_label,
+            d.side,
             d.outcome,
             d.fill_shares,
             d.fill_average_price,
@@ -275,7 +276,7 @@ class AdminStore:
     def recent_decisions(self, limit: int = 8) -> list[dict[str, Any]]:
         return self._rows(
             """
-            SELECT d.decision_id, d.decision, d.station_id, d.statistic,
+            SELECT d.decision_id, d.decision, d.side, d.station_id, d.statistic,
                    d.bracket_label, d.probability_lcb, d.best_ask, d.net_edge,
                    d.fill_shares, d.fill_average_price, d.fill_notional,
                    d.fill_fee, d.pnl, d.outcome, d.created_at, d.settled_at,
@@ -321,7 +322,7 @@ class AdminStore:
         return self._rows(
             _SHADOW_CHOSEN_CTE
             + """
-            SELECT decision_id, station_id, statistic, bracket_label,
+            SELECT decision_id, side, station_id, statistic, bracket_label,
                    fill_shares, fill_average_price, fill_notional,
                    net_edge, book_observed_at,
                    target_date, model_version
