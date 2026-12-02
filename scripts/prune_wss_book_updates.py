@@ -127,7 +127,8 @@ def main() -> int:
     if result is None:
         # Same ``skipped <table>: <reason>`` line, window and JSON shape as the
         # spec-driven pruners, so a cron + systemd overlap reads the same in
-        # both runtimes.
+        # both runtimes. This pruner reports its window as ``keep_hours`` (it
+        # takes ``--keep-hours``), not ``keep_days``.
         report(
             [skipped_result(LOCK_NAME, keep_hours=args.keep_hours)],
             as_json=args.json,

@@ -1,5 +1,6 @@
 """Tests for operational health evaluation."""
 
+import inspect
 from datetime import UTC, datetime, timedelta
 
 from polyweather.ops.health import (
@@ -181,6 +182,10 @@ def test_pruned_tables_match_every_record_prune_health_caller() -> None:
     expected = {spec.name for spec in RETENTION_SPECS} | legacy
     assert set(PRUNED_TABLES) == expected
     assert len(PRUNED_TABLES) == len(expected)
+
+    for module in (prune_quote_ticks, prune_wss_book_updates):
+        # The legacy pruner records health for the table named by its lock.
+        assert "record_prune_health(store, LOCK_NAME)" in inspect.getsource(module.main)
 
     # No leftover threshold: a prune_* source without a pruner would warn
     # forever (or hide the real one) and is not evidence of a running job.
