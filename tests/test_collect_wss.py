@@ -729,7 +729,7 @@ def test_timer_flush_writes_nothing_without_pending_state() -> None:
     assert len(recorder.book_updates) == 1
 
 
-def test_forced_flush_stores_nothing_derived_from_a_forgotten_book() -> None:
+def test_forgetting_a_book_keeps_a_pending_quote_and_drops_the_snapshot() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
     cache.handle(_book_message(), received_at=T0)
@@ -746,16 +746,170 @@ def test_forced_flush_stores_nothing_derived_from_a_forgotten_book() -> None:
     assert len(recorder.quotes) == 1
     assert len(recorder.book_updates) == 1
 
-    # A malformed book resets the token: its levels were never observed, so
-    # neither its pending top nor an empty snapshot may be stored.
+    # A malformed book resets the token: the reset book's levels were never
+    # observed, so no timer flush may derive a snapshot from them.
+    forgotten_at = T0 + timedelta(seconds=5)
     cache.handle(
         _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
-        received_at=T0 + timedelta(seconds=5),
+        received_at=forgotten_at,
     )
 
     assert cache.flush_pending(now=T0 + timedelta(seconds=6), force=True) == 0
-    assert len(recorder.quotes) == 1
+    # The pending top of book was observed by a message that succeeded, so it
+    # is stored at its own venue time instead of being dropped with the book.
+    assert [(quote.bid_price, quote.bid_size) for quote in recorder.quotes] == [
+        (Decimal("0.09"), Decimal("163939.58")),
+        (Decimal("0.10"), Decimal("5")),
+    ]
+    assert recorder.quotes[1].observed_at == changed_at
+    assert recorder.quotes[1].received_at == forgotten_at
     assert len(recorder.book_updates) == 1
+
+
+def test_forgotten_book_is_re_requested_at_most_once_per_interval() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+    cache.handle(
+        _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
+        received_at=T0 + timedelta(seconds=1),
+    )
+
+    # The venue only resends a book on a new subscription, so a forgotten book
+    # would stay dark until the next reconnect unless the open connection asks
+    # for a fresh one.
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=2)) == ["yes-token"]
+
+    # A token that keeps failing is asked for at most once per interval.
+    cache.handle(
+        _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
+        received_at=T0 + timedelta(seconds=3),
+    )
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=20)) == []
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=32)) == ["yes-token"]
+
+    # A fresh book ends the re-requests: the token observed its book again.
+    cache.handle(_book_message(), received_at=T0 + timedelta(seconds=40))
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=100)) == []
+
+
+def test_reconnect_drops_queued_book_requests() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+    cache.handle(
+        _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
+        received_at=T0 + timedelta(seconds=1),
+    )
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=2)) == ["yes-token"]
+
+    # The reconnect resubscribes everything, so the venue resends every book
+    # and a queued re-request must not suppress one on the new socket.
+    cache.start_connection(
+        {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+        {"yes-token": "market-1"},
+    )
+
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=3)) == []
+
+
+def test_subscription_update_keeps_its_token_lists_when_the_flush_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _FailingRecorder()
+    cache = collect_wss.BookCache(recorder, snapshot_seconds=60.0, quote_seconds=10.0)
+    cache.start_connection(
+        {
+            "0xmarket-yes-token.POLYMARKET": "yes-token",
+            "0xmarket2-no-token.POLYMARKET": "no-token",
+        },
+        {"yes-token": "market-1", "no-token": "market-2"},
+    )
+    cache.handle(_book_message(), received_at=T0)
+    cache.handle(_book_message() | {"asset_id": "no-token"}, received_at=T0)
+    changed_at = T0 + timedelta(seconds=2)
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            token_id="no-token",
+            timestamp=str(int(changed_at.timestamp() * 1000)),
+        ),
+        received_at=changed_at,
+    )
+
+    # The removed token's last observed state cannot be stored: the writer
+    # fails on the forced flush. The caller still needs its delta, otherwise
+    # the tracked tokens and the live subscription set drift apart.
+    recorder.fail_next = "quote"
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        added, removed = cache.update_subscriptions(
+            {
+                "0xmarket-yes-token.POLYMARKET": "yes-token",
+                "0xmarket3-added-token.POLYMARKET": "added-token",
+            },
+            {"yes-token": "market-1", "added-token": "market-3"},
+        )
+
+    assert (added, removed) == (["added-token"], ["no-token"])
+    assert "failed to flush the state of removed tokens" in caplog.text
+
+    # The token set was updated anyway: the added token is tracked and the
+    # removed one is dropped.
+    cache.handle(_book_message() | {"asset_id": "added-token"}, received_at=changed_at)
+    cache.handle(_book_message() | {"asset_id": "no-token"}, received_at=changed_at)
+    assert [quote.token_id for quote in recorder.quotes] == [
+        "yes-token",
+        "no-token",
+        "added-token",
+    ]
+
+
+class _UnhashableEventType(str):
+    """A decoded event type that cannot be hashed, like a list or a dict."""
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+def test_unhashable_event_type_cannot_break_the_stream() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    cache.handle(_book_message(), received_at=T0)
+
+    # A book-mutating message fails after its event type was read from the
+    # wire: deciding whether the book may be half-applied must not hash that
+    # value, or the failure escapes the handler and ends the stream.
+    cache.handle(
+        _book_message()
+        | {
+            "event_type": _UnhashableEventType("book"),
+            "bids": "oops",
+        },
+        received_at=T0 + timedelta(seconds=1),
+    )
+
+    assert cache.handler_errors == {"book": 1}
+    # The book was forgotten, not left half applied: price changes are ignored
+    # until the venue sends a fresh book, and the stream keeps running.
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int((T0 + timedelta(seconds=20)).timestamp() * 1000)),
+        ),
+        received_at=T0 + timedelta(seconds=20),
+    )
+    assert len(recorder.book_updates) == 1
+    cache.handle(_book_message(), received_at=T0 + timedelta(seconds=60))
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int((T0 + timedelta(seconds=61)).timestamp() * 1000)),
+        ),
+        received_at=T0 + timedelta(seconds=61),
+    )
+    assert len(recorder.book_updates) == 2
 
 
 def test_subscription_update_flushes_only_the_removed_tokens() -> None:
@@ -1536,6 +1690,63 @@ def test_shutdown_flushes_and_closes_the_writer_when_the_flusher_crashed(
     assert "periodic flush task failed" in caplog.text
 
 
+def test_shutdown_closes_the_writer_when_the_final_flush_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+
+    class _Writer:
+        def __init__(self, dsn: str, **kwargs: object) -> None:
+            del dsn, kwargs
+
+        def enqueue_quote(self, record: QuoteTickRecord) -> None:
+            del record
+
+        def enqueue_trade(self, record: TradeTickRecord) -> None:
+            del record
+
+        def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
+            del record
+
+        def close(self) -> None:
+            events.append("close")
+
+    def failing_final_flush(_self: object, *, now: datetime, force: bool = False) -> int:
+        del now
+        if force:
+            raise RuntimeError("final flush exploded")
+        return 0
+
+    async def fake_discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
+        return (
+            ["slug"],
+            {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+            {"yes-token": "market-1"},
+        )
+
+    async def fake_stream(
+        url: str,
+        cache: collect_wss.BookCache,
+        token_ids: list[str],
+        stop: asyncio.Event,
+        **_: object,
+    ) -> None:
+        del url, cache, token_ids
+        await stop.wait()
+
+    monkeypatch.setattr(collect_wss, "TickWriter", _Writer)
+    monkeypatch.setattr(collect_wss.BookCache, "flush_pending", failing_final_flush)
+    monkeypatch.setattr(collect_wss, "_discover", fake_discover)
+    monkeypatch.setattr(collect_wss, "_stream_until", fake_stream)
+
+    # The final flush failing is reported, and the rows already queued still
+    # reach Postgres because the writer is closed regardless.
+    with pytest.raises(RuntimeError, match="final flush exploded"):
+        asyncio.run(collect_wss.run(_args(seconds=0.05)))
+
+    assert events == ["close"]
+
+
 class _FakeSocket:
     """Stand-in for an open market connection that records sent frames."""
 
@@ -1831,6 +2042,68 @@ def test_rediscovery_returns_when_discovery_is_interrupted_by_stop(
     assert socket.sent == []
 
 
+def test_connection_re_requests_a_forgotten_book_on_the_open_socket() -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    socket = _FakeSocket()
+    cache.handle(_book_message(), received_at=T0)
+    cache.handle(
+        _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
+        received_at=T0 + timedelta(seconds=1),
+    )
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._refetch_forgotten_books(socket, cache, stop, interval=0.01)
+        )
+        try:
+            await _wait_until(lambda: len(socket.sent) >= 1)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    asyncio.run(scenario())
+
+    # The market channel answers a subscribe frame with a fresh book per added
+    # token, so this re-request recovers the token without a reconnect.
+    assert [json.loads(frame) for frame in socket.sent] == [
+        {"assets_ids": ["yes-token"], "operation": "subscribe"}
+    ]
+
+
+def test_connection_sends_no_book_re_request_when_nothing_was_forgotten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    socket = _FakeSocket()
+    cache.handle(_book_message(), received_at=T0)
+    polls: list[int] = []
+    take = cache.take_refetch_tokens
+
+    def counting_take(*, now: datetime) -> list[str]:
+        polls.append(1)
+        return take(now=now)
+
+    monkeypatch.setattr(cache, "take_refetch_tokens", counting_take)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._refetch_forgotten_books(socket, cache, stop, interval=0.01)
+        )
+        try:
+            await _wait_until(lambda: len(polls) >= 2)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    asyncio.run(scenario())
+
+    assert socket.sent == []
+
+
 class _FakeConnection:
     """Async context manager standing in for ``websockets.asyncio.client.connect``."""
 
@@ -1883,6 +2156,51 @@ def test_connection_background_task_failure_is_logged(
     assert "background task heartbeat failed" in caplog.text
     assert "heartbeat send failed" in caplog.text
     assert caplog.text.count("background task") == 1
+
+
+def test_connection_runs_the_book_re_request_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    socket = _FakeSocket()
+    started: list[str] = []
+
+    async def recording_refetch(
+        websocket: object,
+        cache: object,
+        stop: object,
+        **kwargs: object,
+    ) -> None:
+        del websocket, cache, stop, kwargs
+        started.append("refetch")
+        await asyncio.sleep(3600)
+
+    async def quiet_task(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        await asyncio.sleep(3600)
+
+    async def closed_stream(websocket: object, cache: object) -> None:
+        del websocket, cache
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(collect_wss, "connect", lambda *args, **kwargs: _FakeConnection(socket))
+    monkeypatch.setattr(collect_wss, "_refetch_forgotten_books", recording_refetch)
+    monkeypatch.setattr(collect_wss, "_heartbeat", quiet_task)
+    monkeypatch.setattr(collect_wss, "_rediscover_into_socket", quiet_task)
+    monkeypatch.setattr(collect_wss, "_read_messages", closed_stream)
+
+    asyncio.run(
+        collect_wss._run_connection(
+            "wss://example.test/market",
+            _cache(_Recorder()),
+            ["yes-token"],
+            asyncio.Event(),
+            rediscover_seconds=60.0,
+        )
+    )
+
+    # A forgotten book is only recovered if the open connection runs the
+    # re-request loop.
+    assert started == ["refetch"]
 
 
 class _FakeWebSocket:
