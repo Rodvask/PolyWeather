@@ -20,10 +20,10 @@ never depends on a reconnect. Pending quote and snapshot state is stored on a
 timer, so a token that goes quiet does not keep its last state unpublished. A
 message that fails is logged and counted, forgets the books it may have
 half-applied when it can mutate them, and never ends the stream. A forgotten
-book is re-requested on the open socket, because the venue only resends a book
-on a new subscription and the connection stays up for hours; a failing timer
-flush is logged and retried, and shutdown always forces the last flush and
-closes the writer.
+book is re-requested on the open socket -- the venue only answers a new
+subscription with a book, and the connection stays up for hours -- so the
+token leaves and rejoins the subscription; a failing timer flush is logged and
+retried, and shutdown always forces the last flush and closes the writer.
 
 Example:
     docker compose --env-file .env -f docker/compose.yaml up -d
@@ -44,7 +44,7 @@ import signal
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -362,6 +362,12 @@ class BookCache:
     def handle(self, message: dict[str, Any], *, received_at: datetime) -> None:
         """Dispatch one decoded message; unknown event types are ignored."""
         event_type = message.get("event_type")
+        # A book-mutating handler may apply part of its levels before it fails,
+        # and the pending top it leaves behind was read from that half-applied
+        # book. Snapshotting the pending state before the handler lets the
+        # failure path store only a top an earlier message observed.
+        mutating = _may_have_mutated_the_book(event_type)
+        pending_before = self._pending_tops(message) if mutating else {}
         try:
             if event_type == "book":
                 self._on_book(message, received_at=received_at)
@@ -373,7 +379,11 @@ class BookCache:
                 LOG.debug("ignoring market event %s", event_type)
         except WssTickError:
             LOG.warning("invalid market event %s: %s", event_type, message, exc_info=True)
-            self._forget_books(message, received_at=received_at)
+            self._forget_books(
+                message,
+                received_at=received_at,
+                pending_before=pending_before,
+            )
         except Exception:
             # One malformed message must not end the stream. A ``book`` or
             # ``price_change`` that fails may have applied part of its levels,
@@ -387,34 +397,63 @@ class BookCache:
                 event_type,
                 self.handler_errors[key],
             )
-            if _may_have_mutated_the_book(event_type):
-                self._forget_books(message, received_at=received_at)
+            if mutating:
+                self._forget_books(
+                    message,
+                    received_at=received_at,
+                    pending_before=pending_before,
+                )
 
-    def _forget_books(self, message: dict[str, Any], *, received_at: datetime) -> None:
-        """Drop books a failed message may have half-applied until the next ``book``.
-
-        Everything derived from the book is cleared too, so a timer flush cannot
-        store a snapshot of the emptied book or a top of book whose level the
-        failed message dropped. The pending top of book is the exception: a
-        message that succeeded observed it at its own venue time, so it is
-        stored before the book it was read from is dropped. The token is queued
-        for a book re-request, because nothing else asks the venue for one and
-        the connection stays open for hours.
-        """
+    @staticmethod
+    def _affected_token_ids(message: dict[str, Any]) -> list[str]:
+        """Return the token ids a message names, as the forget path reads them."""
         changes = message.get("price_changes")
         asset_ids = [message.get("asset_id")]
         if isinstance(changes, list):
             asset_ids += [c.get("asset_id") for c in changes if isinstance(c, dict)]
-        for asset_id in asset_ids:
-            token = self._tokens.get(str(asset_id))
+        return [str(asset_id) for asset_id in asset_ids]
+
+    def _pending_tops(self, message: dict[str, Any]) -> dict[str, PendingTop]:
+        """Return the pending top of book of every token a message can affect."""
+        pending: dict[str, PendingTop] = {}
+        for token_id in self._affected_token_ids(message):
+            token = self._tokens.get(token_id)
+            if token is not None and token.pending is not None:
+                pending[token_id] = token.pending
+        return pending
+
+    def _forget_books(
+        self,
+        message: dict[str, Any],
+        *,
+        received_at: datetime,
+        pending_before: Mapping[str, PendingTop],
+    ) -> None:
+        """Drop books a failed message may have half-applied until the next ``book``.
+
+        Everything derived from the book is cleared too, so a timer flush cannot
+        store a snapshot of the emptied book or a top of book whose level the
+        failed message dropped. A pending top of book that predates the failed
+        message is the exception: a message that succeeded observed it at its
+        own venue time, so it is stored before the book it was read from is
+        dropped. The top the failed message set itself is dropped with that
+        book, because it was read from the levels that may be half applied. The
+        token is queued for a book re-request, because nothing else asks the
+        venue for one and the connection stays open for hours.
+        """
+        for token_id in self._affected_token_ids(message):
+            token = self._tokens.get(token_id)
             if token is None:
                 continue
-            try:
-                self._emit_pending_quote(token, received_at=received_at, force=True)
-            except Exception:
-                # The book is forgotten either way: a failing writer must not
-                # turn this handler into the failure that ends the stream.
-                LOG.exception("failed to store the pending quote of %s", token.token_id)
+            observed = pending_before.get(token_id)
+            if observed is not None:
+                token.pending = observed
+                try:
+                    self._emit_pending_quote(token, received_at=received_at, force=True)
+                except Exception:
+                    # The book is forgotten either way: a failing writer must not
+                    # turn this handler into the failure that ends the stream.
+                    LOG.exception("failed to store the pending quote of %s", token.token_id)
             token.book = ReplayedBook()
             token.initialized = False
             token.pending = None
@@ -427,10 +466,11 @@ class BookCache:
 
         A failed ``book`` or ``price_change`` resets the local book and the
         venue does not resend one by itself, so the token would stay dark until
-        the next reconnect. The market channel answers a ``subscribe`` frame
-        with a fresh ``book`` per added asset id, so the connection asks for
-        one; a token that keeps failing is asked for at most once per
-        ``REFETCH_INTERVAL_S`` instead of on every failed message.
+        the next reconnect. The market channel answers a subscription for an
+        asset it did not track with a fresh ``book``, so the connection leaves
+        the subscription and joins it again; a token that keeps failing is
+        asked for at most once per ``REFETCH_INTERVAL_S`` instead of on every
+        failed message.
         """
         due = [
             token_id
@@ -934,14 +974,15 @@ async def _refetch_forgotten_books(
     *,
     interval: float = REFETCH_POLL_S,
 ) -> None:
-    """Ask for a fresh ``book`` of every token whose book was forgotten.
+    """Re-subscribe every token whose book was forgotten, to get a fresh book.
 
     The venue never resends a book on its own, and the connection stays open for
     hours, so a token whose book a failed message dropped would stay dark until
-    the next reconnect. The market channel answers a ``subscribe`` frame with a
-    fresh ``book`` per added asset id, so the token recovers on the open socket;
-    ``take_refetch_tokens`` keeps a token that keeps failing to one request per
-    interval.
+    the next reconnect. A ``subscribe`` frame for an asset the venue already
+    tracks is not a new subscription, so its answer is not guaranteed to carry a
+    book: the token is unsubscribed and subscribed again, which the market
+    channel answers with a fresh ``book``. ``take_refetch_tokens`` keeps a token
+    that keeps failing to one re-request per interval.
     """
     while True:
         try:
@@ -954,10 +995,20 @@ async def _refetch_forgotten_books(
         if not token_ids:
             continue
         try:
+            await websocket.send(resubscribe_frame("unsubscribe", token_ids))
             await websocket.send(resubscribe_frame("subscribe", token_ids))
         except (WebSocketException, OSError):
             LOG.debug("book re-request failed; the connection is closing")
             return
+        except Exception:
+            # The token stays queued, so the next interval re-requests it
+            # instead of leaving it dark until a reconnect.
+            LOG.warning(
+                "book re-request failed; retrying in %ss",
+                REFETCH_INTERVAL_S,
+                exc_info=True,
+            )
+            continue
         LOG.info("re-requested the book of %s", token_ids)
 
 

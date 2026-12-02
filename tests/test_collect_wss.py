@@ -813,6 +813,39 @@ def test_reconnect_drops_queued_book_requests() -> None:
     assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=3)) == []
 
 
+def test_subscription_update_drops_queued_book_requests_of_removed_tokens() -> None:
+    recorder = _Recorder()
+    cache = collect_wss.BookCache(recorder, snapshot_seconds=60.0, quote_seconds=10.0)
+    cache.start_connection(
+        {
+            "0xmarket-yes-token.POLYMARKET": "yes-token",
+            "0xmarket2-no-token.POLYMARKET": "no-token",
+        },
+        {"yes-token": "market-1", "no-token": "market-2"},
+    )
+    cache.handle(_book_message(), received_at=T0)
+    cache.handle(_book_message() | {"asset_id": "no-token"}, received_at=T0)
+    for token_id in ("yes-token", "no-token"):
+        cache.handle(
+            _book_message() | {"asset_id": token_id, "bids": "oops"},
+            received_at=T0 + timedelta(seconds=1),
+        )
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=2)) == [
+        "no-token",
+        "yes-token",
+    ]
+
+    # A removed token is unsubscribed by the caller: re-requesting its book
+    # would subscribe the dropped token again.
+    added, removed = cache.update_subscriptions(
+        {"0xmarket-yes-token.POLYMARKET": "yes-token"},
+        {"yes-token": "market-1"},
+    )
+
+    assert (added, removed) == ([], ["no-token"])
+    assert cache.take_refetch_tokens(now=T0 + timedelta(seconds=40)) == ["yes-token"]
+
+
 def test_subscription_update_keeps_its_token_lists_when_the_flush_fails(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -863,6 +896,79 @@ def test_subscription_update_keeps_its_token_lists_when_the_flush_fails(
         "no-token",
         "added-token",
     ]
+
+
+def test_pending_top_from_the_failing_message_is_not_stored(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _FailingRecorder()
+    cache = _cache(recorder, snapshot_seconds=1.0)
+    cache.handle(_book_message(), received_at=T0)
+
+    # The price change applies its level, then its snapshot fails: the top it
+    # left pending was read from a book that may be half applied, so storing it
+    # would publish a state the venue never sent.
+    recorder.fail_next = "book"
+    failing_at = T0 + timedelta(seconds=2)
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        cache.handle(
+            _price_change(
+                price="0.10",
+                size="5",
+                timestamp=str(int(failing_at.timestamp() * 1000)),
+            ),
+            received_at=failing_at,
+        )
+
+    assert cache.handler_errors == {"price_change": 1}
+    assert [(quote.bid_price, quote.bid_size) for quote in recorder.quotes] == [
+        (Decimal("0.09"), Decimal("163939.58"))
+    ]
+    assert cache.flush_pending(now=failing_at + timedelta(seconds=30), force=True) == 0
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 1
+
+
+def test_pending_top_from_a_prior_message_survives_a_failing_message(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _FailingRecorder()
+    cache = _cache(recorder, snapshot_seconds=1.0)
+    cache.handle(_book_message(), received_at=T0)
+    observed_at = T0 + timedelta(seconds=2)
+    cache.handle(
+        _price_change(
+            price="0.10",
+            size="5",
+            timestamp=str(int(observed_at.timestamp() * 1000)),
+        ),
+        received_at=observed_at,
+    )
+    # Inside the quote interval: the top of book waits for the timer.
+    assert len(recorder.quotes) == 1
+    assert len(recorder.book_updates) == 2
+
+    # The next message moves the top again and then fails, so only the top the
+    # successful message observed may be stored.
+    recorder.fail_next = "book"
+    failing_at = observed_at + timedelta(seconds=1)
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        cache.handle(
+            _price_change(
+                price="0.11",
+                size="7",
+                timestamp=str(int(failing_at.timestamp() * 1000)),
+            ),
+            received_at=failing_at,
+        )
+
+    assert cache.handler_errors == {"price_change": 1}
+    assert [(quote.bid_price, quote.bid_size) for quote in recorder.quotes] == [
+        (Decimal("0.09"), Decimal("163939.58")),
+        (Decimal("0.10"), Decimal("5")),
+    ]
+    assert recorder.quotes[1].observed_at == observed_at
+    assert recorder.quotes[1].received_at == failing_at
 
 
 class _UnhashableEventType(str):
@@ -2058,18 +2164,56 @@ def test_connection_re_requests_a_forgotten_book_on_the_open_socket() -> None:
             collect_wss._refetch_forgotten_books(socket, cache, stop, interval=0.01)
         )
         try:
-            await _wait_until(lambda: len(socket.sent) >= 1)
+            await _wait_until(lambda: len(socket.sent) >= 2)
         finally:
             stop.set()
             await asyncio.wait_for(task, 1.0)
 
     asyncio.run(scenario())
 
-    # The market channel answers a subscribe frame with a fresh book per added
-    # token, so this re-request recovers the token without a reconnect.
-    assert [json.loads(frame) for frame in socket.sent] == [
-        {"assets_ids": ["yes-token"], "operation": "subscribe"}
+    # A duplicate subscribe for an asset the venue already knows need not be
+    # answered with a book, so the re-request leaves the subscription and joins
+    # it again: the venue answers the added asset id with a fresh book.
+    assert [json.loads(frame) for frame in socket.sent[:2]] == [
+        {"assets_ids": ["yes-token"], "operation": "unsubscribe"},
+        {"assets_ids": ["yes-token"], "operation": "subscribe"},
     ]
+
+
+def test_book_re_request_survives_a_send_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _Recorder()
+    cache = _cache(recorder)
+    socket = _FlakySendSocket()
+    cache.handle(_book_message(), received_at=T0)
+    cache.handle(
+        _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
+        received_at=T0 + timedelta(seconds=1),
+    )
+    # Shorten the re-request interval so the retry is observable in a test.
+    monkeypatch.setattr(collect_wss, "REFETCH_INTERVAL_S", 0.02)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            collect_wss._refetch_forgotten_books(socket, cache, stop, interval=0.01)
+        )
+        try:
+            await _wait_until(lambda: len(socket.sent) >= 3)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 1.0)
+
+    with caplog.at_level(logging.WARNING, logger="polyweather.wss"):
+        asyncio.run(scenario())
+
+    operations = [json.loads(frame)["operation"] for frame in socket.sent]
+    # The failed subscribe neither ends the loop nor loses the token: the next
+    # interval re-requests it from the beginning.
+    assert operations[:3] == ["unsubscribe", "unsubscribe", "subscribe"]
+    assert "book re-request failed" in caplog.text
 
 
 def test_connection_sends_no_book_re_request_when_nothing_was_forgotten(
@@ -2102,6 +2246,20 @@ def test_connection_sends_no_book_re_request_when_nothing_was_forgotten(
     asyncio.run(scenario())
 
     assert socket.sent == []
+
+
+class _FlakySendSocket(_FakeSocket):
+    """Socket whose first ``subscribe`` frame fails, like a transient send error."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failed = False
+
+    async def send(self, frame: str) -> None:
+        if json.loads(frame)["operation"] == "subscribe" and not self.failed:
+            self.failed = True
+            raise RuntimeError("send failed")
+        self.sent.append(frame)
 
 
 class _FakeConnection:
