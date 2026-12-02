@@ -23,7 +23,13 @@ from polyweather.models.baseline import EmpiricalResidualModel, ResidualGroup, R
 ARTIFACT_SCHEMA = 1
 MODEL_FAMILY = "empirical_residual_baseline"
 NOWCAST_MODEL_FAMILY = "metar_nowcast_empirical_residual"
-MODEL_FAMILIES = frozenset({MODEL_FAMILY, NOWCAST_MODEL_FAMILY})
+# The epsilon-floored nowcast challenger reuses the nowcast residual groups but
+# is a separate, non-promotable family so its ladder can never be selected as
+# the production nowcast artifact or the locked primary.
+NOWCAST_FLOOR_MODEL_FAMILY = "metar_nowcast_epsilon_floor"
+MODEL_FAMILIES = frozenset(
+    {MODEL_FAMILY, NOWCAST_MODEL_FAMILY, NOWCAST_FLOOR_MODEL_FAMILY},
+)
 
 
 def resolve_artifact_path(value: str | Path) -> Path:

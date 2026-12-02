@@ -35,6 +35,12 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --station KLAX --ensemble-artifact artifacts/models/ensemble-equal-weight-2026-11-09.json --persist
 .venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --station KLAX --nowcast-artifact artifacts/models/nowcast-gfs-15h-2026-11-09.json --nowcast-sources aviationweather,iem_asos --as-of 2026-11-10T23:30:00Z
 .venv/bin/python scripts/predict_brackets.py --target 2026-11-10 --lead 1 --as-of 2026-11-10T23:30:00Z --station KLAX --nowcast-artifact artifacts/models/nowcast-gfs-15h-2026-11-09.json --nowcast-sources aviationweather,iem_asos --calibration-artifact artifacts/models/calibration-beta-nowcast-market-2026-11-08-highest-s050.json --market-blend-weight 0.5
+# --ladder-floor runs the epsilon-floored challenger ladder:
+# max(count/N, eps) renormalized, no Laplace pseudo-count. It is only accepted
+# with a challenger artifact whose config records the same floor (the
+# production and forward-lock artifacts reject it), and running a challenger
+# artifact without the flag is rejected too.
+.venv/bin/python scripts/predict_brackets.py --target 2026-11-16 --lead 1 --as-of 2026-11-16T23:30:00Z --station KLAX --nowcast-artifact artifacts/models/nowcast-15-2026-11-15-gfs_seamless-lead1-floor1e-3.json --ladder-floor 0.001 --persist
 .venv/bin/python scripts/backfill_closed_events.py --start 2026-11-02 --end 2026-11-08 --cities los-angeles,houston,denver,seattle,miami --kinds highest --fidelity 15
 .venv/bin/python scripts/backfill_closed_events.py --discover --start 2025-01-01 --end 2025-12-31 --kinds highest --fidelity 15
 .venv/bin/python scripts/data_quality_report.py --start 2025-01-01 --end 2025-12-31 --json
@@ -88,6 +94,11 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/nowcast_intraday.py --once --no-drift
 # The scheduler also persists the forward-lock primary; --no-forward-lock opts out.
 .venv/bin/python scripts/nowcast_intraday.py --once --no-forward-lock
+# --challenger-floor also derives, registers and persists the epsilon-floored
+# challenger of the live artifact (own model_version, no fills). Off by default;
+# the deployment does not enable it.
+.venv/bin/python scripts/nowcast_intraday.py --once --challenger-floor 0.001
+.venv/bin/python scripts/nowcast_intraday.py --dry-run --challenger-floor 0.001 --as-of 2026-11-14T23:05:00Z
 .venv/bin/python scripts/healthcheck.py
 .venv/bin/python scripts/healthcheck.py --json
 .venv/bin/python scripts/healthcheck.py --strict

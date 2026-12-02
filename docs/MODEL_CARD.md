@@ -311,10 +311,35 @@ The current-registry command with KBKF included (`n=180`) moves the same way:
 nowcast 0.2178 / 0.4987 / slope 1.4224 → 0.2066 / 0.4204 / slope 1.0042. The
 floor buys log-loss insurance on roughly one event in a hundred at about 6.9
 nats per hit instead of about 4.3 at the production cap of `(N+1)/(N+11) ≈
-0.884`, so the whole ladder can finally exceed 0.95. It is registered as its own
-challenger version; the locked primary and its evaluation do not change. A fixed
+0.884`, so the whole ladder can finally exceed 0.95. A fixed
 in-sample temperature is still not shipped: walk-forward ladder temperature
 (minimum 30 prior events, grid 0.40–2.00) stays a diagnostic.
+
+#### Registration of the challenger track
+
+The floor ships as a second, separately named track, never as a change to the
+locked primary:
+
+- `src/polyweather/models/challenger_artifacts.py` derives the challenger
+  artifact from a registered nowcast artifact. It reuses that artifact's
+  residual groups, `data_cutoff`, `cutoff_hour`, `lead_days` and `n_samples`,
+  and adds `ladder_floor`, `base_model_version` and `base_artifact_sha256` to the
+  config. The version is `<source version>-floor1e-3` and the family is
+  `metar_nowcast_epsilon_floor`, so the source artifact, its registry row and
+  any forward-lock manifest stay byte-identical.
+- `scripts/nowcast_intraday.py --challenger-floor 0.001` registers that artifact
+  once per live version (an existing registration is reused, never rewritten)
+  and persists its runs with `--ladder-floor`, without shadow fills. The flag is
+  off by default.
+- `scripts/predict_brackets.py --ladder-floor ε` accepts the floor only with a
+  challenger artifact whose config declares the same ε. The production and
+  forward-lock artifacts reject the flag, and a challenger artifact refuses to
+  run without it, so a floor can never be persisted under the primary's
+  `model_version`.
+- `scripts/challenger_weekly.py` picks the new scope up from
+  `model_versions.config->>lead_days` without a scope list. The floor value is
+  not tuned on any settled target; promotion of this track is not defined in
+  v1.
 
 ### Forward
 
