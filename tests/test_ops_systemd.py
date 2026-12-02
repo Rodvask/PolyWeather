@@ -5,6 +5,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 UNIT_DIR = ROOT / "deploy" / "systemd"
 TARGET = "polyweather.target"
+ALERT_TEMPLATE = "polyweather-alert@.service"
+ON_FAILURE = "polyweather-alert@%N.service"
 LONG_RUNNING_SERVICES = {
     "polyweather-db.service",
     "polyweather-collector.service",
@@ -43,7 +45,8 @@ def test_every_service_is_started_directly_or_by_a_timer() -> None:
         for path in UNIT_DIR.glob("*.timer")
         if (fields := _fields(path)).get("Unit")
     }
-    services = {path.name for path in UNIT_DIR.glob("*.service")}
+    # Template instances are started by OnFailure, not by the target or a timer.
+    services = {path.name for path in UNIT_DIR.glob("*.service")} - {ALERT_TEMPLATE}
     assert services <= target_wants | timer_units
 
 
@@ -57,6 +60,27 @@ def test_every_service_and_timer_is_part_of_the_target() -> None:
 def test_timers_do_not_pull_in_their_service_on_start() -> None:
     for path in sorted(UNIT_DIR.glob("*.timer")):
         assert "Requires" not in _fields(path), path.name
+
+
+def test_every_service_alerts_on_failure() -> None:
+    services = sorted(UNIT_DIR.glob("*.service"))
+    assert len(services) > 1
+    for path in services:
+        if path.name == ALERT_TEMPLATE:
+            continue
+        assert _fields(path).get("OnFailure") == [ON_FAILURE], path.name
+
+
+def test_alert_template_posts_the_failed_unit_through_the_webhook() -> None:
+    fields = _fields(UNIT_DIR / ALERT_TEMPLATE)
+    # An alert unit that alerts on itself would fail in a loop.
+    assert "OnFailure" not in fields
+    assert fields["Type"] == ["oneshot"]
+    assert "polyweather.target" in fields["PartOf"]
+    exec_start = " ".join(fields["ExecStart"])
+    assert "scripts/alert_unit_failure.py" in exec_start
+    # %i is the failed unit name without its type suffix.
+    assert exec_start.rstrip().endswith("%i.service")
 
 
 def test_installer_installs_and_restarts_the_target() -> None:

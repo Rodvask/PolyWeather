@@ -369,7 +369,7 @@ Capabilities documented and partially verified (smoke 2026-11-10):
 
 **Strategy:** backfill prices/trades/resolutions; forward collection of L2; official labels; model the spread when there is no L2.
 
-**Historical coverage:** there are daily events since Jan-2025 (~22 months), but density is low in 2024/early 2025 (≈1 closed event in 2024 and ≈196 in 2026 in the sample). The backfill must handle slug changes. The weather model is trained with METAR/CLI independent of the venue; Polymarket is used for prices, execution and resolution validation.
+**Historical coverage:** there are daily events since Jan-2025 (~22 months), but density is low in 2024/early 2025 (≈1 closed event in 2024 and ≈196 in 2026 in the sample). The backfill must handle slug changes. The weather model is trained with METAR/CLI independent of the venue; Polymarket is used for prices, execution and resolution validation. The Data API backfills of this window (`data_api_trades`, `data_api_activity`) are a **permanent research corpus and are never pruned**: a rolling retention window would delete the oldest months of a corpus that starts in January 2025, and the activity feed is wallet-anchored and capped (`--activity-wallets`), so a deleted row is not always recoverable by re-fetching.
 
 ## 7. Design implications
 

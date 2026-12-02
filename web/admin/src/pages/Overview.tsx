@@ -40,7 +40,7 @@ function RecentDecisionRow({ decision }: { decision: Decision }) {
       </td>
       <td>
         <span className="strong">
-          {decision.station_id} · {decision.bracket_label}
+          {decision.side} · {decision.station_id} · {decision.bracket_label}
         </span>
         <div className="tiny muted">
           {decision.statistic} · {date(decision.target_date)}

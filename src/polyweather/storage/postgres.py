@@ -39,11 +39,27 @@ from polyweather.domain.shadow import (
     ShadowPnl,
     ShadowPosition,
     ShadowSettlement,
+    position_mark_bid,
 )
 from polyweather.models.baseline import ForecastSample
-from polyweather.storage import catalog_metadata_hash, forecast_content_hash, payload_hash
+from polyweather.storage import (
+    MARKET_METADATA_FIELDS,
+    catalog_metadata_hash,
+    forecast_content_hash,
+    payload_hash,
+)
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations"
+
+
+def market_metadata_hash(market: GammaMarket) -> str:
+    """Return the hash of the stable market projection of a catalog vintage.
+
+    It uses the same field set as the event-level ``catalog_metadata_hash``, so
+    a new event vintage is created by exactly the market changes that also
+    create a new market row.
+    """
+    return payload_hash({field: market.raw.get(field) for field in MARKET_METADATA_FIELDS})
 
 
 def _database_unit(value: object) -> Unit:
@@ -139,7 +155,18 @@ class PostgresStore:
         return int(row[0])
 
     def record_market(self, event_snapshot_id: int, market: GammaMarket) -> int:
+        """Insert a market snapshot only when its stable projection changed.
+
+        Every new event vintage used to re-insert all of its markets, so
+        ``market_snapshots`` grew with markets x event changes. The newest row
+        of the same market is reused when the stable projection is unchanged; a
+        changed projection still writes a new row tied to
+        ``event_snapshot_id``, so the point-in-time readers that pick the newest
+        row at or before ``as_of`` keep returning the state that was current at
+        that time.
+        """
         market_id = market.market_id or market.slug or ""
+        metadata_hash = market_metadata_hash(market)
         tokens = market.token_ids
         row = self.conn.execute(
             """
@@ -147,11 +174,17 @@ class PostgresStore:
                 event_snapshot_id, market_id, event_slug, slug, condition_id, question,
                 label, version, market_protocol, token_yes, token_no, tick_size,
                 min_order_size, neg_risk, accepting_orders, closed, end_date,
-                resolution_source, raw
-            ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s
+                resolution_source, raw, metadata_hash
             )
+            SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                   %s, %s, %s, %s, %s
+            WHERE (
+                SELECT newest.metadata_hash
+                FROM market_snapshots newest
+                WHERE newest.market_id = %s
+                ORDER BY newest.snapshot_id DESC
+                LIMIT 1
+            ) IS DISTINCT FROM %s
             ON CONFLICT (event_snapshot_id, market_id) DO NOTHING
             RETURNING snapshot_id
             """,
@@ -175,15 +208,20 @@ class PostgresStore:
                 market.end_date,
                 market.resolution_source,
                 Jsonb(market.raw),
+                metadata_hash,
+                market_id,
+                metadata_hash,
             ),
         ).fetchone()
         if row is None:
             row = self.conn.execute(
                 """
                 SELECT snapshot_id FROM market_snapshots
-                WHERE event_snapshot_id = %s AND market_id = %s
+                WHERE market_id = %s
+                ORDER BY snapshot_id DESC
+                LIMIT 1
                 """,
-                (event_snapshot_id, market_id),
+                (market_id,),
             ).fetchone()
         if row is None:
             raise RuntimeError(f"market snapshot disappeared: {market_id}")
@@ -779,10 +817,10 @@ class PostgresStore:
                         probability, probability_lcb, book_observed_at, best_ask,
                         fill_shares, fill_average_price, fill_notional, fill_fee,
                         fee_per_share, net_edge, decision, drift_multiplier,
-                        drift_reason
+                        drift_reason, side
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (run_id, prediction_id, config_hash) DO NOTHING
                     RETURNING decision_id
@@ -811,6 +849,7 @@ class PostgresStore:
                         decision.decision,
                         decision.drift_multiplier,
                         decision.drift_reason,
+                        decision.side,
                     ),
                 ).fetchone()
                 if row is not None:
@@ -888,6 +927,7 @@ class PostgresStore:
                     d.fill_notional,
                     d.settled_at,
                     d.pnl,
+                    d.side,
                     coalesce(
                         d.event_id,
                         d.station_id || '|' || d.statistic || '|' || r.target_date::text
@@ -917,10 +957,11 @@ class PostgresStore:
             + """
             SELECT c.target_date, c.station_id, c.statistic, c.event_id,
                    c.fill_notional, c.decision_id, c.yes_token,
-                   c.fill_shares, c.fill_fee, b.best_bid, b.observed_at
+                   c.fill_shares, c.fill_fee, c.side, b.best_bid, b.best_ask,
+                   b.observed_at
             FROM chosen c
             LEFT JOIN LATERAL (
-                SELECT bs.best_bid, bs.observed_at
+                SELECT bs.best_bid, bs.best_ask, bs.observed_at
                 FROM book_snapshots bs
                 WHERE bs.token_id = c.yes_token
                   AND c.yes_token IS NOT NULL
@@ -956,8 +997,12 @@ class PostgresStore:
                     token_id=None if row[6] is None else str(row[6]),
                     shares=float(row[7]),
                     fee=float(row[8]),
-                    mark_bid=None if row[9] is None else float(row[9]),
-                    mark_observed_at=row[10],
+                    mark_bid=position_mark_bid(
+                        side=str(row[9]),
+                        best_bid=row[10],
+                        best_ask=row[11],
+                    ),
+                    mark_observed_at=row[12],
                 )
                 for row in positions
             ],

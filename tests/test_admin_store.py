@@ -180,3 +180,117 @@ def test_paper_metrics_count_one_exposure_per_event(database: None) -> None:
                 (f"{prefix}%",),
             )
             store.conn.commit()
+
+
+def test_admin_queries_expose_the_traded_side(database: None) -> None:
+    """The paper ledger is not YES-only any more; the API must report the side."""
+    assert DSN is not None
+    target = date(2031, 3, 1)
+    as_of = datetime(2031, 2, 28, 12, tzinfo=UTC)
+    config = {"logic_version": 6, "selection": "best_net_edge_per_event"}
+    bracket = Bracket(
+        label="70°F",
+        kind=BracketKind.CLOSED,
+        low=Decimal("69.5"),
+        high=Decimal("70.5"),
+        unit=Unit.F,
+        width=Decimal("1"),
+    )
+    prefix = f"test-admin-side-{uuid4().hex}"
+
+    with PostgresStore(DSN) as store:
+        try:
+            run = PredictionRun(
+                as_of=as_of,
+                data_cutoff=target - timedelta(days=1),
+                target_date=target,
+                model="nowcast",
+                model_version=prefix,
+                lead_days=1,
+                min_samples=60,
+                confidence=0.95,
+                config_hash=payload_hash(config),
+                config=config,
+            )
+            prediction = BracketPrediction(
+                station_id="KLAX",
+                statistic=SettlementStatistic.HIGHEST,
+                event_id=f"event-{prefix}",
+                event_slug=f"highest-temperature-in-test-on-march-1-2031-{prefix}",
+                market_id=f"market-{prefix}",
+                condition_id=None,
+                yes_token=f"yes-{prefix}",
+                bracket=bracket,
+                forecast_f=Decimal("70"),
+                probability=0.35,
+                probability_lcb=0.30,
+                market_price=None,
+                market_price_source=None,
+                market_price_observed_at=None,
+                edge=None,
+                edge_lcb=None,
+                features_hash=payload_hash({"prefix": prefix}),
+            )
+            run_id = store.record_prediction_run(run, [prediction])
+            prediction_id = store.conn.execute(
+                "SELECT prediction_id FROM bracket_predictions WHERE run_id = %s",
+                (run_id,),
+            ).fetchone()[0]
+            assert (
+                store.record_shadow_decisions(
+                    [
+                        ShadowDecision(
+                            run_id=run_id,
+                            prediction_id=int(prediction_id),
+                            config_hash=payload_hash(config),
+                            config=config,
+                            event_id=prediction.event_id,
+                            station_id="KLAX",
+                            statistic="highest",
+                            market_id=prediction.market_id,
+                            yes_token=prediction.yes_token,
+                            bracket_label="70°F",
+                            probability=0.65,
+                            probability_lcb=0.55,
+                            book_observed_at=as_of,
+                            best_ask=0.30,
+                            fill_shares=20.0,
+                            fill_average_price=0.30,
+                            fill_notional=6.0,
+                            fill_fee=0.21,
+                            fee_per_share=0.0105,
+                            net_edge=0.24,
+                            decision="BUY",
+                            side="NO",
+                        ),
+                    ],
+                )
+                == 1
+            )
+
+            decision_id = int(
+                store.conn.execute(
+                    "SELECT decision_id FROM shadow_decisions WHERE run_id = %s",
+                    (run_id,),
+                ).fetchone()[0]
+            )
+            admin = AdminStore(store.conn)
+            decisions = [
+                row
+                for row in admin.recent_decisions(limit=50)
+                if row["decision_id"] == decision_id
+            ]
+            assert [row["side"] for row in decisions] == ["NO"]
+            positions = [
+                row
+                for row in admin.open_positions()
+                if row["decision_id"] == decision_id
+            ]
+            assert [row["side"] for row in positions] == ["NO"]
+        finally:
+            store.conn.rollback()
+            store.conn.execute(
+                "DELETE FROM prediction_runs WHERE model_version = %s",
+                (prefix,),
+            )
+            store.conn.commit()

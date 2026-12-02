@@ -10,7 +10,8 @@ deleted only with ``--apply``.
 The 8-day default keeps the 7-day markout report complete, including its
 oldest day, while stopping the raw quote table from growing without bound.
 Bracket predictions, labels and aggregates are separate tables and are not
-affected.
+affected. Overlapping cron/systemd runs take a per-table advisory lock: the
+second run skips cleanly instead of deleting the same rows twice.
 
 Example:
     .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8
@@ -20,18 +21,24 @@ Example:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyweather.storage.postgres import PostgresStore
+from polyweather.storage.retention import (
+    prune_lock,
+    record_prune_health,
+    report,
+    skipped_result,
+)
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
 MIN_KEEP_DAYS = 8
+LOCK_NAME = "quote_ticks"
 _AGE_SQL = """
     SELECT count(*)
     FROM quote_ticks
@@ -66,6 +73,7 @@ def prune(
     if not apply:
         candidates = int(store.conn.execute(_AGE_SQL, (cutoff,)).fetchone()[0])
         return {
+            "table": LOCK_NAME,
             "cutoff": cutoff.isoformat(),
             "keep_days": keep_days,
             "batch_size": batch_size,
@@ -85,6 +93,7 @@ def prune(
         if removed < batch_size:
             break
     return {
+        "table": LOCK_NAME,
         "cutoff": cutoff.isoformat(),
         "keep_days": keep_days,
         "batch_size": batch_size,
@@ -108,26 +117,27 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args()
 
-    with PostgresStore(args.dsn) as store:
-        result = prune(
-            store,
-            keep_days=args.keep_days,
-            batch_size=args.batch_size,
-            apply=args.apply,
+    with PostgresStore(args.dsn) as store, prune_lock(store.conn, LOCK_NAME) as acquired:
+        result = None
+        if acquired:
+            result = prune(
+                store,
+                keep_days=args.keep_days,
+                batch_size=args.batch_size,
+                apply=args.apply,
+            )
+            if result["applied"]:
+                record_prune_health(store, LOCK_NAME)
+    if result is None:
+        # Same ``skipped <table>: <reason>`` line, window and JSON shape as the
+        # spec-driven pruners, so a cron + systemd overlap reads the same in
+        # both runtimes.
+        report(
+            [skipped_result(LOCK_NAME, keep_days=args.keep_days)],
+            as_json=args.json,
         )
-    if args.json:
-        print(json.dumps(result, indent=2, sort_keys=True))
         return 0
-    if result["applied"]:
-        print(
-            f"deleted={result['deleted']} rows older than {result['cutoff']} "
-            f"(keep_days={result['keep_days']:g}, batches={result['batches']})"
-        )
-    else:
-        print(
-            f"would delete={result['candidates']} rows older than {result['cutoff']} "
-            f"(keep_days={result['keep_days']:g}; pass --apply)"
-        )
+    report([result], as_json=args.json)
     return 0
 
 

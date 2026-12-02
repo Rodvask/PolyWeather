@@ -36,6 +36,18 @@ PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin
 # Raw top-of-book retention: predictions/labels/aggregates are separate.
 25 0,6,12,18 * * * cd /app && /app/.venv/bin/python scripts/prune_quote_ticks.py --apply --keep-days 8 --batch-size 100000
 
+# Forward trade ticks: same window as quotes, the execution report reads both.
+30 0,6,12,18 * * * cd /app && /app/.venv/bin/python scripts/prune_trade_ticks.py --apply --keep-days 8 --batch-size 100000
+
+# REST books: 30 days, never a row a prediction or paper/shadow row used.
+35 0,6,12,18 * * * cd /app && /app/.venv/bin/python scripts/prune_book_snapshots.py --apply --keep-days 30 --batch-size 50000
+
+# Gamma catalog churn: newest vintage per market/event is always kept.
+40 0,6,12,18 * * * cd /app && /app/.venv/bin/python scripts/prune_catalog_snapshots.py --apply --keep-days 30 --batch-size 5000
+
+# data_api_trades/data_api_activity are not pruned: they are a permanent
+# research corpus from January 2025 (docs/RESEARCH.md).
+
 # Price history, drift snapshot and weekly challenger evaluation.
 20 9,21 * * * cd /app && /app/.venv/bin/python scripts/backfill_prices.py
 0  14 * * * cd /app && /app/.venv/bin/python scripts/drift_report.py --start 2025-01-01 --json-out /app/artifacts/drift/latest.json --persist

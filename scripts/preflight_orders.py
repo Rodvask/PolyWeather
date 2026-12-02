@@ -17,6 +17,7 @@ import asyncio
 import json
 import os
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -95,6 +96,64 @@ def _sizing_for_drift(
         sizing_policy,
         multiplier=sizing_policy.multiplier * multiplier,
     )
+
+
+def _replan_at(
+    make_plan: Callable[..., OrderPlan | None],
+    policy: OrderPolicy,
+) -> Callable[[float], OrderPlan | None]:
+    """Return a plan builder for a candidate share count at the same book."""
+
+    def build(size: float) -> OrderPlan | None:
+        return make_plan(policy=replace(policy, max_shares=size))
+
+    return build
+
+
+def _sized_plan(
+    make_plan: Callable[..., OrderPlan | None],
+    *,
+    policy: OrderPolicy,
+    sizing: SizingPolicy | None,
+    probability: float | None,
+) -> tuple[OrderPlan | None, str]:
+    """Return the row's final plan, or the machine-readable reason it has none.
+
+    ``plan_buy_order`` enforces ``min_edge``, and the maximum-size probe is the
+    worst fill on the ladder, so gating the probe would drop a row whose edge
+    only clears at a smaller size. The probe and the sizing passes therefore use
+    a zero-edge diagnostic policy, and the configured gate is applied again to
+    the resized plan that a live adapter would receive. A missing or
+    out-of-range point probability is skipped with ``invalid_probability``
+    instead of raising.
+    """
+    if sizing is None:
+        reasons: list[str] = []
+        plan = make_plan(policy=policy, rejection_reasons=reasons)
+        return plan, "" if plan is not None else (reasons[0] if reasons else "no_fill")
+    if probability is None or not 0.0 <= probability <= 1.0:
+        return None, "invalid_probability"
+    diagnostic = replace(policy, min_edge=0.0)
+    probe_reasons: list[str] = []
+    probe = make_plan(policy=diagnostic, rejection_reasons=probe_reasons)
+    if probe is None:
+        return None, probe_reasons[0] if probe_reasons else "no_fill"
+    shares = size_order(
+        probe,
+        sizing,
+        probability=probability,
+        replan=_replan_at(make_plan, diagnostic),
+    )
+    if shares <= 0.0:
+        return None, "no_size"
+    final_reasons: list[str] = []
+    plan = make_plan(
+        policy=replace(policy, max_shares=shares),
+        rejection_reasons=final_reasons,
+    )
+    if plan is not None:
+        return plan, ""
+    return None, final_reasons[0] if final_reasons else "no_fill"
 
 
 def _intent_report(
@@ -365,6 +424,8 @@ def main() -> int:
         missing_metadata = 0
         no_fill = 0
         no_size = 0
+        edge_gate_rejected = 0
+        invalid_probability = 0
         drift_paused = 0
         drift_reduced = 0
         drift_paused_by_reason: Counter[str] = Counter()
@@ -376,7 +437,7 @@ def main() -> int:
             market_id,
             token_id,
             bracket,
-            _probability,
+            probability,
             lcb,
             event_id,
         ) in rows:
@@ -450,19 +511,22 @@ def main() -> int:
                 sizing_policy,
                 drift_multiplier,
             )
-            plan = make_plan(policy=row_policy)
+            plan, plan_reason = _sized_plan(
+                make_plan,
+                policy=row_policy,
+                sizing=row_sizing,
+                probability=None if probability is None else float(probability),
+            )
             if plan is None:
-                no_fill += 1
-                continue
-            if row_sizing is not None:
-                shares = size_order(plan, row_sizing)
-                if shares <= 0.0:
+                if plan_reason == "no_size":
                     no_size += 1
-                    continue
-                plan = make_plan(policy=replace(policy, max_shares=shares))
-                if plan is None:
+                elif plan_reason == "invalid_probability":
+                    invalid_probability += 1
+                elif plan_reason == "edge_below_min":
+                    edge_gate_rejected += 1
+                else:
                     no_fill += 1
-                    continue
+                continue
             plans.append(plan)
 
         cutoff = datetime.now(UTC) if args.live_books else as_of
@@ -523,6 +587,8 @@ def main() -> int:
         print(
             f"summary plans={len(plans)} no_book={no_book} stale_book={stale_book} "
             f"missing_metadata={missing_metadata} no_fill={no_fill} no_size={no_size} "
+            f"edge_gate_rejected={edge_gate_rejected} "
+            f"invalid_probability={invalid_probability} "
             f"drift_paused={drift_paused} drift_reduced={drift_reduced} "
             f"drift_paused_reasons={dict(sorted(drift_paused_by_reason.items()))} "
             f"live_errors={len(live_errors)} "
@@ -579,6 +645,8 @@ def main() -> int:
                 "missing_metadata": missing_metadata,
                 "no_fill": no_fill,
                 "no_size": no_size,
+                "edge_gate_rejected": edge_gate_rejected,
+                "invalid_probability": invalid_probability,
                 "drift_paused": drift_paused,
                 "drift_paused_by_reason": dict(sorted(drift_paused_by_reason.items())),
                 "drift_reduced": drift_reduced,

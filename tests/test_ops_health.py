@@ -1,14 +1,17 @@
 """Tests for operational health evaluation."""
 
+import inspect
 from datetime import UTC, datetime, timedelta
 
 from polyweather.ops.health import (
     DEFAULT_THRESHOLDS,
+    PRUNED_TABLES,
     HealthRow,
     HealthThreshold,
     evaluate_health,
     has_critical,
 )
+from polyweather.storage.retention import RETENTION_SPECS, prune_health_source
 
 NOW = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 THRESHOLDS = {
@@ -135,3 +138,57 @@ def test_drift_snapshot_threshold_covers_daily_gap() -> None:
     issues = evaluate_health(stale, now=NOW, required={"drift_snapshot"})
     assert [issue.severity for issue in issues] == ["warning"]
     assert "drift" in issues[0].message
+
+
+def test_change_gated_wss_sources_tolerate_quiet_minutes() -> None:
+    quiet = [
+        HealthRow("wss", "ok", NOW - timedelta(seconds=600)),
+        HealthRow("wss_book", "ok", NOW - timedelta(seconds=600)),
+    ]
+    assert evaluate_health(quiet, now=NOW, required={"wss", "wss_book"}) == []
+
+    stale = [
+        HealthRow("wss", "ok", NOW - timedelta(seconds=901)),
+        HealthRow("wss_book", "ok", NOW - timedelta(seconds=901)),
+    ]
+    issues = evaluate_health(stale, now=NOW, required={"wss", "wss_book"})
+    assert sorted((issue.source, issue.severity) for issue in issues) == [
+        ("wss", "critical"),
+        ("wss_book", "warning"),
+    ]
+
+
+def test_each_pruned_table_has_its_own_threshold() -> None:
+    sources = {f"prune_{table}" for table in PRUNED_TABLES}
+    for source in sources:
+        threshold = DEFAULT_THRESHOLDS[source]
+        assert threshold.optional is True
+        assert 2 * 6 * 3_600 < threshold.max_age_s <= 14 * 3_600
+
+    # One pruner fresh does not hide another that stopped running.
+    rows = [HealthRow(source, "ok", NOW - timedelta(hours=1)) for source in sources]
+    rows[0] = HealthRow(rows[0].source, "ok", NOW - timedelta(hours=14))
+    issues = evaluate_health(rows, now=NOW, required=sources)
+    assert [(issue.source, issue.severity) for issue in issues] == [
+        (rows[0].source, "warning")
+    ]
+
+
+def test_pruned_tables_match_every_record_prune_health_caller() -> None:
+    """Every table with a scheduled prune run has a health source, and no phantom."""
+    from scripts import prune_quote_ticks, prune_wss_book_updates
+
+    legacy = {prune_quote_ticks.LOCK_NAME, prune_wss_book_updates.LOCK_NAME}
+    expected = {spec.name for spec in RETENTION_SPECS} | legacy
+    assert set(PRUNED_TABLES) == expected
+    assert len(PRUNED_TABLES) == len(expected)
+
+    for module in (prune_quote_ticks, prune_wss_book_updates):
+        # The legacy pruner records health for the table named by its lock.
+        assert "record_prune_health(store, LOCK_NAME)" in inspect.getsource(module.main)
+
+    # No leftover threshold: a prune_* source without a pruner would warn
+    # forever (or hide the real one) and is not evidence of a running job.
+    assert {source for source in DEFAULT_THRESHOLDS if source.startswith("prune_")} == {
+        prune_health_source(table) for table in PRUNED_TABLES
+    }

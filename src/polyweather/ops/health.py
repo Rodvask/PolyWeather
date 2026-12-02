@@ -35,9 +35,29 @@ class HealthIssue:
     age_s: float | None = None
 
 
+PRUNED_TABLES = (
+    "quote_ticks",
+    "wss_book_updates",
+    "trade_ticks",
+    "book_snapshots",
+    "market_snapshots",
+    "event_snapshots",
+)
+"""Every table with a scheduled retention run.
+
+One source per table, so one failing pruner cannot hide behind another's
+success. The list is the ``RETENTION_SPECS`` names plus the two legacy
+pruners (``prune_quote_ticks``, ``prune_wss_book_updates``), which are exactly
+the callers of :func:`polyweather.storage.retention.record_prune_health`;
+``tests/test_ops_health.py`` pins that. ``data_api_trades``/``data_api_activity``
+are absent because they are a permanent research corpus and have no pruner.
+"""
 DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
     "clob": HealthThreshold(600, "critical", "CLOB book/market"),
-    "wss": HealthThreshold(900, "warning", "WebSocket ticks"),
+    # Rows are change-gated (no heartbeat), so a quiet market writes nothing.
+    # Quotes across ~220 tokens rarely stall 15 min, so that pages; book
+    # snapshots can legitimately pause longer and only warn.
+    "wss": HealthThreshold(900, "critical", "WebSocket ticks"),
     "wss_book": HealthThreshold(900, "warning", "WebSocket L2 book snapshots"),
     "gamma": HealthThreshold(3_600, "critical", "Gamma catalog"),
     "metar": HealthThreshold(7_200, "critical", "METAR live"),
@@ -72,6 +92,14 @@ DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
         "daily drift snapshot",
         optional=True,
     ),
+    # One source per pruned table so one failing pruner cannot hide behind
+    # another's success; 13 h covers two missed 6 h timer runs.
+    **{
+        f"prune_{table}": HealthThreshold(
+            46_800, "warning", f"{table} retention run", optional=True
+        )
+        for table in PRUNED_TABLES
+    },
 }
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 

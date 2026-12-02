@@ -212,3 +212,156 @@ def test_load_drift_index_requires_dates(tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="valid start/end dates"):
         load_drift_report(path)
+
+
+# --- row sizing (R3-probe-edge-gate-blocks-resize, R3-preflight-sizing-wiring) --
+
+
+def _row_planner(
+    *,
+    probability_lcb: float,
+    asks: list[tuple[float, float]],
+):
+    from polyweather.execution import plan_buy_order
+
+    def build(
+        *,
+        policy: OrderPolicy,
+        rejection_reasons: list[str] | None = None,
+    ) -> OrderPlan | None:
+        return plan_buy_order(
+            prediction_id=1,
+            event_id="event-a",
+            target_date=date(2026, 11, 11),
+            station_id="NYC",
+            statistic="highest",
+            market_id="market-a",
+            token_id="token-a",
+            bracket_label="a1",
+            probability_lcb=probability_lcb,
+            venue_min_order_size=5.0,
+            asks=asks,
+            policy=policy,
+            tick_size=0.01,
+            config_hash="config-a",
+            created_at=datetime(2026, 11, 10, 12, 0, tzinfo=UTC),
+            rejection_reasons=[] if rejection_reasons is None else rejection_reasons,
+        )
+
+    return build
+
+
+def _row_policy(*, min_edge: float = 0.05, fee_rate: float = 0.0) -> OrderPolicy:
+    return OrderPolicy(
+        max_shares=1100.0,
+        min_order_size=5.0,
+        min_edge=min_edge,
+        fee_rate=fee_rate,
+        max_depth_fraction=1.0,
+        max_impact_ticks=100,
+    )
+
+
+def test_replan_at_builds_the_plan_for_a_candidate_size() -> None:
+    from scripts.preflight_orders import _replan_at
+
+    planner = _replan_at(
+        _row_planner(probability_lcb=0.50, asks=[(0.40, 1000.0)]),
+        _row_policy(),
+    )
+    plan = planner(20.0)
+    assert plan is not None
+    assert plan.intent.quantity == pytest.approx(20.0)
+    assert plan.intent.limit_price == pytest.approx(0.50)
+    assert plan.intent.client_order_id.startswith("pw-")
+
+    too_small = planner(1.0)
+    assert too_small is None
+
+
+def test_sized_plan_uses_the_point_probability_for_the_wager() -> None:
+    """Kelly uses p; the plan gate still uses p_lcb."""
+    from scripts.preflight_orders import _sized_plan
+
+    planner = _row_planner(probability_lcb=0.55, asks=[(0.40, 1000.0)])
+    sizing = SizingPolicy(bankroll=1000.0, fraction=0.25)
+
+    plan, reason = _sized_plan(planner, policy=_row_policy(), sizing=sizing, probability=0.60)
+    assert reason == ""
+    assert plan is not None
+    # f* = (0.60 - 0.40) / 0.60 = 1/3, wager = 1000*0.25/3, shares = wager / 0.40.
+    assert plan.intent.quantity == pytest.approx(208.33)
+
+    bound_plan, _ = _sized_plan(planner, policy=_row_policy(), sizing=sizing, probability=0.55)
+    assert bound_plan is not None
+    assert bound_plan.intent.quantity == pytest.approx(156.25)
+
+
+def test_sized_plan_probes_without_the_gate_and_gates_the_final_size() -> None:
+    """A deep ladder can clear min_edge only at the Kelly size, not at max size."""
+    from scripts.preflight_orders import _sized_plan
+
+    # 100 shares at 0.50, then 1000 at 0.58: the max-size fill averages 0.573,
+    # so its conservative edge (0.027) is below min_edge while the resized fill
+    # pays 0.52 and clears it.
+    planner = _row_planner(probability_lcb=0.60, asks=[(0.50, 100.0), (0.58, 1000.0)])
+    plan, reason = _sized_plan(
+        planner,
+        policy=_row_policy(min_edge=0.05),
+        sizing=SizingPolicy(bankroll=1000.0, fraction=0.25),
+        probability=0.65,
+    )
+
+    # The probe at maximum size is below the gate, so gating it first would
+    # drop the row before Kelly shrinks it.
+    assert planner(
+        policy=_row_policy(min_edge=0.05),
+        rejection_reasons=[],
+    ) is None
+    assert reason == ""
+    assert plan is not None
+    assert plan.expected_edge >= 0.05
+    assert plan.intent.quantity < 1100.0
+
+
+def test_sized_plan_reports_the_gate_when_the_final_size_still_fails() -> None:
+    from scripts.preflight_orders import _sized_plan
+
+    plan, reason = _sized_plan(
+        _row_planner(probability_lcb=0.42, asks=[(0.40, 1000.0)]),
+        policy=_row_policy(min_edge=0.05, fee_rate=0.05),
+        sizing=SizingPolicy(bankroll=1000.0, fraction=0.25),
+        probability=0.60,
+    )
+
+    assert plan is None
+    assert reason == "edge_below_min"
+
+
+def test_sized_plan_fixed_sizing_keeps_the_gate() -> None:
+    from scripts.preflight_orders import _sized_plan
+
+    plan, reason = _sized_plan(
+        _row_planner(probability_lcb=0.42, asks=[(0.40, 1000.0)]),
+        policy=_row_policy(min_edge=0.05, fee_rate=0.05),
+        sizing=None,
+        probability=0.60,
+    )
+
+    assert plan is None
+    assert reason == "edge_below_min"
+
+
+@pytest.mark.parametrize("probability", [None, -0.1, 1.5, float("nan")])
+def test_sized_plan_skips_an_unusable_probability(probability: float | None) -> None:
+    from scripts.preflight_orders import _sized_plan
+
+    plan, reason = _sized_plan(
+        _row_planner(probability_lcb=0.55, asks=[(0.40, 1000.0)]),
+        policy=_row_policy(),
+        sizing=SizingPolicy(bankroll=1000.0, fraction=0.25),
+        probability=probability,
+    )
+
+    assert plan is None
+    assert reason == "invalid_probability"

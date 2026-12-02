@@ -1,8 +1,10 @@
 #!/usr/bin/env python
 """Report post-fill markouts for persisted shadow BUY decisions.
 
-For each BUY, compare the simulated fill with the latest executable quote at
-or near ``entry + horizon``. Positive net markout means the YES price rose
+For each YES-side BUY, compare the simulated fill with the latest executable
+quote at or near ``entry + horizon``. NO-side BUYs are skipped: their markout
+lives on the NO token's book, which the collector does not store, and reading
+the YES book would report the wrong contract. Positive net markout means the YES price rose
 after the fill; negative means the fill was followed by a worse price. The
 net markout exits at the bid and charges the recorded fee per share.
 
@@ -60,6 +62,7 @@ def _rows(
         FROM shadow_decisions d
         JOIN prediction_runs r ON r.run_id = d.run_id
         WHERE d.decision = 'BUY'
+          AND d.side = 'YES'
           AND d.fill_shares > 0
           AND r.target_date >= %s
           AND r.target_date <= %s

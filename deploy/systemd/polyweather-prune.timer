@@ -1,6 +1,6 @@
 [Unit]
 PartOf=polyweather.target
-Description=Run PolyWeather raw WSS L2 retention every 6 hours
+Description=Run PolyWeather raw tick, book and catalog retention every 6 hours
 
 [Timer]
 OnCalendar=*-*-* 00,06,12,18:20:00 UTC

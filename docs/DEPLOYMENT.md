@@ -29,6 +29,7 @@ The Compose file defines two containers: `app` and `db`. The `app` container run
 | 09:20, 21:20 | `backfill_prices.py` |
 | 14:00 | `drift_report.py --persist` |
 | Monday 16:00 | `challenger_weekly.py` |
+| 00:20–00:40, 06:20–06:40, 12:20–12:40, 18:20–18:40 | raw-table and catalog retention (`prune_*.py --apply`) |
 
 ```bash
 # Start/update everything
@@ -57,9 +58,17 @@ docker compose --env-file .env -f docker/compose.yaml exec -T db \
 
 Unlike systemd timers, the in-container scheduler does not replay missed jobs after downtime. The scripts are idempotent and the label/score jobs run several times per day; a missed one-shot waits for its next window. Use user systemd below if exact `Persistent=true` catch-up is required.
 
+The Docker runtime has **no per-job failure hook**. `supercronic` has no on-failure
+command, and a supervisord event listener would need an extra long-running
+program inside the container, so a failed one-shot is visible only in
+`docker compose logs` and, indirectly, through the every-5-minute healthcheck:
+that alerts on stale `data_health` rows and on `wss`/`wss_book`/`prune_<table>`
+freshness, not on the failed unit itself. Run the systemd runtime when per-job
+failure alerting is required.
+
 ## systemd (user)
 
-Units in `deploy/systemd/`: `polyweather.target` groups the complete paper/shadow automation; `polyweather-db.service` (Postgres at boot), `polyweather-collector.service`, `polyweather-wss.service`, `polyweather-prune.timer` (every 6 h; deletes raw WSS L2 rows older than 30 h and raw quote ticks older than 8 days), `polyweather-shadow-scheduler.service`, `polyweather-nowcast.timer` (every 10 min), `polyweather-forward-audit.timer` (every 15 min), `polyweather-labels.timer` (06:15, 07:15, 08:15, 08:45, 09:15, 09:45 and 13:10 UTC; IEM + labels; early runs are provisional, and 09:15/09:45 are IEM-lag retries), `polyweather-forward-score.timer` (09:00, 09:30, 10:00, 13:40 and 14:40 UTC; each run refreshes AWC first, so 09:00 can use the ~08:53 post-close report; 09:30/10:00 retry IEM/labels; persists `artifacts/forward/latest.json` + `data_health.forward_score`), `polyweather-prices.timer` (09:20 and 21:20 UTC; refreshes `price_history`), `polyweather-dashboard.timer` (every 15 min; writes `artifacts/dashboard/latest.html` + `.json`), `polyweather-challenger.timer` (weekly, Monday 16:00 UTC), `polyweather-drift.timer` (daily, 14:00 UTC; persists snapshot, writes `artifacts/drift/latest.json` and updates `data_health.drift_snapshot`, warning after 36 h) and `polyweather-health.timer` (every 5 min). The weekly job runs 4 h after the 12:00 UTC daily refresh so as not to score stale labels; its healthcheck is optional until the first run so as not to alert on a clean deploy. The installer replaces `@PROJECT_DIR@` with the real checkout and writes to `~/.config/systemd/user`:
+Units in `deploy/systemd/`: `polyweather.target` groups the complete paper/shadow automation; `polyweather-db.service` (Postgres at boot), `polyweather-collector.service`, `polyweather-wss.service`, `polyweather-prune.timer` (every 6 h; one oneshot job that prunes raw WSS L2 rows older than 30 h, raw quote ticks and forward trade ticks older than 8 days, REST books and catalog vintages older than 30 days; `TimeoutStartSec=4h` covers a first-run backlog; each applied table records its own `data_health.prune_<table>` row; `data_api_trades`/`data_api_activity` are a permanent research corpus and are not pruned), `polyweather-shadow-scheduler.service`, `polyweather-nowcast.timer` (every 10 min), `polyweather-forward-audit.timer` (every 15 min), `polyweather-labels.timer` (06:15, 07:15, 08:15, 08:45, 09:15, 09:45 and 13:10 UTC; IEM + labels; early runs are provisional, and 09:15/09:45 are IEM-lag retries), `polyweather-forward-score.timer` (09:00, 09:30, 10:00, 13:40 and 14:40 UTC; each run refreshes AWC first, so 09:00 can use the ~08:53 post-close report; 09:30/10:00 retry IEM/labels; persists `artifacts/forward/latest.json` + `data_health.forward_score`), `polyweather-prices.timer` (09:20 and 21:20 UTC; refreshes `price_history`), `polyweather-dashboard.timer` (every 15 min; writes `artifacts/dashboard/latest.html` + `.json`), `polyweather-challenger.timer` (weekly, Monday 16:00 UTC), `polyweather-drift.timer` (daily, 14:00 UTC; persists snapshot, writes `artifacts/drift/latest.json` and updates `data_health.drift_snapshot`, warning after 36 h) and `polyweather-health.timer` (every 5 min). The weekly job runs 4 h after the 12:00 UTC daily refresh so as not to score stale labels; its healthcheck is optional until the first run so as not to alert on a clean deploy. The installer replaces `@PROJECT_DIR@` with the real checkout and writes to `~/.config/systemd/user`:
 
 ```bash
 cp .env.example .env   # fill in DATABASE_URL and ALERT_WEBHOOK_URL; .env is not versioned
@@ -77,3 +86,27 @@ journalctl --user -u polyweather-health.service -n 50
 `make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`; `make verify-units` renders the units to a temporary XDG root and runs `systemd-analyze --user verify` without enabling anything. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
 
 `deploy/install-systemd.sh --enable` installs the units, disables legacy per-unit boot symlinks, enables the target and restarts it so changed unit files apply; it tries `loginctl enable-linger "$USER"` so it survives logout/reboot. With no webhook configured the healthcheck sends nothing; with a webhook, repeated alerts are grouped for 900 s and recovery is notified once. The target runs paper/shadow only; there are no live orders.
+
+### Failure alerts
+
+Every `.service` unit in `deploy/systemd/` declares `OnFailure=polyweather-alert@%N.service`,
+so a unit that fails starts the templated `polyweather-alert@.service` with the
+failed unit name. That unit runs `scripts/alert_unit_failure.py`, which posts
+`unit <name> failed` through the same healthcheck webhook and alert code
+(`ALERT_WEBHOOK_URL`): same Slack/Discord payload, and deduplication per unit, so
+a repeated failure of one unit is reminded at most once an hour and a second
+failing unit is never hidden by the first. State lives under `ALERT_UNIT_STATE`
+(default `.runtime/unit_alerts/<unit>.json`); with no webhook configured the
+hook is a no-op and the failure stays visible in
+`systemctl --user list-units --failed` and `journalctl --user -u <unit>`. A
+webhook delivery error exits 2 (both when the alert code raises and when it
+reports the failure in its result), so the alert unit also shows as failed
+instead of a failed delivery passing as handled.
+
+Freshness thresholds that matter after the collector and retention work: rows
+are change-gated (no heartbeat), so `wss` pages **critical after 900 s** and
+`wss_book` **warns after 900 s** without a row. Each pruned table records its
+own `prune_<table>` row, which warns after **13 h** (two missed 6 h runs), so a
+failing pruner cannot hide behind another's success. A run that skipped a table
+because another run held its advisory lock records no row for it, so a job that
+never completes its work shows up as stale instead of as success.

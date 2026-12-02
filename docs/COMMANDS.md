@@ -158,12 +158,39 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 .venv/bin/python scripts/collect_wss.py --quote-seconds 10
 # Full-book snapshots, at most one per token per 60 s while the book changes.
 .venv/bin/python scripts/collect_wss.py --snapshot-seconds 60
+# Re-discover markets this often while connected, subscribing new tokens on the open socket (default: 60).
+.venv/bin/python scripts/collect_wss.py --rediscover-minutes 60
 # Raw WSS snapshot retention: dry run first, then apply (30 h keeps the 24 h G1 window).
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30
 .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30 --apply
 # Raw quote-tick retention: 8 days bounds the largest raw table.
 .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8
 .venv/bin/python scripts/prune_quote_ticks.py --keep-days 8 --apply
+# Forward trade ticks: 8 days, the same window the quote retention keeps.
+.venv/bin/python scripts/prune_trade_ticks.py --keep-days 8
+.venv/bin/python scripts/prune_trade_ticks.py --keep-days 8 --apply
+# REST books: 30 days; a book a prediction or paper/shadow row used is never deleted.
+.venv/bin/python scripts/prune_book_snapshots.py --keep-days 30
+.venv/bin/python scripts/prune_book_snapshots.py --keep-days 30 --apply
+# Gamma catalog churn: 30 days; the newest vintage per market/event is always kept.
+.venv/bin/python scripts/prune_catalog_snapshots.py --keep-days 30
+.venv/bin/python scripts/prune_catalog_snapshots.py --keep-days 30 --apply
+# data_api_trades/data_api_activity have no pruner: they are the permanent Data
+# API research corpus from January 2025. scripts/prune_data_api.py only refuses
+# (exit 2) so a stale schedule entry cannot delete the corpus.
+.venv/bin/python scripts/prune_data_api.py --apply
+# Each pruner takes a per-table pg_try_advisory_lock and exits 0 printing
+# "skipped <table>: advisory lock held by another retention run" when a cron and
+# a systemd run overlap. With --json a skipped run prints the same shape as a
+# run that did work (table, applied/candidates/deleted/batches) plus
+# "skipped": true, the reason, and its window: keep_days, or keep_hours for
+# prune_wss_book_updates. The legacy pruners' older extra "locked": false key
+# was dropped when they adopted the shared shape; nothing in the repo, admin or
+# ops code read it. Every spec window is also its floor, so a shorter
+# --keep-days is rejected; the legacy --keep-hours floor is the 24 h G1 window
+# under the 30 h default. Catalog windows count reception age (created_at), so a
+# historical backfill keeps its full window. An applied run records
+# data_health.prune_<table>.
 # Snapshot-anchored WSS replay; fails closed if the token has no WSS snapshot.
 .venv/bin/python scripts/wss_l2_replay.py --latest --json
 .venv/bin/python scripts/volume_report.py --days 30

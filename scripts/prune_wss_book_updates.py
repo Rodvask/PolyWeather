@@ -8,7 +8,8 @@ churn. Retention still has to cover the 24 h G1 window and uses
 venue timestamp is not deleted before it has been retained for the window (the
 default 30 h leaves a 6 h margin). This script defaults to a dry run: it
 reports how many rows are older than the cutoff and never deletes unless
-``--apply`` is passed.
+``--apply`` is passed. Overlapping cron/systemd runs take a per-table advisory
+lock: the second run skips cleanly instead of deleting the same rows twice.
 
 Example:
     .venv/bin/python scripts/prune_wss_book_updates.py --keep-hours 30
@@ -18,17 +19,23 @@ Example:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyweather.storage.postgres import PostgresStore
+from polyweather.storage.retention import (
+    prune_lock,
+    record_prune_health,
+    report,
+    skipped_result,
+)
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
+LOCK_NAME = "wss_book_updates"
 _AGE_SQL = """
     SELECT count(*)
     FROM wss_book_updates
@@ -62,6 +69,7 @@ def prune(
     if not apply:
         candidates = int(store.conn.execute(_AGE_SQL, (cutoff,)).fetchone()[0])
         return {
+            "table": LOCK_NAME,
             "cutoff": cutoff.isoformat(),
             "keep_hours": keep_hours,
             "batch_size": batch_size,
@@ -81,6 +89,7 @@ def prune(
         if removed < batch_size:
             break
     return {
+        "table": LOCK_NAME,
         "cutoff": cutoff.isoformat(),
         "keep_hours": keep_hours,
         "batch_size": batch_size,
@@ -104,26 +113,28 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args()
 
-    with PostgresStore(args.dsn) as store:
-        result = prune(
-            store,
-            keep_hours=args.keep_hours,
-            batch_size=args.batch_size,
-            apply=args.apply,
+    with PostgresStore(args.dsn) as store, prune_lock(store.conn, LOCK_NAME) as acquired:
+        result = None
+        if acquired:
+            result = prune(
+                store,
+                keep_hours=args.keep_hours,
+                batch_size=args.batch_size,
+                apply=args.apply,
+            )
+            if result["applied"]:
+                record_prune_health(store, LOCK_NAME)
+    if result is None:
+        # Same ``skipped <table>: <reason>`` line, window and JSON shape as the
+        # spec-driven pruners, so a cron + systemd overlap reads the same in
+        # both runtimes. This pruner reports its window as ``keep_hours`` (it
+        # takes ``--keep-hours``), not ``keep_days``.
+        report(
+            [skipped_result(LOCK_NAME, keep_hours=args.keep_hours)],
+            as_json=args.json,
         )
-    if args.json:
-        print(json.dumps(result, indent=2, sort_keys=True))
         return 0
-    if result["applied"]:
-        print(
-            f"deleted={result['deleted']} rows older than {result['cutoff']} "
-            f"(keep_hours={result['keep_hours']:g}, batches={result['batches']})"
-        )
-    else:
-        print(
-            f"would delete={result['candidates']} rows older than {result['cutoff']} "
-            f"(keep_hours={result['keep_hours']:g}; pass --apply)"
-        )
+    report([result], as_json=args.json)
     return 0
 
 

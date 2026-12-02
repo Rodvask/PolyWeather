@@ -1,9 +1,11 @@
 #!/usr/bin/env python
 """Report indicative best-bid marks for open paper positions.
 
-The mark is the latest stored YES bid at or before ``--as-of``. Missing bids
-are reported as unpriced, never as zero; stale marks are shown but excluded
-from the fresh aggregate. This script is read-only and never places orders.
+The mark is the latest stored YES bid at or before ``--as-of`` for a YES
+position, and the mirror of the YES best ask (``1 - ask``) for a NO position,
+which is the same complement contract its entry used. Missing quotes are
+reported as unpriced, never as zero; stale marks are shown but excluded from the
+fresh aggregate. This script is read-only and never places orders.
 """
 
 from __future__ import annotations

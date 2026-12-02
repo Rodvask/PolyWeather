@@ -1,10 +1,14 @@
 #!/usr/bin/env python
 """Paper-fill a persisted prediction run against stored L2 books.
 
-This does not place orders. It walks the stored ask ladder for each bracket,
-applies the documented taker fee, and reports whether the lower-bound edge
-survives the executable fill. Only the best executable bracket per event is
-kept as ``BUY``; correlated alternatives are marked ``DUPLICATE_EVENT``. A BUY
+This does not place orders. For each bracket it evaluates both sides: ``YES``
+walks the stored ask ladder with the point probability and the ``p_lcb`` gate,
+and ``NO`` walks the mirror of the YES bid ladder (``1 - bid``, the documented
+relative-value complement) with ``1 - p`` and the ``1 - p_ucb`` gate. The side
+with the higher net edge after fees is kept, and only the best executable
+bracket per event is a ``BUY``; correlated alternatives are marked
+``DUPLICATE_EVENT``. A NO side that no book can price is counted as
+``NO_BOOK`` and never inferred. A BUY
 already held for the same event/target in any run or model is also suppressed
 unless ``--allow-existing-buys`` is given for independent research. Run
 ``collect.py`` and ``predict_brackets.py --persist`` first; this script only
@@ -24,18 +28,23 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from dataclasses import replace
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 
 from polyweather.domain.shadow import ShadowDecision
-from polyweather.execution import OrderPolicy, execute_paper, plan_buy_order
+from polyweather.execution import OrderPlan, OrderPolicy, execute_paper, plan_buy_order
+from polyweather.execution.relative_value import no_ask_ladder_from_yes_bids
 from polyweather.models.drift_source import (
     DriftReport,
     load_drift_report,
     load_latest_drift_report,
     validate_drift_age,
 )
+from polyweather.models.economics import PaperFill
 from polyweather.models.evaluation import station_decision_cutoff
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
@@ -172,6 +181,119 @@ def _book_rejection_reason(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class NoSidePricing:
+    """Mirrored NO pricing for one bracket: its ask ladder, point and gate."""
+
+    asks: list[tuple[float, float]]
+    probability: float
+    probability_lcb: float
+    ask_source: str = "yes_bid_complement"
+
+
+@dataclass(frozen=True, slots=True)
+class SideCandidate:
+    """One evaluated side of a bracket with its executable paper fill."""
+
+    side: str
+    probability: float
+    probability_lcb: float
+    ask_source: str
+    best_ask: float
+    ask_depth: float
+    fill: PaperFill
+    net_edge: float
+    decision: str
+
+
+def _no_side_pricing(
+    *,
+    probability: float,
+    probability_ucb: float | None,
+    bids: Iterable[tuple[float, float]],
+) -> tuple[NoSidePricing | None, str]:
+    """Price the NO side of a bracket from the YES bid ladder.
+
+    The collector subscribes only YES tokens, so a NO ask is the documented
+    relative-value complement of the YES bid: price ``1 - bid`` with the same
+    size, and the taker fee is charged on the NO price. The conservative gate is
+    ``1 - p_ucb``. Returns ``missing_ucb`` when the run has no upper bound and
+    ``NO_BOOK`` when the book has no usable bid; the side is never priced from
+    another source.
+    """
+    if probability_ucb is None:
+        return None, "missing_ucb"
+    asks = no_ask_ladder_from_yes_bids(bids)
+    if not asks:
+        return None, "NO_BOOK"
+    return (
+        NoSidePricing(
+            asks=asks,
+            probability=1.0 - probability,
+            probability_lcb=1.0 - probability_ucb,
+        ),
+        "",
+    )
+
+
+def _side_candidate(
+    *,
+    side: str,
+    probability: float,
+    probability_lcb: float,
+    asks: list[tuple[float, float]] | None,
+    ask_source: str,
+    make_plan: Callable[..., OrderPlan | None],
+    policy: OrderPolicy,
+    fee_rate: float,
+    min_order_size: float,
+) -> tuple[SideCandidate | None, str]:
+    """Plan, gate and fill one side of a bracket.
+
+    ``plan_buy_order`` enforces ``policy.min_edge`` on ``probability_lcb``, so a
+    side below the gate returns no plan; ``_plan_with_diagnostics`` rebuilds that
+    fill with a zero-edge policy so the report keeps its ``NO_EDGE``
+    counterfactual without ever turning it into a BUY. The returned status is
+    machine-readable and empty on success.
+    """
+    if asks is None:
+        return None, "side_unavailable"
+    plan, rejection_reasons = _plan_with_diagnostics(make_plan, policy)
+    if plan is None:
+        return None, rejection_reasons[0] if rejection_reasons else "unknown"
+    execution = execute_paper(
+        plan,
+        asks,
+        fee_rate=fee_rate,
+        min_order_size=min_order_size,
+    )
+    if execution is None:
+        return None, "execution_none"
+    return (
+        SideCandidate(
+            side=side,
+            probability=probability,
+            probability_lcb=probability_lcb,
+            ask_source=ask_source,
+            best_ask=min(price for price, _ in asks),
+            ask_depth=sum(size for _, size in asks),
+            fill=execution.fill,
+            net_edge=execution.net_edge,
+            decision="BUY" if execution.net_edge >= policy.min_edge else "NO_EDGE",
+        ),
+        "",
+    )
+
+
+def _preferred_side(candidates: list[SideCandidate]) -> SideCandidate | None:
+    """Return the side with the higher net expected edge after fees.
+
+    A tie keeps the first candidate, and YES is evaluated first, so an equal
+    edge never prefers the mirrored side.
+    """
+    return max(candidates, key=lambda candidate: candidate.net_edge, default=None)
+
+
 def _drift_multiplier(
     drift_report: DriftReport | None,
     *,
@@ -200,6 +322,34 @@ def _policy_for_drift(policy: OrderPolicy, multiplier: float) -> OrderPolicy:
     if multiplier >= 1.0:
         return policy
     return replace(policy, max_shares=policy.max_shares * multiplier)
+
+
+def _plan_with_diagnostics(
+    make_plan: Callable[..., OrderPlan | None],
+    policy: OrderPolicy,
+) -> tuple[OrderPlan | None, list[str]]:
+    """Plan above the edge gate, or rebuild the below-gate fill for reporting.
+
+    ``plan_buy_order`` enforces ``min_edge``, so a row below it has no order
+    plan. The shadow report still needs that fill to persist its ``NO_EDGE``
+    counterfactual, so the same ladder is planned again with a zero-edge policy;
+    the returned plan is never a BUY at the configured edge. Other rejections
+    (no asks, thin depth, ...) are returned unchanged.
+    """
+    reasons: list[str] = []
+    plan = make_plan(policy=policy, rejection_reasons=reasons)
+    if plan is not None:
+        return plan, []
+    if reasons[:1] != ["edge_below_min"]:
+        return None, reasons
+    diagnostic: list[str] = []
+    rebuilt = make_plan(
+        policy=replace(policy, min_edge=0.0),
+        rejection_reasons=diagnostic,
+    )
+    if rebuilt is None:
+        return None, diagnostic or reasons
+    return rebuilt, []
 
 
 def _drift_config(
@@ -350,7 +500,7 @@ def main() -> int:
         fee_rate=args.fee_rate,
     )
     config: dict[str, object] = {
-        "logic_version": 5,
+        "logic_version": 6,
         "max_book_age_seconds": args.max_book_age_seconds,
         "max_spread_cents": args.max_spread_cents,
         "max_shares": args.max_shares,
@@ -362,6 +512,10 @@ def main() -> int:
         "min_order_size_source": "venue_book",
         "share_decimals": 2,
         "selection": "best_net_edge_per_event",
+        "side_selection": "best_net_edge_per_bracket",
+        "sides": ["YES", "NO"],
+        "no_ask_rule": "1 - yes_bid (relative_value mirror, fee on the NO price)",
+        "edge_gate": "plan_buy_order_min_edge",
         "max_depth_fraction": policy.max_depth_fraction,
         "max_impact_ticks": policy.max_impact_ticks,
         "statistics": sorted(statistics),
@@ -442,7 +596,8 @@ def main() -> int:
         rows = store.conn.execute(
             """
             SELECT prediction_id, station_id, statistic, market_id, yes_token,
-                   bracket_label, probability, probability_lcb, event_id
+                   bracket_label, probability, probability_lcb, probability_ucb,
+                   event_id
             FROM bracket_predictions
             WHERE run_id = %s AND statistic = ANY(%s)
             ORDER BY station_id, statistic, bracket_label
@@ -464,6 +619,8 @@ def main() -> int:
         no_fill = 0
         no_fill_reasons: dict[str, int] = {}
         executable_books = 0
+        executable_no_books = 0
+        side_skipped: Counter[str] = Counter()
         drift_paused = 0
         drift_reduced = 0
         drift_candidates = 0
@@ -483,6 +640,7 @@ def main() -> int:
             bracket,
             probability,
             lcb,
+            ucb,
             event_id,
         ) in rows:
             if not token_id:
@@ -527,12 +685,16 @@ def main() -> int:
                 closed=market_closed,
                 max_spread_cents=args.max_spread_cents,
             )
-            if rejection is not None:
+            if rejection is not None and rejection != "one_sided_book":
                 if rejection == "missing_metadata":
                     missing_metadata += 1
                 else:
                     rejected_books[rejection] += 1
                 continue
+            if rejection == "one_sided_book":
+                # The YES leg has no counterparty on one side, but the mirror of
+                # its bid ladder can still price a NO buy.
+                rejected_books["one_sided_book"] += 1
             asks = [(float(level.price), float(level.size)) for level in book.asks]
             if book.tick_size is None or book.min_order_size is None:
                 missing_metadata += 1
@@ -541,6 +703,16 @@ def main() -> int:
             venue_min_order_size = float(book.min_order_size)
             if tick_size <= 0.0 or venue_min_order_size <= 0.0:
                 missing_metadata += 1
+                continue
+            no_pricing, no_reason = _no_side_pricing(
+                probability=float(probability),
+                probability_ucb=None if ucb is None else float(ucb),
+                bids=[(float(level.price), float(level.size)) for level in book.bids],
+            )
+            if no_reason:
+                side_skipped[no_reason] += 1
+            yes_available = rejection is None
+            if not yes_available and no_pricing is None:
                 continue
             drift_candidates += 1
             drift_multiplier, drift_reason = _drift_multiplier(
@@ -557,9 +729,15 @@ def main() -> int:
                 continue
             if drift_multiplier < 1.0:
                 drift_reduced += 1
-            executable_books += 1
-            rejection_reasons: list[str] = []
-            plan = plan_buy_order(
+            if yes_available:
+                executable_books += 1
+            if no_pricing is not None:
+                executable_no_books += 1
+            row_policy = _policy_for_drift(policy, drift_multiplier)
+            best_bid = None if book.best_bid is None else float(book.best_bid.price)
+            best_ask = None if book.best_ask is None else float(book.best_ask.price)
+            row_plan = partial(
+                plan_buy_order,
                 prediction_id=int(prediction_id),
                 event_id=None if event_id is None else str(event_id),
                 target_date=target_date,
@@ -568,34 +746,55 @@ def main() -> int:
                 market_id=market_id,
                 token_id=token_id,
                 bracket_label=bracket,
-                probability_lcb=float(lcb),
                 venue_min_order_size=venue_min_order_size,
-                asks=asks,
-                policy=_policy_for_drift(policy, drift_multiplier),
                 tick_size=tick_size,
                 config_hash=config_hash,
                 created_at=as_of,
-                best_bid=(None if book.best_bid is None else float(book.best_bid.price)),
-                rejection_reasons=rejection_reasons,
             )
-            if plan is None:
+            sides: list[tuple[str, float, float, list[tuple[float, float]], str, float | None]] = []
+            if yes_available:
+                sides.append(("YES", float(probability), float(lcb), asks, "book", best_bid))
+            if no_pricing is not None:
+                sides.append(
+                    (
+                        "NO",
+                        no_pricing.probability,
+                        no_pricing.probability_lcb,
+                        no_pricing.asks,
+                        no_pricing.ask_source,
+                        None if best_ask is None else 1.0 - best_ask,
+                    ),
+                )
+            candidates: list[SideCandidate] = []
+            side_rejected: list[str] = []
+            for side, side_probability, side_lcb, side_asks, ask_source, side_bid in sides:
+                candidate, reason = _side_candidate(
+                    side=side,
+                    probability=side_probability,
+                    probability_lcb=side_lcb,
+                    asks=side_asks,
+                    ask_source=ask_source,
+                    make_plan=partial(
+                        row_plan,
+                        probability_lcb=side_lcb,
+                        asks=side_asks,
+                        best_bid=side_bid,
+                    ),
+                    policy=row_policy,
+                    fee_rate=args.fee_rate,
+                    min_order_size=args.min_order_size,
+                )
+                if candidate is None:
+                    side_rejected.append(reason)
+                else:
+                    candidates.append(candidate)
+            best = _preferred_side(candidates)
+            if best is None:
                 no_fill += 1
-                reason = rejection_reasons[0] if rejection_reasons else "unknown"
+                actionable = [reason for reason in side_rejected if reason != "side_unavailable"]
+                reason = actionable[0] if actionable else "unknown"
                 no_fill_reasons[reason] = no_fill_reasons.get(reason, 0) + 1
                 continue
-            execution = execute_paper(
-                plan,
-                asks,
-                fee_rate=args.fee_rate,
-                min_order_size=args.min_order_size,
-            )
-            if execution is None:
-                no_fill += 1
-                no_fill_reasons["execution_none"] = no_fill_reasons.get("execution_none", 0) + 1
-                continue
-            fill = execution.fill
-            net_edge = execution.net_edge
-            decision = "BUY" if net_edge >= args.min_edge else "NO_EDGE"
             event_key = event_id or f"{station_id}|{statistic}|{target_date.isoformat()}"
             record = {
                 "prediction_id": int(prediction_id),
@@ -605,20 +804,22 @@ def main() -> int:
                 "statistic": statistic,
                 "market_id": market_id,
                 "token_id": token_id,
+                "side": best.side,
+                "ask_source": best.ask_source,
                 "bracket": bracket,
-                "probability": float(probability),
-                "probability_lcb": float(lcb),
+                "probability": best.probability,
+                "probability_lcb": best.probability_lcb,
                 "book_observed_at": observed_at.isoformat(),
                 "book_age_seconds": age_seconds,
-                "best_ask": float(book.best_ask.price) if book.best_ask else None,
-                "ask_depth": sum(size for _, size in asks),
-                "fill_shares": fill.shares,
-                "fill_average_price": fill.average_price,
-                "fill_notional": fill.notional,
-                "fill_fee": fill.fee,
-                "fee_per_share": fill.fee_per_share,
-                "net_edge": net_edge,
-                "decision": decision,
+                "best_ask": best.best_ask,
+                "ask_depth": best.ask_depth,
+                "fill_shares": best.fill.shares,
+                "fill_average_price": best.fill.average_price,
+                "fill_notional": best.fill.notional,
+                "fill_fee": best.fill.fee,
+                "fee_per_share": best.fill.fee_per_share,
+                "net_edge": best.net_edge,
+                "decision": best.decision,
                 "drift_multiplier": (None if drift_report is None else drift_multiplier),
                 "drift_reason": drift_reason,
             }
@@ -640,6 +841,9 @@ def main() -> int:
         duplicate_brackets = sum(
             1 for record in decisions if record["decision"] == "DUPLICATE_EVENT"
         )
+        buy_sides: Counter[str] = Counter(
+            str(record["side"]) for record in decisions if record["decision"] == "BUY"
+        )
         total_notional = sum(
             float(record["fill_notional"]) for record in decisions if record["decision"] == "BUY"
         )
@@ -649,6 +853,7 @@ def main() -> int:
         for record in decisions:
             print(
                 f"  {record['station_id']} {record['bracket']:>16} "
+                f"{record['side']:<3} "
                 f"p={record['probability']:.3f} "
                 f"lcb={record['probability_lcb']:.3f} "
                 f"ask={record['best_ask']} depth={record['ask_depth']:.1f} "
@@ -683,6 +888,7 @@ def main() -> int:
                     fee_per_share=float(record["fee_per_share"]),
                     net_edge=float(record["net_edge"]),
                     decision=str(record["decision"]),
+                    side=str(record["side"]),
                     drift_multiplier=(
                         None
                         if record["drift_multiplier"] is None
@@ -701,9 +907,14 @@ def main() -> int:
             )
 
     no_fill_reasons = dict(sorted(no_fill_reasons.items()))
+    side_skipped_counts = dict(sorted(side_skipped.items()))
+    buy_side_counts = dict(sorted(buy_sides.items()))
     print(
         f"summary rows={len(rows)} decisions={len(decisions)} "
-        f"executable_books={executable_books} no_book={no_book} "
+        f"executable_books={executable_books} "
+        f"executable_no_books={executable_no_books} "
+        f"no_side_skipped={side_skipped_counts} "
+        f"buy_sides={buy_side_counts} no_book={no_book} "
         f"stale_book={stale_book} late_book={late_book} "
         f"missing_metadata={missing_metadata} "
         f"one_sided_book={rejected_books['one_sided_book']} "
@@ -731,6 +942,9 @@ def main() -> int:
                     "config_hash": config_hash,
                     "persisted": persisted,
                     "executable_books": executable_books,
+                    "executable_no_books": executable_no_books,
+                    "no_side_skipped": side_skipped_counts,
+                    "buy_sides": buy_side_counts,
                     "rejected_books": rejected_books,
                     "no_fill": no_fill,
                     "no_fill_reasons": no_fill_reasons,

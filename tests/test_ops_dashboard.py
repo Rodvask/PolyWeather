@@ -88,9 +88,9 @@ def test_render_marks_warnings_as_degraded() -> None:
 
 
 def test_missing_source_uses_its_threshold_severity() -> None:
-    warning = _missing_source_health("wss", DEFAULT_THRESHOLDS["wss"])
+    warning = _missing_source_health("forecasts", DEFAULT_THRESHOLDS["forecasts"])
     critical = _missing_source_health("clob", DEFAULT_THRESHOLDS["clob"])
     assert warning["severity"] == "warning"
-    assert warning["max_age_s"] == 900
+    assert warning["max_age_s"] == 43_200
     assert critical["severity"] == "critical"
     assert critical["max_age_s"] == 600

@@ -1,6 +1,7 @@
 [Unit]
 PartOf=polyweather.target
 Description=PolyWeather Postgres container
+OnFailure=polyweather-alert@%N.service
 Documentation=file://@PROJECT_DIR@/README.md
 After=network-online.target
 Wants=network-online.target

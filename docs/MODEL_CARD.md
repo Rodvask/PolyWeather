@@ -3,7 +3,7 @@
 **Status:** phase 2, primary model locked for forward; **G2 not approved**.
 **Lock data cutoff:** 2026-11-09.
 **Holdout start:** 2026-11-10.
-**Last update:** 2026-11-23.
+**Last update:** 2026-12-01.
 
 ## 1. Purpose and scope
 
@@ -21,7 +21,8 @@ five US stations of the shortlist, in discrete 2 °F brackets:
 The settlement is taken from the last available `settlement_label`, preferring
 NWS CLI and using METAR IEM as fallback. The model **does not** decide execution,
 sizing or risk; those layers live in `src/polyweather/execution/` and receive an
-already constructed distribution.
+already constructed distribution. Section 6 describes what the decision layer
+does with those probabilities.
 
 It does not cover, yet:
 
@@ -402,6 +403,41 @@ stations.
     and the expansion is nested/post-hoc rather than independent.
 
 ## 6. Operational and change contract
+
+### Decision layer
+
+The model produces a bracket probability; the decision layer decides whether and
+how much to paper-trade it. It is deliberately conservative and does not change
+any probability, version or evaluation rule above:
+
+- **Both sides per bracket.** For every candidate market the paper path
+  (`scripts/shadow_fills.py`, `logic_version=6`) prices the YES side at the
+  point probability `p` with the `p_lcb` gate against the stored YES ask ladder,
+  and the NO side at `1 - p` with the `1 - p_ucb` gate against the mirror of the
+  YES bid ladder (`NO ask = 1 - YES bid`, the same contract as
+  `execution/relative_value.py`, with the taker fee charged on the NO price).
+  The side with the higher net edge after fees is kept, so a bracket is never
+  evaluated as YES only. The collector subscribes to YES tokens only, so a NO
+  ask is never taken from a stored NO book: when the book has no usable bid the
+  row is counted as `NO_BOOK` and no NO side is invented.
+- **Gates.** `plan_buy_order` enforces `expected_edge >= min_edge` on the
+  conservative probability and returns no plan otherwise; the risk gate
+  (`RiskLimits`) re-checks the same edge. Only one `BUY` per event survives, so
+  correlated brackets or the two sides of one ladder cannot add worst-case
+  exposure.
+- **Sizing.** Kelly uses the point estimate `p`; `p_lcb` is only the edge gate.
+  The unit cost is the fill cost at the final share count, not the maximum-size
+  probe, and the probe itself is taken without the gate so a row that only
+  clears `min_edge` at a smaller size is not dropped. Default fraction is 0.25
+  of bankroll, multiplied by the scope-local drift multiplier.
+- **Settlement.** A YES buy pays when the bracket settles, a NO buy when it does
+  not; `shadow_decisions.side` records which contract was filled, and P&L is
+  stored only for the selected `BUY`.
+
+This layer changes paper/shadow bookkeeping only. It reuses the locked
+probabilities and does not re-tune, rescale or re-select them; the locked
+versions and the evaluation rules of sections 2–4 are unchanged, and **G2
+remains not approved**.
 
 - The artifact is registered in `model_versions` with SHA-256; the lock is
   verified before scoring.

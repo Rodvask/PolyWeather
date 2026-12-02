@@ -1,15 +1,17 @@
 """Paper shadow decisions and settlement values.
 
-A shadow decision records an executable paper fill, not an order. Only the
-selected ``BUY`` row carries P&L; ``NO_EDGE`` and ``DUPLICATE_EVENT`` rows
-remain as counterfactuals. Settlement is separate from the decision so a
-decision can be persisted before the official label exists.
+A shadow decision records an executable paper fill, not an order. It names the
+traded ``side``: ``YES`` pays when the bracket settles, ``NO`` pays when it does
+not. Only the selected ``BUY`` row carries P&L; ``NO_EDGE`` and
+``DUPLICATE_EVENT`` rows remain as counterfactuals. Settlement is separate from
+the decision so a decision can be persisted before the official label exists.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 
@@ -38,6 +40,7 @@ class ShadowDecision:
     decision: str
     drift_multiplier: float | None = None
     drift_reason: str | None = None
+    side: str = "YES"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,9 +56,12 @@ class ShadowSettlement:
 class ShadowPosition:
     """One unresolved paper BUY at its original cost basis.
 
-    ``mark_bid`` is the latest stored YES best bid at or before the
-    portfolio cutoff; it is an indicative liquidation mark, not a fill.
-    A missing bid is left as ``None`` and must never be treated as zero.
+    ``mark_bid`` is the latest stored quote at or before the portfolio cutoff;
+    it is an indicative liquidation mark, not a fill. For a YES position it is
+    the YES best bid; for a NO position it is the mirror of the YES best ask
+    (``1 - ask``), which is the same complement contract the NO entry uses, not
+    a stored NO book. A missing quote is left as ``None`` and must never be
+    treated as zero.
     """
 
     target_date: date
@@ -101,9 +107,42 @@ def shadow_pnl(
     fee: float,
     won: bool,
 ) -> float:
-    """P&L for a fully filled binary YES position."""
+    """P&L for a fully filled binary position (YES or NO)."""
     payout = shares if won else 0.0
     return payout - notional - fee
+
+
+def settled_won(*, bracket_won: bool, side: str = "YES") -> bool:
+    """Return whether a bought side wins when its bracket settles.
+
+    A YES buy pays when the bracket wins; a NO buy pays when it does not, so
+    settlement must read the recorded side before computing P&L.
+    """
+    if side == "YES":
+        return bracket_won
+    if side == "NO":
+        return not bracket_won
+    raise ValueError(f"side must be 'YES' or 'NO', got {side!r}")
+
+
+def position_mark_bid(
+    *,
+    side: str,
+    best_bid: float | Decimal | None,
+    best_ask: float | Decimal | None,
+) -> float | None:
+    """Return the indicative liquidation mark of an open paper position.
+
+    Selling a NO share crosses the YES bid side in reverse, so its exit is the
+    mirror of the YES best ask (``1 - ask``). That complement is the documented
+    ``relative_value`` contract, not a stored NO book: the collector subscribes
+    only YES tokens. A missing quote returns ``None`` rather than a guess.
+    """
+    if side == "NO":
+        return None if best_ask is None else 1.0 - float(best_ask)
+    if side == "YES":
+        return None if best_bid is None else float(best_bid)
+    raise ValueError(f"side must be 'YES' or 'NO', got {side!r}")
 
 
 def valid_group_outcomes(

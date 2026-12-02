@@ -102,10 +102,10 @@ def plan_buy_order(
     of it, with a maximum price impact of ``policy.max_impact_ticks`` ticks from
     mid. The visible book must contain at least ``min_order_size`` shares at or
     below the limit after that cap. ``expected_edge`` is attached for the shared
-    risk gate; this function intentionally returns a candidate even when that
-    edge is below ``min_edge`` so shadow reporting can keep its ``NO_EDGE``
-    diagnostics. Live execution MUST check ``expected_edge >= policy.min_edge``
-    before submitting the intent.
+    risk gate, and it is also enforced here: a fill whose conservative edge is
+    below ``policy.min_edge`` returns no plan, so no caller can submit an order
+    the policy would reject. Shadow reporting rebuilds that rejected fill with a
+    zero-edge policy when it needs the ``NO_EDGE`` counterfactual.
 
     ``best_bid`` is optional for synthetic/one-sided books; without it the
     price-impact band is anchored at the best ask, which is a proxy rather than
@@ -114,7 +114,8 @@ def plan_buy_order(
     When ``rejection_reasons`` is provided, the first reason for returning
     ``None`` is appended (for shadow diagnostics). Reasons are machine-readable:
     ``limit_nonpositive``, ``max_edge_below_min``, ``no_asks``,
-    ``ask_above_limit``, ``depth_below_min`` and ``fill_below_min``.
+    ``ask_above_limit``, ``depth_below_min``, ``fill_below_min`` and
+    ``edge_below_min``.
     """
     if venue_min_order_size < 0.0:
         raise ValueError("venue_min_order_size must be non-negative")
@@ -175,6 +176,8 @@ def plan_buy_order(
     if fill is None:
         return reject("fill_below_min")
     expected_edge = probability_lcb - fill.average_price - fill.fee_per_share
+    if expected_edge < policy.min_edge:
+        return reject("edge_below_min")
     intent = OrderIntent(
         client_order_id=client_order_id(
             prediction_id,

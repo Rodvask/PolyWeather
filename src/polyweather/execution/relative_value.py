@@ -2,11 +2,12 @@
 
 The pair pays 2 if ``k`` settles, 0 if ``j`` settles, and 1 otherwise. It is a
 long-``k``/short-``j`` relative bet, not a hedge. This module contains only
-pure Decimal math; it never builds an order or reads the database.
+pure math; it never builds an order or reads the database.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -69,6 +70,31 @@ def relative_value_edge(
         fee=fee,
         edge=value_lcb - cost - fee,
     )
+
+
+def no_ask_ladder_from_yes_bids(
+    bids: Iterable[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Mirror a YES bid ladder into the executable NO ask ladder.
+
+    A YES bid at price ``b`` is the counterparty of a NO ask at ``1 - b`` with
+    the same size, which is the same contract ``relative_value_edge`` prices.
+    A NO buy therefore walks this ladder exactly like a YES buy walks the ask
+    side of the stored book, and the taker fee of the NO token is charged at the
+    mirrored price. Levels outside ``(0, 1)`` and non-positive sizes are
+    dropped; an empty result means the book had no usable bid and the NO side
+    must not be priced.
+
+    Prices use floats here because the paper fill path (``paper_fill_asks``)
+    does; the mirrored price is rounded to ten decimals so the complement of a
+    stored tick lands back on the tick grid.
+    """
+    ladder = [
+        (round(1.0 - float(price), 10), float(size))
+        for price, size in bids
+        if 0.0 < float(price) < 1.0 and float(size) > 0.0
+    ]
+    return sorted(ladder)
 
 
 def pair_capacity(
