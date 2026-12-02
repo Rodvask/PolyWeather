@@ -411,7 +411,8 @@ class BookCache:
         asset_ids = [message.get("asset_id")]
         if isinstance(changes, list):
             asset_ids += [c.get("asset_id") for c in changes if isinstance(c, dict)]
-        return [str(asset_id) for asset_id in asset_ids]
+        # A message can name one asset twice; handle each affected token once.
+        return list(dict.fromkeys(str(asset_id) for asset_id in asset_ids))
 
     def _pending_tops(self, message: dict[str, Any]) -> dict[str, PendingTop]:
         """Return the pending top of book of every token a message can affect."""

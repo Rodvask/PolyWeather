@@ -971,6 +971,32 @@ def test_pending_top_from_a_prior_message_survives_a_failing_message(
     assert recorder.quotes[1].received_at == failing_at
 
 
+def test_failing_message_stores_a_repeated_token_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = _FailingRecorder()
+    cache = _cache(recorder, snapshot_seconds=1.0)
+    cache.handle(_book_message(), received_at=T0)
+    observed_at = T0 + timedelta(seconds=2)
+    cache.handle(_price_change(price="0.10", size="5"), received_at=observed_at)
+
+    # The venue can name one asset twice: its prior top is stored once.
+    failing_at = observed_at + timedelta(seconds=1)
+    changes = _price_change(price="0.11", size="7")["price_changes"]
+    recorder.fail_next = "book"
+    with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
+        cache.handle(
+            _price_change(price="0.11", size="7") | {"price_changes": changes * 2},
+            received_at=failing_at,
+        )
+
+    assert cache.handler_errors == {"price_change": 1}
+    assert [(quote.bid_price, quote.bid_size) for quote in recorder.quotes] == [
+        (Decimal("0.09"), Decimal("163939.58")),
+        (Decimal("0.10"), Decimal("5")),
+    ]
+
+
 class _UnhashableEventType(str):
     """A decoded event type that cannot be hashed, like a list or a dict."""
 
