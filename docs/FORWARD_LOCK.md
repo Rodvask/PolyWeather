@@ -129,13 +129,15 @@ scope from `model_versions.config->>lead_days`) or
 `scripts/evaluate_predictions.py --aggregate`; no promotion path exists for
 this track in v1.
 
-The flag is off by default and no unit or compose service passes it; enabling
-it in the scheduler is a separate decision recorded in `docs/DEPLOYMENT.md`.
-Each challenger version carries the cutoff of the live artifact it was derived
-from and changes when that artifact changes, so read it as a same-day paired
-comparison against the live run (the two ladders differ only by the floor)
-rather than as one long-lived version; `challenger_weekly.py` scores it per
-version like every other scope.
+The flag is off by default in the script, and the deployment enables it: both
+`docker/crontab`'s every-10-minute nowcast job and
+`deploy/systemd/polyweather-nowcast.service` pass `--challenger-floor 0.001`, so
+the challenger track is persisted in either runtime until that flag is removed
+(see `docs/DEPLOYMENT.md`). Each challenger version carries the cutoff of the
+live artifact it was derived from and changes when that artifact changes, so
+read it as a same-day paired comparison against the live run (the two ladders
+differ only by the floor) rather than as one long-lived version;
+`challenger_weekly.py` scores it per version like every other scope.
 
 ## Closed epoch: 2026-11-10
 

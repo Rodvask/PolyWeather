@@ -96,7 +96,7 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/nowcast_intraday.py --once --no-forward-lock
 # --challenger-floor also derives, registers and persists the epsilon-floored
 # challenger of the live artifact (own model_version, no fills). Off by default;
-# the deployment does not enable it.
+# both deploy runtimes pass it, so the challenger track is persisted.
 .venv/bin/python scripts/nowcast_intraday.py --once --challenger-floor 0.001
 .venv/bin/python scripts/nowcast_intraday.py --dry-run --challenger-floor 0.001 --as-of 2026-11-14T23:05:00Z
 .venv/bin/python scripts/healthcheck.py

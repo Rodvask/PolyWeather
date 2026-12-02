@@ -4,7 +4,7 @@ CRON_TZ=UTC
 PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin
 
 # Intraday nowcast, every 10 minutes (systemd: OnBootSec=5min + 10min).
-*/10 * * * * cd /app && /app/.venv/bin/python scripts/nowcast_intraday.py --once
+*/10 * * * * cd /app && /app/.venv/bin/python scripts/nowcast_intraday.py --once --challenger-floor 0.001
 
 # Operations dashboard and freshness checks.
 */15 * * * * cd /app && /app/.venv/bin/python scripts/ops_dashboard.py --hours 24
