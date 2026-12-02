@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from contextlib import contextmanager
 from datetime import datetime
@@ -131,9 +132,46 @@ def test_prune_main_skips_when_the_advisory_lock_is_taken(
     monkeypatch.setattr(sys, "argv", ["prune_wss_book_updates.py", "--apply"])
 
     assert main() == 0
-    assert "skipped" in capsys.readouterr().out
+    # Same line as the shared retention report (``skipped <table>: <reason>``).
+    assert capsys.readouterr().out == (
+        "skipped wss_book_updates: advisory lock held by another retention run\n"
+    )
     assert conn.delete_calls == 0
     assert store.health == []
+
+
+def test_prune_skip_json_uses_the_shared_result_shape(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    conn = _Connection(count=5)
+    store = _Store(conn)
+    monkeypatch.setattr(
+        "scripts.prune_wss_book_updates.PostgresStore",
+        lambda dsn: store,
+    )
+    monkeypatch.setattr(
+        "scripts.prune_wss_book_updates.prune_lock",
+        lambda store_conn, name: _lock(False),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["prune_wss_book_updates.py", "--apply", "--json"],
+    )
+
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "table": "wss_book_updates",
+        "keep_hours": 30.0,
+        "applied": False,
+        "candidates": None,
+        "deleted": 0,
+        "batches": 0,
+        "skipped": True,
+        "reason": "advisory lock held by another retention run",
+    }
+    assert conn.delete_calls == 0
 
 
 def test_prune_main_prunes_when_it_holds_the_lock(

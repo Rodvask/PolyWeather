@@ -103,8 +103,6 @@ def test_every_append_only_table_has_a_window_and_a_reason() -> None:
         "book_snapshots",
         "market_snapshots",
         "event_snapshots",
-        "data_api_trades",
-        "data_api_activity",
     }
     for spec in RETENTION_SPECS:
         assert spec.age_column, spec.name
@@ -113,14 +111,40 @@ def test_every_append_only_table_has_a_window_and_a_reason() -> None:
         assert len(spec.reason) > 40, spec.name
 
 
+def test_data_api_feeds_are_a_permanent_research_corpus() -> None:
+    # docs/RESEARCH.md: the corpus starts in January 2025, so a rolling window
+    # would start deleting it and fight the per-condition backfills. Only the
+    # unscheduled backfill script writes these tables, so growth is not material.
+    for name in ("data_api_trades", "data_api_activity"):
+        assert name not in {spec.name for spec in RETENTION_SPECS}
+        with pytest.raises(KeyError):
+            get_spec(name)
+
+
 def test_windows_are_the_same_as_the_documented_defaults() -> None:
     assert get_spec("trade_ticks").keep == timedelta(days=8)
     assert get_spec("book_snapshots").keep == timedelta(days=30)
     assert get_spec("market_snapshots").keep == timedelta(days=30)
     assert get_spec("event_snapshots").keep == timedelta(days=30)
-    assert get_spec("data_api_trades").keep == timedelta(days=730)
-    assert get_spec("data_api_activity").keep == timedelta(days=730)
 
+
+def test_every_floor_equals_the_documented_window() -> None:
+    # The docs promise that a shorter --keep-days is rejected, so the floor is
+    # the documented window itself rather than a narrower reader minimum.
+    for spec in RETENTION_SPECS:
+        assert spec.min_keep == spec.keep, spec.name
+
+
+def test_rejects_a_book_window_below_the_documented_thirty_days() -> None:
+    with pytest.raises(ValueError, match="at least 30"):
+        prune(_Store(_Connection()), get_spec("book_snapshots"), keep=timedelta(days=20))
+
+    result = prune(
+        _Store(_Connection(count=1)),
+        get_spec("book_snapshots"),
+        keep=timedelta(days=30),
+    )
+    assert result["keep_days"] == 30
 
 def test_book_guard_never_deletes_a_referenced_or_newest_row() -> None:
     guard = get_spec("book_snapshots").guard or ""
@@ -316,7 +340,9 @@ def test_cli_skips_cleanly_when_the_lock_is_taken(monkeypatch, capsys) -> None:
 
     assert code == 0
     output = capsys.readouterr().out
-    assert "skipped book_snapshots" in output
+    assert output == (
+        "skipped book_snapshots: advisory lock held by another retention run\n"
+    )
     assert conn.deletes == 0
     # A run that pruned nothing is not evidence that the job works.
     assert store.health == []

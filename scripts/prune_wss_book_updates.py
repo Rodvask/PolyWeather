@@ -19,13 +19,17 @@ Example:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyweather.storage.postgres import PostgresStore
-from polyweather.storage.retention import prune_lock, record_prune_health
+from polyweather.storage.retention import (
+    prune_lock,
+    record_prune_health,
+    report,
+    skipped_result,
+)
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
@@ -65,6 +69,7 @@ def prune(
     if not apply:
         candidates = int(store.conn.execute(_AGE_SQL, (cutoff,)).fetchone()[0])
         return {
+            "table": LOCK_NAME,
             "cutoff": cutoff.isoformat(),
             "keep_hours": keep_hours,
             "batch_size": batch_size,
@@ -84,6 +89,7 @@ def prune(
         if removed < batch_size:
             break
     return {
+        "table": LOCK_NAME,
         "cutoff": cutoff.isoformat(),
         "keep_hours": keep_hours,
         "batch_size": batch_size,
@@ -117,31 +123,16 @@ def main() -> int:
                 apply=args.apply,
             )
             if result["applied"]:
-                record_prune_health(store, "wss_book_updates")
+                record_prune_health(store, LOCK_NAME)
     if result is None:
-        if args.json:
-            print(
-                json.dumps(
-                    {"locked": False, "skipped": True, "table": "wss_book_updates"},
-                    indent=2,
-                ),
-            )
-        else:
-            print("skipped: another wss_book_updates retention run holds the advisory lock")
-        return 0
-    if args.json:
-        print(json.dumps(result, indent=2, sort_keys=True))
-        return 0
-    if result["applied"]:
-        print(
-            f"deleted={result['deleted']} rows older than {result['cutoff']} "
-            f"(keep_hours={result['keep_hours']:g}, batches={result['batches']})"
+        # Same ``skipped <table>: <reason>`` line and JSON shape as every other
+        # pruner, so a cron + systemd overlap reads the same in both runtimes.
+        report(
+            [{**skipped_result(LOCK_NAME), "keep_hours": args.keep_hours}],
+            as_json=args.json,
         )
-    else:
-        print(
-            f"would delete={result['candidates']} rows older than {result['cutoff']} "
-            f"(keep_hours={result['keep_hours']:g}; pass --apply)"
-        )
+        return 0
+    report([result], as_json=args.json)
     return 0
 
 

@@ -11,7 +11,9 @@ another, and a repeated failure of the same unit is reminded at most once per
 cooldown.
 
 Exit codes: 0 handled (sent, cooldowned, or no webhook configured), 2 webhook
-delivery error, so systemd also shows the alert unit as failed.
+delivery error, so systemd also shows the alert unit as failed. A delivery
+error is either raised by the alert code or reported in its result; both are
+fatal here, because an unalerted unit failure is the case this unit exists for.
 """
 
 from __future__ import annotations
@@ -28,6 +30,13 @@ from polyweather.ops.health import HealthIssue
 
 DEFAULT_STATE_DIR = Path(os.getenv("ALERT_UNIT_STATE", ".runtime/unit_alerts"))
 """Per-unit deduplication state; one file per failed unit."""
+
+HANDLED_RESULT_REASONS = frozenset({"no webhook configured", "cooldown"})
+"""Reasons that mean the alert was handled without a delivery.
+
+``AlertResult`` has no error field, so any other reason from a non-sent result
+is a delivery the alert code could not perform and must not exit 0.
+"""
 
 
 def state_path(state_dir: Path, unit: str) -> Path:
@@ -75,9 +84,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if result.sent:
         print(f"alert: unit {args.unit} sent ({result.reason})", file=sys.stderr)
-    else:
+        return 0
+    if result.reason in HANDLED_RESULT_REASONS:
         print(f"alert: unit {args.unit} not sent ({result.reason})", file=sys.stderr)
-    return 0
+        return 0
+    print(f"alert: unit {args.unit} delivery failed: {result.reason}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

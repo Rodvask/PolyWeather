@@ -23,21 +23,26 @@ Windows are derived from the readers, never from a round number:
   available for the whole book window. Guards keep the newest vintage per
   market/event (every ``latest`` reader) and every market/event a prediction or
   paper/shadow row references (point-in-time and the forward lock).
-* ``data_api_trades``/``data_api_activity`` keep 730 days. No decision path
-  reads them, they are idempotent by ``row_hash`` and re-fetchable from the
-  public Data API by condition id, and the historical market corpus documented
-  in ``docs/RESEARCH.md`` starts in January 2025.
+* ``data_api_trades``/``data_api_activity`` have no window on purpose. The
+  historical market corpus documented in ``docs/RESEARCH.md`` starts in January
+  2025, so a rolling window would already be deleting its oldest months
+  (2026-12 minus 730 days is 2024-12) and would fight every per-condition
+  backfill. Only ``scripts/backfill_data_api.py`` writes them and no scheduler
+  runs it, so their growth is not material; they are a permanent research
+  corpus, like ``price_history`` and the labels.
 
 Retention is a deletion of the oldest rows only: a row is never rewritten.
-Every window is a floor as well (``min_keep``); a shorter run is rejected
-instead of silently dropping data a reader needs.
+Every window is a floor as well (``min_keep``), and the floor is the documented
+window itself: a shorter run is rejected instead of silently dropping data a
+reader needs.
 
 Overlapping cron/systemd runs must not delete the same table twice. Every
 pruner wraps its work in :func:`prune_lock`, a session-level
 ``pg_try_advisory_lock`` keyed by the table name: the second run skips cleanly
 with exit code 0 instead of waiting or racing.
 
-A run that actually applied deletion records ``data_health.prune=ok`` through
+A run that actually applied deletion records one ``data_health`` row per
+table, source ``prune_<table>`` (see :func:`prune_health_source`), through
 :func:`record_prune_health`, so the healthcheck can tell a scheduled job that
 stopped running from a table that merely has little to prune.
 """
@@ -165,7 +170,7 @@ RETENTION_SPECS: tuple[RetentionSpec, ...] = (
         table="book_snapshots",
         age_column="observed_at",
         keep=timedelta(days=30),
-        min_keep=timedelta(days=8),
+        min_keep=timedelta(days=30),
         batch_size=50_000,
         guard=_BOOK_SNAPSHOTS_GUARD,
         reason=(
@@ -210,37 +215,13 @@ RETENTION_SPECS: tuple[RetentionSpec, ...] = (
             "(created_at), like market_snapshots."
         ),
     ),
-    RetentionSpec(
-        name="data_api_trades",
-        table="data_api_trades",
-        age_column="observed_at",
-        keep=timedelta(days=730),
-        min_keep=timedelta(days=365),
-        batch_size=50_000,
-        guard=None,
-        reason=(
-            "Historical Data API trades are not read by any decision or report path, "
-            "are idempotent by row_hash and can be fetched again by condition id; 730 "
-            "days covers the documented market corpus (January 2025 onward)."
-        ),
-    ),
-    RetentionSpec(
-        name="data_api_activity",
-        table="data_api_activity",
-        age_column="observed_at",
-        keep=timedelta(days=730),
-        min_keep=timedelta(days=365),
-        batch_size=50_000,
-        guard=None,
-        reason=(
-            "Historical Data API activity is not read by any decision or report path, "
-            "is idempotent by row_hash and can be fetched again per wallet; 730 days "
-            "covers the documented market corpus (January 2025 onward)."
-        ),
-    ),
 )
 
 _SPECS_BY_NAME = {spec.name: spec for spec in RETENTION_SPECS}
+
+LOCK_SKIP_REASON = "advisory lock held by another retention run"
+"""Reason reported by every pruner that found its advisory lock taken."""
+
 
 def prune_health_source(table: str) -> str:
     """``data_health`` source of one table's scheduled retention run."""
@@ -382,17 +363,20 @@ def prune(
     return result
 
 
-def skipped_result(spec: RetentionSpec) -> dict[str, Any]:
-    """Return the result of a run that skipped because the lock was taken."""
+def skipped_result(name: str) -> dict[str, Any]:
+    """Return the result of a run that skipped because the lock was taken.
+
+    Shared by the spec-driven and the legacy pruners, so every pruner prints
+    the same ``skipped <table>: <reason>`` line and the same JSON shape.
+    """
     return {
-        "table": spec.table,
-        "keep_days": spec.keep_days,
+        "table": name,
         "applied": False,
         "candidates": None,
         "deleted": 0,
         "batches": 0,
         "skipped": True,
-        "reason": "advisory lock held by another retention run",
+        "reason": LOCK_SKIP_REASON,
     }
 
 
@@ -413,24 +397,30 @@ def record_prune_health(store: PostgresStore, table: str) -> None:
 
 
 def report(results: Sequence[dict[str, Any]], *, as_json: bool) -> None:
-    """Print retention results as JSON or as one line per table."""
+    """Print retention results as JSON or as one line per table.
+
+    Also used by the two legacy pruners (``prune_quote_ticks``,
+    ``prune_wss_book_updates``), whose results keep their window in
+    ``keep_days`` or ``keep_hours`` instead of deriving it from a spec.
+    """
     if as_json:
         payload: Any = results[0] if len(results) == 1 else {"tables": list(results)}
         print(json.dumps(payload, indent=2, sort_keys=True))
         return
     for result in results:
+        keep_key = "keep_days" if "keep_days" in result else "keep_hours"
         if result.get("skipped"):
             print(f"skipped {result['table']}: {result['reason']}")
         elif result["applied"]:
             print(
                 f"deleted={result['deleted']} rows from {result['table']} older than "
-                f"{result['cutoff']} (keep_days={result['keep_days']:g}, "
+                f"{result['cutoff']} ({keep_key}={result[keep_key]:g}, "
                 f"batches={result['batches']})",
             )
         else:
             print(
                 f"would delete={result['candidates']} rows from {result['table']} older "
-                f"than {result['cutoff']} (keep_days={result['keep_days']:g}; pass --apply)",
+                f"than {result['cutoff']} ({keep_key}={result[keep_key]:g}; pass --apply)",
             )
 
 
@@ -475,7 +465,7 @@ def run_retention_cli(
         for spec in specs:
             with prune_lock(store.conn, spec.name) as acquired:
                 if not acquired:
-                    results.append(skipped_result(spec))
+                    results.append(skipped_result(spec.name))
                     continue
                 results.append(
                     prune(

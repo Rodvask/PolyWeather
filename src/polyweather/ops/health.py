@@ -42,9 +42,16 @@ PRUNED_TABLES = (
     "book_snapshots",
     "market_snapshots",
     "event_snapshots",
-    "data_api_trades",
-    "data_api_activity",
 )
+"""Every table with a scheduled retention run.
+
+One source per table, so one failing pruner cannot hide behind another's
+success. The list is the ``RETENTION_SPECS`` names plus the two legacy
+pruners (``prune_quote_ticks``, ``prune_wss_book_updates``), which are exactly
+the callers of :func:`polyweather.storage.retention.record_prune_health`;
+``tests/test_ops_health.py`` pins that. ``data_api_trades``/``data_api_activity``
+are absent because they are a permanent research corpus and have no pruner.
+"""
 DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
     "clob": HealthThreshold(600, "critical", "CLOB book/market"),
     # Rows are change-gated (no heartbeat), so a quiet market writes nothing.

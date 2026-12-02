@@ -175,13 +175,17 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 # Gamma catalog churn: 30 days; the newest vintage per market/event is always kept.
 .venv/bin/python scripts/prune_catalog_snapshots.py --keep-days 30
 .venv/bin/python scripts/prune_catalog_snapshots.py --keep-days 30 --apply
-# Historical Data API feeds: 730 days, re-fetchable by condition id.
-.venv/bin/python scripts/prune_data_api.py --keep-days 730
-.venv/bin/python scripts/prune_data_api.py --keep-days 730 --apply
+# data_api_trades/data_api_activity have no pruner: they are the permanent Data
+# API research corpus from January 2025. scripts/prune_data_api.py only refuses
+# (exit 2) so a stale schedule entry cannot delete the corpus.
+.venv/bin/python scripts/prune_data_api.py --apply
 # Each pruner takes a per-table pg_try_advisory_lock and exits 0 printing
-# "skipped <table>" when a cron and a systemd run overlap. Every window is also
-# a floor, so a shorter --keep-days is rejected. Catalog windows count reception
-# age (created_at), so a historical backfill keeps its full window.
+# "skipped <table>: advisory lock held by another retention run" when a cron and
+# a systemd run overlap (same JSON shape in --json mode). Every spec window is
+# also its floor, so a shorter --keep-days is rejected; the legacy
+# --keep-hours floor is the 24 h G1 window under the 30 h default. Catalog
+# windows count reception age (created_at), so a historical backfill keeps its
+# full window. An applied run records data_health.prune_<table>.
 # Snapshot-anchored WSS replay; fails closed if the token has no WSS snapshot.
 .venv/bin/python scripts/wss_l2_replay.py --latest --json
 .venv/bin/python scripts/volume_report.py --days 30

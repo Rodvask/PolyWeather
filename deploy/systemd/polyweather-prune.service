@@ -17,5 +17,7 @@ ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_quote_ticks
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_trade_ticks.py --apply --keep-days 8 --batch-size 100000
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_book_snapshots.py --apply --keep-days 30 --batch-size 50000
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_catalog_snapshots.py --apply --keep-days 30 --batch-size 5000
-ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_data_api.py --apply --keep-days 730 --batch-size 50000
-TimeoutStartSec=3600
+# Five pruners run in one oneshot unit, so the stop timeout has to cover a
+# first-run backlog of every table, not one normal 6 h cycle: a killed prune
+# leaves the table unchanged and records no health row.
+TimeoutStartSec=4h

@@ -8,8 +8,10 @@ created before it ends (retention commits, so a rollback is not enough).
 from __future__ import annotations
 
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -20,8 +22,81 @@ from polyweather.domain.predictions import BracketPrediction, PredictionRun
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 from polyweather.storage.retention import get_spec, prune
+from scripts import prune_catalog_snapshots
 
 TEST_DSN = os.getenv("TEST_DATABASE_URL")
+
+
+class _Cursor:
+    def __init__(self, *, rowcount: int = 0, row: tuple[Any, ...] | None = None) -> None:
+        self.rowcount = rowcount
+        self._row = row
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._row
+
+
+class _Connection:
+    """Records the order in which the CLI touches each table."""
+
+    def __init__(self) -> None:
+        self.deleted_from: list[str] = []
+
+    def execute(self, sql: str, params: Any = None) -> _Cursor:
+        del params
+        if "pg_try_advisory_lock" in sql:
+            return _Cursor(row=(True,))
+        if "pg_advisory_unlock" in sql:
+            return _Cursor(row=(True,))
+        if sql.lstrip().startswith("WITH old"):
+            match = re.search(r"SELECT ctid FROM (\w+)", sql)
+            assert match is not None
+            self.deleted_from.append(match.group(1))
+            return _Cursor(rowcount=0)
+        raise AssertionError(f"unexpected SQL: {sql}")
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+
+class _Store:
+    def __init__(self, conn: _Connection) -> None:
+        self.conn = conn
+        self.health: list[str] = []
+
+    def __enter__(self) -> _Store:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def record_health(self, source: str, **_kwargs: object) -> None:
+        self.health.append(source)
+
+    def commit(self) -> None:
+        return None
+
+
+def test_catalog_cli_prunes_markets_before_events(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The event guard refuses a vintage that still has market rows."""
+    conn = _Connection()
+    store = _Store(conn)
+    monkeypatch.setattr(
+        "polyweather.storage.retention.PostgresStore",
+        lambda dsn: store,
+    )
+
+    assert prune_catalog_snapshots.main(["--dsn", "postgresql://test", "--apply"]) == 0
+
+    assert conn.deleted_from == ["market_snapshots", "event_snapshots"]
+    assert store.health == ["prune_market_snapshots", "prune_event_snapshots"]
+    assert "market_snapshots" in capsys.readouterr().out
 
 
 def _event_payload(

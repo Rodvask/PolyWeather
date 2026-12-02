@@ -29,7 +29,7 @@ The Compose file defines two containers: `app` and `db`. The `app` container run
 | 09:20, 21:20 | `backfill_prices.py` |
 | 14:00 | `drift_report.py --persist` |
 | Monday 16:00 | `challenger_weekly.py` |
-| 00:20–00:45, 06:20–06:45, 12:20–12:45, 18:20–18:45 | raw-table and catalog retention (`prune_*.py --apply`) |
+| 00:20–00:40, 06:20–06:40, 12:20–12:40, 18:20–18:40 | raw-table and catalog retention (`prune_*.py --apply`) |
 
 ```bash
 # Start/update everything
@@ -68,7 +68,7 @@ failure alerting is required.
 
 ## systemd (user)
 
-Units in `deploy/systemd/`: `polyweather.target` groups the complete paper/shadow automation; `polyweather-db.service` (Postgres at boot), `polyweather-collector.service`, `polyweather-wss.service`, `polyweather-prune.timer` (every 6 h; deletes raw WSS L2 rows older than 30 h and raw quote ticks older than 8 days; a successful applied run records `data_health.prune`), `polyweather-shadow-scheduler.service`, `polyweather-nowcast.timer` (every 10 min), `polyweather-forward-audit.timer` (every 15 min), `polyweather-labels.timer` (06:15, 07:15, 08:15, 08:45, 09:15, 09:45 and 13:10 UTC; IEM + labels; early runs are provisional, and 09:15/09:45 are IEM-lag retries), `polyweather-forward-score.timer` (09:00, 09:30, 10:00, 13:40 and 14:40 UTC; each run refreshes AWC first, so 09:00 can use the ~08:53 post-close report; 09:30/10:00 retry IEM/labels; persists `artifacts/forward/latest.json` + `data_health.forward_score`), `polyweather-prices.timer` (09:20 and 21:20 UTC; refreshes `price_history`), `polyweather-dashboard.timer` (every 15 min; writes `artifacts/dashboard/latest.html` + `.json`), `polyweather-challenger.timer` (weekly, Monday 16:00 UTC), `polyweather-drift.timer` (daily, 14:00 UTC; persists snapshot, writes `artifacts/drift/latest.json` and updates `data_health.drift_snapshot`, warning after 36 h) and `polyweather-health.timer` (every 5 min). The weekly job runs 4 h after the 12:00 UTC daily refresh so as not to score stale labels; its healthcheck is optional until the first run so as not to alert on a clean deploy. The installer replaces `@PROJECT_DIR@` with the real checkout and writes to `~/.config/systemd/user`:
+Units in `deploy/systemd/`: `polyweather.target` groups the complete paper/shadow automation; `polyweather-db.service` (Postgres at boot), `polyweather-collector.service`, `polyweather-wss.service`, `polyweather-prune.timer` (every 6 h; one oneshot job that prunes raw WSS L2 rows older than 30 h, raw quote ticks and forward trade ticks older than 8 days, REST books and catalog vintages older than 30 days; `TimeoutStartSec=4h` covers a first-run backlog; each applied table records its own `data_health.prune_<table>` row; `data_api_trades`/`data_api_activity` are a permanent research corpus and are not pruned), `polyweather-shadow-scheduler.service`, `polyweather-nowcast.timer` (every 10 min), `polyweather-forward-audit.timer` (every 15 min), `polyweather-labels.timer` (06:15, 07:15, 08:15, 08:45, 09:15, 09:45 and 13:10 UTC; IEM + labels; early runs are provisional, and 09:15/09:45 are IEM-lag retries), `polyweather-forward-score.timer` (09:00, 09:30, 10:00, 13:40 and 14:40 UTC; each run refreshes AWC first, so 09:00 can use the ~08:53 post-close report; 09:30/10:00 retry IEM/labels; persists `artifacts/forward/latest.json` + `data_health.forward_score`), `polyweather-prices.timer` (09:20 and 21:20 UTC; refreshes `price_history`), `polyweather-dashboard.timer` (every 15 min; writes `artifacts/dashboard/latest.html` + `.json`), `polyweather-challenger.timer` (weekly, Monday 16:00 UTC), `polyweather-drift.timer` (daily, 14:00 UTC; persists snapshot, writes `artifacts/drift/latest.json` and updates `data_health.drift_snapshot`, warning after 36 h) and `polyweather-health.timer` (every 5 min). The weekly job runs 4 h after the 12:00 UTC daily refresh so as not to score stale labels; its healthcheck is optional until the first run so as not to alert on a clean deploy. The installer replaces `@PROJECT_DIR@` with the real checkout and writes to `~/.config/systemd/user`:
 
 ```bash
 cp .env.example .env   # fill in DATABASE_URL and ALERT_WEBHOOK_URL; .env is not versioned
@@ -98,7 +98,10 @@ a repeated failure of one unit is reminded at most once an hour and a second
 failing unit is never hidden by the first. State lives under `ALERT_UNIT_STATE`
 (default `.runtime/unit_alerts/<unit>.json`); with no webhook configured the
 hook is a no-op and the failure stays visible in
-`systemctl --user list-units --failed` and `journalctl --user -u <unit>`.
+`systemctl --user list-units --failed` and `journalctl --user -u <unit>`. A
+webhook delivery error exits 2 (both when the alert code raises and when it
+reports the failure in its result), so the alert unit also shows as failed
+instead of a failed delivery passing as handled.
 
 Freshness thresholds that matter after the collector and retention work: rows
 are change-gated (no heartbeat), so `wss` pages **critical after 900 s** and

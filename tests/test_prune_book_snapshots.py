@@ -84,10 +84,10 @@ def test_book_prune_keeps_referenced_and_newest_rows() -> None:
     token_c = f"yes-{market_c}"
 
     now = datetime.now(UTC)
-    referenced_at = now - timedelta(days=20)
-    shadow_at = now - timedelta(days=19)
-    plain_old_at = now - timedelta(days=18)
-    stale_at = now - timedelta(days=25)
+    referenced_at = now - timedelta(days=62)
+    shadow_at = now - timedelta(days=58)
+    plain_old_at = now - timedelta(days=55)
+    stale_at = now - timedelta(days=70)
     recent_at = now - timedelta(days=1)
 
     config = {"logic_version": 1, "retention": suffix}
@@ -152,7 +152,7 @@ def test_book_prune_keeps_referenced_and_newest_rows() -> None:
             result = prune(
                 store,
                 get_spec("book_snapshots"),
-                keep=timedelta(days=8),
+                keep=timedelta(days=30),
                 batch_size=100,
                 apply=True,
             )

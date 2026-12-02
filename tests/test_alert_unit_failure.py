@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from polyweather.ops.alerts import AlertResult
 from scripts import alert_unit_failure
 
 UNIT = "polyweather-prune.service"
@@ -17,7 +18,8 @@ UNIT = "polyweather-prune.service"
 class _Webhook:
     """A local webhook that records every payload it receives."""
 
-    def __init__(self) -> None:
+    def __init__(self, status: int = 204) -> None:
+        self.status = status
         self.received: list[dict[str, object]] = []
         webhook = self
 
@@ -25,7 +27,7 @@ class _Webhook:
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", "0"))
                 webhook.received.append(json.loads(self.rfile.read(length)))
-                self.send_response(204)
+                self.send_response(webhook.status)
                 self.end_headers()
 
             def log_message(self, *_args: object) -> None:
@@ -114,6 +116,42 @@ def test_delivery_failure_exits_nonzero(
         raise RuntimeError("webhook returned HTTP 500")
 
     monkeypatch.setattr(alert_unit_failure, "maybe_send_alert", broken_alert)
+
+    code = alert_unit_failure.main(
+        [UNIT, "--webhook-url", "https://example.invalid/hook", "--state-dir", str(tmp_path)]
+    )
+
+    assert code == 2
+    assert "webhook returned HTTP 500" in capsys.readouterr().err
+
+
+def test_a_webhook_error_response_exits_nonzero(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with _Webhook(status=500) as webhook:
+        code = alert_unit_failure.main(
+            [UNIT, "--webhook-url", webhook.url, "--state-dir", str(tmp_path)]
+        )
+
+    assert code == 2
+    assert "webhook returned HTTP 500" in capsys.readouterr().err
+    assert len(webhook.received) == 1
+    # A failed delivery leaves no deduplication state behind.
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_result_reported_delivery_failure_exits_nonzero(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failure the alert code reports in its result must not exit 0."""
+
+    def failed_alert(*_args: object, **_kwargs: object) -> AlertResult:
+        return AlertResult(False, False, "webhook returned HTTP 500")
+
+    monkeypatch.setattr(alert_unit_failure, "maybe_send_alert", failed_alert)
 
     code = alert_unit_failure.main(
         [UNIT, "--webhook-url", "https://example.invalid/hook", "--state-dir", str(tmp_path)]
