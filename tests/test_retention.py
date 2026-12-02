@@ -380,6 +380,41 @@ def test_cli_skip_json_keeps_the_window_of_every_spec(monkeypatch, capsys, name:
     }
 
 
+@pytest.mark.parametrize("name", [spec.name for spec in RETENTION_SPECS])
+def test_cli_skip_json_reports_the_requested_keep_days_override(
+    monkeypatch,
+    capsys,
+    name: str,
+) -> None:
+    """A skipped run reports the window that was requested, not the spec default."""
+    spec = get_spec(name)
+    requested = spec.keep_days + 7
+    conn = _Connection(locked=False)
+    store = _Store(conn)
+    monkeypatch.setattr(
+        "polyweather.storage.retention.PostgresStore",
+        lambda dsn: store,
+    )
+
+    code = run_retention_cli(
+        [spec],
+        description="test",
+        argv=[
+            "--dsn",
+            "postgresql://test",
+            "--apply",
+            "--json",
+            "--keep-days",
+            f"{requested:g}",
+        ],
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["skipped"] is True
+    assert payload["keep_days"] == requested
+
+
 def test_cli_rejects_a_window_below_the_floor(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         "polyweather.storage.retention.PostgresStore",

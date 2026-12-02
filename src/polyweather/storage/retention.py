@@ -467,18 +467,31 @@ def run_retention_cli(
     args = parser.parse_args(argv)
 
     keep = None if args.keep_days is None else timedelta(days=args.keep_days)
+    effective: dict[str, timedelta] = {}
     for spec in specs:
         try:
-            validate_window(spec, keep=keep, batch_size=args.batch_size)
+            effective_keep, _batch = validate_window(
+                spec,
+                keep=keep,
+                batch_size=args.batch_size,
+            )
         except ValueError as exc:
             parser.error(str(exc))
+        effective[spec.name] = effective_keep
 
     results: list[dict[str, Any]] = []
     with PostgresStore(args.dsn) as store:
         for spec in specs:
             with prune_lock(store.conn, spec.name) as acquired:
                 if not acquired:
-                    results.append(skipped_result(spec.name, keep_days=spec.keep_days))
+                    # Report the window this run actually requested, so a skipped
+                    # run with --keep-days matches the run it stands in for.
+                    results.append(
+                        skipped_result(
+                            spec.name,
+                            keep_days=effective[spec.name].total_seconds() / 86_400,
+                        ),
+                    )
                     continue
                 results.append(
                     prune(
