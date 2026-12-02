@@ -21,7 +21,7 @@ The Compose file defines two containers: `app` and `db`. The `app` container run
 
 | Cron job (UTC) | Command |
 |---|---|
-| every 10 min | `nowcast_intraday.py --once` |
+| every 10 min | `nowcast_intraday.py --once --challenger-floor 0.001` |
 | every 15 min | `ops_dashboard.py --hours 24`, `audit_forward_predictions.py --record-health` |
 | every 5 min | `healthcheck.py` |
 | 06:15, 07:15, 08:15, 08:45, 09:15, 09:45, 13:10 | `backfill_iem.py --recent-days 3` + `backfill_labels.py --recent-days 3` |
@@ -85,26 +85,31 @@ journalctl --user -u polyweather-health.service -n 50
 
 `make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`; `make verify-units` renders the units to a temporary XDG root and runs `systemd-analyze --user verify` without enabling anything. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
 
-### Epsilon-floored challenger track (not enabled)
+### Epsilon-floored challenger track (enabled)
 
 `scripts/nowcast_intraday.py --challenger-floor 0.001` is the only switch for
-the epsilon-floored challenger. No unit, timer or compose job passes it, so a
-deployment keeps persisting exactly the two tracks described in
-`docs/FORWARD_LOCK.md` (live + locked primary) until someone decides otherwise.
-Turning it on means editing the scheduler command, for example
-`nowcast_intraday.py --once --challenger-floor 0.001` in the every-10-minute
-cron entry (Docker) or in `deploy/systemd/polyweather-nowcast.timer`'s service
-(systemd). While it runs, the scheduler registers one extra
-`metar_nowcast_epsilon_floor` version per live nowcast version (about one per
-day), writes one artifact file per version under `artifacts/models`, and
-persists one additional prediction run per station and target with no shadow
-fills. Those runs never join the forward lock; they are scored by
-`challenger_weekly.py` and `evaluate_predictions.py --aggregate`. Reverting is
-deploying the command without the flag; already registered versions and rows
-stay readable.
+the epsilon-floored challenger, and both runtimes pass it: the every-10-minute
+`nowcast_intraday.py --once --challenger-floor 0.001` cron entry (Docker) and
+the `polyweather-nowcast.service` ExecStart (systemd), which keeps its
+`--forward-lock` manifest argument. A deployment therefore persists three
+tracks at each cutoff: the live artifact, the locked primary and the
+challenger. The locked primary is unchanged: the flag adds a third track and
+never edits the manifest, the live artifact or the primary run.
 
-Because it adds registered versions and persisted runs to the live database,
-enabling it is a human decision, not part of this change.
+While it runs, the scheduler registers one extra `metar_nowcast_epsilon_floor`
+version per live nowcast version (about one per day), writes one artifact file
+per version under `artifacts/models`, and persists one additional prediction run
+per station and target with no shadow fills. Those runs never join the forward
+lock: no `docs/forward-lock-*.json` lists them and
+`evaluate_predictions.py --forward-lock` discards them. They are scored by
+`challenger_weekly.py` and `evaluate_predictions.py --aggregate`, so the track
+accumulates forward evidence without touching the blind epoch; no promotion
+path exists for it.
+
+Reverting is deploying the command without the flag in both runtime commands;
+already registered versions and rows stay readable and keep being scored. The
+flag stays a human decision: it adds registered versions and persisted runs to
+the live database, and removing it stops the forward evidence it accumulates.
 
 `deploy/install-systemd.sh --enable` installs the units, disables legacy per-unit boot symlinks, enables the target and restarts it so changed unit files apply; it tries `loginctl enable-linger "$USER"` so it survives logout/reboot. With no webhook configured the healthcheck sends nothing; with a webhook, repeated alerts are grouped for 900 s and recovery is notified once. The target runs paper/shadow only; there are no live orders.
 
