@@ -363,14 +363,27 @@ def prune(
     return result
 
 
-def skipped_result(name: str) -> dict[str, Any]:
+def skipped_result(
+    name: str,
+    *,
+    keep_days: float | None = None,
+    keep_hours: float | None = None,
+) -> dict[str, Any]:
     """Return the result of a run that skipped because the lock was taken.
 
-    Shared by the spec-driven and the legacy pruners, so every pruner prints
-    the same ``skipped <table>: <reason>`` line and the same JSON shape.
+    Carries the window the skipped run would have used (``keep_days`` for the
+    spec-driven pruners, ``keep_days`` or ``keep_hours`` for the legacy ones),
+    so a skip reports the same window fields as a real run, plus the same
+    ``skipped <table>: <reason>`` line and JSON shape everywhere.
     """
+    window: dict[str, float] = {}
+    if keep_days is not None:
+        window["keep_days"] = keep_days
+    if keep_hours is not None:
+        window["keep_hours"] = keep_hours
     return {
         "table": name,
+        **window,
         "applied": False,
         "candidates": None,
         "deleted": 0,
@@ -465,7 +478,7 @@ def run_retention_cli(
         for spec in specs:
             with prune_lock(store.conn, spec.name) as acquired:
                 if not acquired:
-                    results.append(skipped_result(spec.name))
+                    results.append(skipped_result(spec.name, keep_days=spec.keep_days))
                     continue
                 results.append(
                     prune(

@@ -181,11 +181,16 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
 .venv/bin/python scripts/prune_data_api.py --apply
 # Each pruner takes a per-table pg_try_advisory_lock and exits 0 printing
 # "skipped <table>: advisory lock held by another retention run" when a cron and
-# a systemd run overlap (same JSON shape in --json mode). Every spec window is
-# also its floor, so a shorter --keep-days is rejected; the legacy
-# --keep-hours floor is the 24 h G1 window under the 30 h default. Catalog
-# windows count reception age (created_at), so a historical backfill keeps its
-# full window. An applied run records data_health.prune_<table>.
+# a systemd run overlap. With --json a skipped run prints the same shape as a
+# run that did work (table, applied/candidates/deleted/batches) plus
+# "skipped": true, the reason, and its window: keep_days, or keep_hours for
+# prune_wss_book_updates. The legacy pruners' older extra "locked": false key
+# was dropped when they adopted the shared shape; nothing in the repo, admin or
+# ops code read it. Every spec window is also its floor, so a shorter
+# --keep-days is rejected; the legacy --keep-hours floor is the 24 h G1 window
+# under the 30 h default. Catalog windows count reception age (created_at), so a
+# historical backfill keeps its full window. An applied run records
+# data_health.prune_<table>.
 # Snapshot-anchored WSS replay; fails closed if the token has no WSS snapshot.
 .venv/bin/python scripts/wss_l2_replay.py --latest --json
 .venv/bin/python scripts/volume_report.py --days 30

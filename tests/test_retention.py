@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -346,6 +347,37 @@ def test_cli_skips_cleanly_when_the_lock_is_taken(monkeypatch, capsys) -> None:
     assert conn.deletes == 0
     # A run that pruned nothing is not evidence that the job works.
     assert store.health == []
+
+
+@pytest.mark.parametrize("name", [spec.name for spec in RETENTION_SPECS])
+def test_cli_skip_json_keeps_the_window_of_every_spec(monkeypatch, capsys, name: str) -> None:
+    """A skipped run reports the same window a real run would have used."""
+    spec = get_spec(name)
+    conn = _Connection(locked=False)
+    store = _Store(conn)
+    monkeypatch.setattr(
+        "polyweather.storage.retention.PostgresStore",
+        lambda dsn: store,
+    )
+
+    code = run_retention_cli(
+        [spec],
+        description="test",
+        argv=["--dsn", "postgresql://test", "--apply", "--json"],
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "table": spec.table,
+        "keep_days": spec.keep_days,
+        "applied": False,
+        "candidates": None,
+        "deleted": 0,
+        "batches": 0,
+        "skipped": True,
+        "reason": "advisory lock held by another retention run",
+    }
 
 
 def test_cli_rejects_a_window_below_the_floor(monkeypatch, capsys) -> None:

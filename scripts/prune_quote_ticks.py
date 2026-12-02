@@ -129,10 +129,11 @@ def main() -> int:
             if result["applied"]:
                 record_prune_health(store, LOCK_NAME)
     if result is None:
-        # Same ``skipped <table>: <reason>`` line and JSON shape as every other
-        # pruner, so a cron + systemd overlap reads the same in both runtimes.
+        # Same ``skipped <table>: <reason>`` line, window and JSON shape as the
+        # spec-driven pruners, so a cron + systemd overlap reads the same in
+        # both runtimes.
         report(
-            [{**skipped_result(LOCK_NAME), "keep_days": args.keep_days}],
+            [skipped_result(LOCK_NAME, keep_days=args.keep_days)],
             as_json=args.json,
         )
         return 0

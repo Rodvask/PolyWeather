@@ -1,6 +1,5 @@
 """Tests for operational health evaluation."""
 
-import inspect
 from datetime import UTC, datetime, timedelta
 
 from polyweather.ops.health import (
@@ -11,7 +10,7 @@ from polyweather.ops.health import (
     evaluate_health,
     has_critical,
 )
-from polyweather.storage.retention import RETENTION_SPECS
+from polyweather.storage.retention import RETENTION_SPECS, prune_health_source
 
 NOW = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 THRESHOLDS = {
@@ -178,16 +177,13 @@ def test_pruned_tables_match_every_record_prune_health_caller() -> None:
     """Every table with a scheduled prune run has a health source, and no phantom."""
     from scripts import prune_quote_ticks, prune_wss_book_updates
 
-    legacy = (prune_quote_ticks, prune_wss_book_updates)
-    scheduled = {spec.name for spec in RETENTION_SPECS} | {
-        module.LOCK_NAME for module in legacy
+    legacy = {prune_quote_ticks.LOCK_NAME, prune_wss_book_updates.LOCK_NAME}
+    expected = {spec.name for spec in RETENTION_SPECS} | legacy
+    assert set(PRUNED_TABLES) == expected
+    assert len(PRUNED_TABLES) == len(expected)
+
+    # No leftover threshold: a prune_* source without a pruner would warn
+    # forever (or hide the real one) and is not evidence of a running job.
+    assert {source for source in DEFAULT_THRESHOLDS if source.startswith("prune_")} == {
+        prune_health_source(table) for table in PRUNED_TABLES
     }
-    assert set(PRUNED_TABLES) == scheduled
-    assert len(PRUNED_TABLES) == len(scheduled)
-
-    for module in legacy:
-        # The legacy pruner records health for the table named by its lock.
-        assert "record_prune_health(store, LOCK_NAME)" in inspect.getsource(module)
-
-    sources = {f"prune_{table}" for table in PRUNED_TABLES}
-    assert sources <= set(DEFAULT_THRESHOLDS)
