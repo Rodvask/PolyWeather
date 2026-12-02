@@ -2,17 +2,29 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
+from polyweather.domain.models import SettlementStatistic
 from polyweather.domain.stations import initial_stations
+from polyweather.models.artifacts import (
+    NOWCAST_FLOOR_MODEL_FAMILY,
+    NOWCAST_MODEL_FAMILY,
+    load_model_artifact,
+    write_model_artifact,
+)
+from polyweather.models.baseline import ForecastSample, fit_residuals
+from polyweather.models.challenger_artifacts import write_challenger_artifact
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
 from scripts.nowcast_intraday import (
     NowcastArtifact,
+    _challenger_artifact,
     _execute,
     _fill_command,
     _heartbeat_status,
@@ -21,6 +33,7 @@ from scripts.nowcast_intraday import (
     _predict_command,
     _record_heartbeat,
     due_stations,
+    main,
     prediction_deadline,
     prediction_is_late,
 )
@@ -354,3 +367,264 @@ def test_locked_artifact_rejects_registry_sha_mismatch(tmp_path: Path) -> None:
             target_date=date(2026, 11, 14),
             cutoff_hour=15,
         )
+
+
+SOURCE_VERSION = "nowcast-15-2026-11-12-gfs_seamless-lead1"
+FLOOR_VERSION = f"{SOURCE_VERSION}-floor1e-3"
+
+
+def _write_nowcast_source_artifact(tmp_path: Path) -> Path:
+    """Write a fitted nowcast artifact in the primary family."""
+    samples = [
+        ForecastSample(
+            station_id="polymarket_global:KMIA",
+            date_local=date(2026, 11, day),
+            statistic=SettlementStatistic.HIGHEST,
+            model="nowcast@15",
+            lead_days=15,
+            forecast_f=Decimal(80),
+            observed_f=Decimal(80),
+        )
+        for day in range(1, 11)
+    ]
+    path = tmp_path / f"{SOURCE_VERSION}.json"
+    write_model_artifact(
+        path,
+        model=fit_residuals(samples, min_samples=1),
+        model_version=SOURCE_VERSION,
+        data_cutoff=date(2026, 11, 12),
+        config={
+            "base_model": "gfs_seamless",
+            "model": "gfs_seamless",
+            "model_family": NOWCAST_MODEL_FAMILY,
+            "model_version": SOURCE_VERSION,
+            "mode": "nowcast",
+            "nowcast_model": "nowcast@15",
+            "cutoff_hour": 15,
+            "late_high_hour": 15,
+            "lead_days": 1,
+            "min_samples": 1,
+            "data_cutoff": "2026-11-12",
+            "n_samples": 10,
+        },
+        model_family=NOWCAST_MODEL_FAMILY,
+    )
+    return path
+
+
+class _ChallengerStore:
+    def __init__(self, row: tuple[object, ...] | None) -> None:
+        self.conn = self
+        self.row = row
+        self.registered: list[object] = []
+        self.commits = 0
+        self.params: tuple[object, ...] | None = None
+
+    def execute(self, _query: str, params: tuple[object, ...]) -> _ChallengerStore:
+        self.params = params
+        return self
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self.row
+
+    def record_model_version(self, model: object) -> None:
+        self.registered.append(model)
+
+    def commit(self) -> None:
+        self.commits += 1
+
+
+def _source_nowcast_artifact(path: Path) -> NowcastArtifact:
+    return NowcastArtifact(
+        model_version=SOURCE_VERSION,
+        path=path,
+        base_model="gfs_seamless",
+        lead_days=1,
+        cutoff_hour=15,
+    )
+
+
+def test_challenger_artifact_registers_its_own_floor_version(tmp_path: Path) -> None:
+    source_path = _write_nowcast_source_artifact(tmp_path)
+    store = _ChallengerStore(None)
+
+    built = _challenger_artifact(
+        store,  # type: ignore[arg-type]
+        artifact=_source_nowcast_artifact(source_path),
+        ladder_floor=1e-3,
+        artifact_dir=tmp_path,
+        cutoff_hour=15,
+        register=True,
+    )
+
+    assert built is not None
+    assert built.model_version == FLOOR_VERSION
+    assert built.path == tmp_path / f"{FLOOR_VERSION}.json"
+    assert built.base_model == "gfs_seamless"
+    assert built.lead_days == 1
+    assert built.cutoff_hour == 15
+    assert store.params == (FLOOR_VERSION,)
+    assert store.commits == 1
+    assert len(store.registered) == 1
+    registered = store.registered[0]
+    assert registered.model_version == FLOOR_VERSION  # type: ignore[attr-defined]
+    assert registered.model_family == NOWCAST_FLOOR_MODEL_FAMILY  # type: ignore[attr-defined]
+    # Point-in-time: the challenger inherits the source cutoff, before the first
+    # target it can be scored on.
+    assert registered.data_cutoff == date(2026, 11, 12)  # type: ignore[attr-defined]
+    assert registered.config["ladder_floor"] == 1e-3  # type: ignore[attr-defined]
+    assert registered.config["base_model_version"] == SOURCE_VERSION  # type: ignore[attr-defined]
+    assert registered.config["lead_days"] == 1  # type: ignore[attr-defined]
+    loaded = load_model_artifact(
+        built.path,
+        allowed_families=(NOWCAST_FLOOR_MODEL_FAMILY,),
+    )
+    assert loaded.sha256 == registered.artifact_sha256  # type: ignore[attr-defined]
+
+
+def test_challenger_artifact_reuses_a_registered_version(tmp_path: Path) -> None:
+    source_path = _write_nowcast_source_artifact(tmp_path)
+    challenger_path = tmp_path / f"{FLOOR_VERSION}.json"
+    source = load_model_artifact(source_path, allowed_families=(NOWCAST_MODEL_FAMILY,))
+    write_challenger_artifact(source, path=challenger_path, ladder_floor=1e-3)
+    config = json.loads(challenger_path.read_text())["config"]
+    store = _ChallengerStore((str(challenger_path), config))
+
+    built = _challenger_artifact(
+        store,  # type: ignore[arg-type]
+        artifact=_source_nowcast_artifact(source_path),
+        ladder_floor=1e-3,
+        artifact_dir=tmp_path,
+        cutoff_hour=15,
+        register=True,
+    )
+
+    assert built is not None
+    assert built.model_version == FLOOR_VERSION
+    assert built.path == challenger_path
+    assert store.registered == []
+    assert store.commits == 0
+
+
+def test_challenger_artifact_dry_run_does_not_register(tmp_path: Path) -> None:
+    source_path = _write_nowcast_source_artifact(tmp_path)
+    store = _ChallengerStore(None)
+
+    built = _challenger_artifact(
+        store,  # type: ignore[arg-type]
+        artifact=_source_nowcast_artifact(source_path),
+        ladder_floor=1e-3,
+        artifact_dir=tmp_path,
+        cutoff_hour=15,
+        register=False,
+    )
+
+    assert built is not None
+    assert built.model_version == FLOOR_VERSION
+    assert built.path == tmp_path / f"{FLOOR_VERSION}.json"
+    assert not built.path.exists()
+    assert store.registered == []
+    assert store.commits == 0
+
+
+def test_execute_runs_the_challenger_track_without_fills(monkeypatch) -> None:
+    station = next(s for s in initial_stations() if s.icao == "KMIA")
+    target = date(2026, 11, 10)
+    as_of = datetime(2026, 11, 10, 20, 5, tzinfo=UTC)
+    live = NowcastArtifact(
+        model_version="nowcast-live",
+        path=Path("/tmp/live.json"),
+        base_model="gfs_seamless",
+        lead_days=1,
+        cutoff_hour=15,
+    )
+    locked = NowcastArtifact(
+        model_version="nowcast-locked",
+        path=Path("/tmp/locked.json"),
+        base_model="gfs_seamless",
+        lead_days=1,
+        cutoff_hour=15,
+    )
+    challenger = NowcastArtifact(
+        model_version="nowcast-live-floor1e-3",
+        path=Path("/tmp/challenger.json"),
+        base_model="gfs_seamless",
+        lead_days=1,
+        cutoff_hour=15,
+    )
+    calls: list[tuple[str, bool]] = []
+
+    class _Store:
+        def __init__(self, _dsn: str) -> None:
+            pass
+
+        def __enter__(self) -> _Store:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def _fake_ensure(**kwargs: object) -> tuple[bool, bool, bool]:
+        artifact = kwargs["artifact"]
+        assert isinstance(artifact, NowcastArtifact)
+        calls.append((artifact.model_version, bool(kwargs["fills"])))
+        return False, False, True
+
+    def _fake_challenger(_store: object, **kwargs: object) -> NowcastArtifact:
+        assert kwargs["ladder_floor"] == 1e-3
+        assert kwargs["register"] is False  # dry run never registers
+        assert kwargs["artifact"] is live
+        return challenger
+
+    monkeypatch.setattr("scripts.nowcast_intraday.PostgresStore", _Store)
+    monkeypatch.setattr("scripts.nowcast_intraday.initial_stations", lambda: [station])
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday.due_stations",
+        lambda *_args, **_kwargs: [(station, target, as_of)],
+    )
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday._latest_artifact",
+        lambda *_args, **_kwargs: live,
+    )
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday._locked_artifact",
+        lambda *_args, **_kwargs: locked,
+    )
+    monkeypatch.setattr(
+        "scripts.nowcast_intraday._challenger_artifact",
+        _fake_challenger,
+    )
+    monkeypatch.setattr("scripts.nowcast_intraday._ensure_prediction", _fake_ensure)
+
+    assert _execute(
+        dsn="postgresql://example/db",
+        as_of=as_of,
+        cutoff_hour=15,
+        window_hours=6,
+        grace_minutes=15,
+        timeout=1,
+        fills=True,
+        use_drift=False,
+        max_drift_age_days=0,
+        dry_run=True,
+        forward_lock=Path("/tmp/lock.json"),
+        challenger_floor=1e-3,
+    )
+
+    assert calls == [
+        ("nowcast-locked", False),
+        ("nowcast-live", True),
+        ("nowcast-live-floor1e-3", False),
+    ]
+
+
+@pytest.mark.parametrize("value", ["0", "-0.001", "1.0"])
+def test_challenger_floor_rejects_invalid_ranges(monkeypatch, value: str) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["nowcast_intraday.py", "--challenger-floor", value, "--dry-run"],
+    )
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2

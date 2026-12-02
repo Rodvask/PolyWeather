@@ -107,6 +107,36 @@ lock's `primary_model_version` without fills (blind evaluation path). The lock
 file is not modified by the scheduler. `--no-forward-lock` disables the second
 track. The systemd units point at the active epoch manifest.
 
+### Challenger track (not a lock version)
+
+`scripts/nowcast_intraday.py --challenger-floor 0.001` adds a third, opt-in
+track derived from the live artifact it is already running for the target: the
+same residual groups and the same `data_cutoff`, with the ladder built as
+`p_i = max(c_i/N, 1e-3) / sum_j max(c_j/N, 1e-3)` and no Laplace pseudo-count.
+It is written as its own artifact and registered as its own `model_version`
+(`<live version>-floor1e-3`) in its own family `metar_nowcast_epsilon_floor`, so
+it can never be selected as the live nowcast artifact, as the locked primary,
+or as a champion of the production nowcast scope. Its runs persist without
+shadow fills.
+
+The lock is untouched: the challenger is not in any
+`docs/forward-lock-*.json`, `--forward-lock` still selects only the manifest
+versions, and `evaluate_predictions --forward-lock` discards the challenger
+rows. Because its `data_cutoff` is inherited from a live artifact selected with
+`data_cutoff < target_date`, every scored challenger target is strictly after
+its fit window. Score it with `challenger_weekly.py` (it discovers the new
+scope from `model_versions.config->>lead_days`) or
+`scripts/evaluate_predictions.py --aggregate`; no promotion path exists for
+this track in v1.
+
+The flag is off by default and no unit or compose service passes it; enabling
+it in the scheduler is a separate decision recorded in `docs/DEPLOYMENT.md`.
+Each challenger version carries the cutoff of the live artifact it was derived
+from and changes when that artifact changes, so read it as a same-day paired
+comparison against the live run (the two ladders differ only by the floor)
+rather than as one long-lived version; `challenger_weekly.py` scores it per
+version like every other scope.
+
 ## Closed epoch: 2026-11-10
 
 The first epoch started 2026-11-10 and was closed on 2026-11-14 without editing

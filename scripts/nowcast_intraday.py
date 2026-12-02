@@ -13,9 +13,12 @@ health and exits non-zero. Shadow fills apply the latest PIT drift snapshot by
 default (``--no-drift`` opts out). For targets at or after the forward lock's
 ``forward_start`` it also persists the lock's primary version as a separate
 evaluation run without fills, so the live auto-learning track does not
-contaminate the pre-registered blind track. It never places orders. The
-registered nowcast artifact must satisfy ``data_cutoff < target_date`` and
-carry the configured local cutoff hour.
+contaminate the pre-registered blind track. With ``--challenger-floor`` it
+additionally registers and persists an epsilon-floored challenger derived from
+the live artifact (same residual groups, ``max(count/N, eps)`` ladder, own
+``model_version``) without fills; that track is off by default. It never places
+orders. The registered nowcast artifact must satisfy ``data_cutoff < target_date``
+and carry the configured local cutoff hour.
 """
 
 from __future__ import annotations
@@ -34,8 +37,13 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
+from polyweather.domain.predictions import ModelVersion
 from polyweather.domain.stations import StationSpec, initial_stations
-from polyweather.models.artifacts import resolve_artifact_path
+from polyweather.models.artifacts import load_model_artifact, resolve_artifact_path
+from polyweather.models.challenger_artifacts import (
+    challenger_model_version,
+    write_challenger_artifact,
+)
 from polyweather.models.evaluation import local_decision_cutoff
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
@@ -46,6 +54,7 @@ DEFAULT_DSN = os.getenv(
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
 DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-11-14.json"
+ARTIFACT_DIR = ROOT / "artifacts" / "models"
 LOCK_NAME = "polyweather-nowcast-intraday"
 HEALTH_SOURCE = "nowcast_scheduler"
 MODEL_FAMILY = "metar_nowcast_empirical_residual"
@@ -246,6 +255,90 @@ def _locked_artifact(
     return artifact
 
 
+def _challenger_artifact(
+    store: PostgresStore,
+    *,
+    artifact: NowcastArtifact,
+    ladder_floor: float,
+    artifact_dir: Path,
+    cutoff_hour: int,
+    register: bool,
+) -> NowcastArtifact | None:
+    """Resolve the epsilon-floored challenger derived from ``artifact``.
+
+    The challenger keeps the source artifact's residual groups and point-in-time
+    ``data_cutoff``; only the ladder floor differs. It is registered as its own
+    model version before the first target it predicts, and an already registered
+    version is reused so the scheduler never rewrites it. ``register=False``
+    describes the version without writing an artifact or a registry row.
+    """
+    version = challenger_model_version(artifact.model_version, ladder_floor)
+    path = artifact_dir / f"{version}.json"
+    row = store.conn.execute(
+        """
+        SELECT artifact_path, config
+        FROM model_versions
+        WHERE model_version = %s
+        """,
+        (version,),
+    ).fetchone()
+    if row is not None:
+        return _artifact_from_row(
+            version,
+            str(row[0]),
+            dict(row[1]),
+            cutoff_hour=cutoff_hour,
+        )
+    if not register:
+        return NowcastArtifact(
+            model_version=version,
+            path=path,
+            base_model=artifact.base_model,
+            lead_days=artifact.lead_days,
+            cutoff_hour=artifact.cutoff_hour,
+        )
+    try:
+        source = load_model_artifact(artifact.path, allowed_families=(MODEL_FAMILY,))
+        built = write_challenger_artifact(
+            source,
+            path=path,
+            ladder_floor=ladder_floor,
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.error(
+            "cannot derive challenger %s from %s: %s",
+            version,
+            artifact.path,
+            exc,
+        )
+        return None
+    store.record_model_version(
+        ModelVersion(
+            model_version=built.model_version,
+            model_family=built.model_family,
+            data_cutoff=built.data_cutoff,
+            config_hash=payload_hash(built.config),
+            config=built.config,
+            artifact_path=str(path),
+            artifact_sha256=built.sha256,
+        ),
+    )
+    store.commit()
+    log.info(
+        "registered challenger %s cutoff=%s sha=%s",
+        built.model_version,
+        built.data_cutoff,
+        built.sha256,
+    )
+    return NowcastArtifact(
+        model_version=built.model_version,
+        path=path,
+        base_model=artifact.base_model,
+        lead_days=artifact.lead_days,
+        cutoff_hour=artifact.cutoff_hour,
+    )
+
+
 def _already_predicted(
     store: PostgresStore,
     *,
@@ -299,8 +392,9 @@ def _predict_command(
     station: StationSpec,
     target_date: date,
     as_of: datetime,
+    ladder_floor: float | None = None,
 ) -> list[str]:
-    return [
+    command = [
         sys.executable,
         str(ROOT / "scripts" / "predict_brackets.py"),
         "--dsn",
@@ -317,8 +411,11 @@ def _predict_command(
         as_of.isoformat(),
         "--nowcast-artifact",
         str(artifact.path),
-        "--persist",
     ]
+    if ladder_floor is not None:
+        command.extend(["--ladder-floor", f"{ladder_floor:g}"])
+    command.append("--persist")
+    return command
 
 
 def _fill_command(
@@ -379,6 +476,7 @@ def _ensure_prediction(
     use_drift: bool,
     max_drift_age_days: int,
     dry_run: bool,
+    challenger_floor: float | None = None,
 ) -> tuple[bool, bool, bool]:
     """Ensure one station has an eligible prediction. Return (failed, late, ran)."""
     deadline = prediction_deadline(
@@ -434,6 +532,7 @@ def _ensure_prediction(
         station=station,
         target_date=target_date,
         as_of=as_of,
+        ladder_floor=challenger_floor,
     )
     if dry_run:
         print(
@@ -583,6 +682,7 @@ def _execute(
     max_drift_age_days: int,
     dry_run: bool,
     forward_lock: Path | None = None,
+    challenger_floor: float | None = None,
 ) -> bool:
     lock = None if dry_run else _acquire_lock(dsn)
     if lock is None and not dry_run:
@@ -659,11 +759,32 @@ def _execute(
                         locked_artifact.model_version,
                     )
 
+            challenger_artifact: NowcastArtifact | None = None
+            if challenger_floor is not None:
+                challenger_artifact = _challenger_artifact(
+                    store,
+                    artifact=artifact,
+                    ladder_floor=challenger_floor,
+                    artifact_dir=ARTIFACT_DIR,
+                    cutoff_hour=cutoff_hour,
+                    register=not dry_run,
+                )
+                if challenger_artifact is None:
+                    failed = True
+                else:
+                    log.info(
+                        "challenger target=%s artifact=%s floor=%s",
+                        target_date,
+                        challenger_artifact.model_version,
+                        f"{challenger_floor:g}",
+                    )
+
             ran = 0
             late = 0
             for artifact_to_run, run_fills in (
                 (locked_artifact, False),
                 (artifact, fills),
+                (challenger_artifact, False),
             ):
                 if artifact_to_run is None:
                     continue
@@ -683,6 +804,9 @@ def _execute(
                         use_drift=use_drift,
                         max_drift_age_days=max_drift_age_days,
                         dry_run=dry_run,
+                        challenger_floor=(
+                            challenger_floor if artifact_to_run is challenger_artifact else None
+                        ),
                     )
                     failed = failed or station_failed
                     late += int(station_late)
@@ -763,6 +887,17 @@ def main() -> int:
         action="store_true",
         help="do not persist the forward-lock primary alongside the live model",
     )
+    parser.add_argument(
+        "--challenger-floor",
+        type=float,
+        default=None,
+        help=(
+            "also register and persist the epsilon-floored challenger derived "
+            "from the live artifact (default: off); the challenger uses "
+            "max(count/N, floor) with no pseudo-count, persists no fills and is "
+            "scored under its own model_version"
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--log-level",
@@ -784,6 +919,8 @@ def main() -> int:
         parser.error("--timeout must be non-negative")
     if args.max_drift_age_days < 0:
         parser.error("--max-drift-age-days must be non-negative")
+    if args.challenger_floor is not None and not 0.0 < args.challenger_floor < 1.0:
+        parser.error("--challenger-floor must be in (0, 1)")
     as_of = args.as_of or datetime.now(UTC)
     ok = _execute(
         dsn=args.dsn,
@@ -797,6 +934,7 @@ def main() -> int:
         max_drift_age_days=args.max_drift_age_days,
         dry_run=args.dry_run,
         forward_lock=None if args.no_forward_lock else args.forward_lock,
+        challenger_floor=args.challenger_floor,
     )
     return 0 if ok else 1
 

@@ -23,6 +23,12 @@ With ``--distribution student_t`` the deterministic baseline uses a
 Student-t residual distribution with an EWMA bias/scale state instead of the
 empirical residual histogram.
 
+With ``--ladder-floor`` the empirical ladder uses ``max(count/N, floor)``
+renormalized with no pseudo-count instead of the Laplace ``--smoothing`` term
+(the flag implies ``--smoothing 0`` and is rejected with ``--smoothing > 0``).
+The G2 block always reports the zero-support winner count, the winning-bracket
+log loss split by support, and the 0.7-1.0 reliability bins against +-0.05.
+
 With ``--economic`` it buys at most one YES bracket per event at the raw
 last-trade price plus ``--spread-cents``, rounded up to a one-cent tick, and
 charges the documented taker fee. Closed-event history is backfilled at
@@ -108,6 +114,7 @@ from polyweather.models.economics import (
 )
 from polyweather.models.evaluation import FORWARD_TEST_START, ranked_probability_score
 from polyweather.models.nowcast import nowcast_anchor
+from polyweather.models.prediction_eval import ScoredBracket, reliability_bins
 from polyweather.models.student_t import NoStudentTError, fit_student_t_residuals
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
@@ -193,6 +200,7 @@ def _model_ladder(
     lead_days: int,
     min_samples: int,
     smoothing: float,
+    ladder_floor: float | None = None,
     label_as_of: datetime | None = None,
     distribution: str = "empirical",
     student_t_df: float = 5.0,
@@ -251,6 +259,7 @@ def _model_ladder(
             forecast_f=forecast_f,
             brackets=catalog.brackets,
             smoothing=smoothing,
+            ladder_floor=ladder_floor,
         )
     except (NoResidualsError, NoStudentTError):
         return None
@@ -307,7 +316,8 @@ def _nowcast_ladder(
     *,
     min_samples: int,
     smoothing: float,
-) -> tuple[dict[str, float], dict[str, float]] | None:
+    ladder_floor: float | None = None,
+) -> tuple[dict[str, float], dict[str, float], dict[str, int]] | None:
     ref = catalog.ref
     sample = nowcast_samples.get(
         (catalog.station.station_id, ref.date, SettlementStatistic(ref.kind)),
@@ -317,6 +327,9 @@ def _nowcast_ladder(
     training = [item for item in nowcast_samples.values() if item.date_local < ref.date]
     try:
         fitted = fit_residuals(training, min_samples=min_samples)
+    except ValueError:
+        return None
+    try:
         probabilities = fitted.bracket_probabilities(
             station_id=sample.station_id,
             statistic=sample.statistic,
@@ -326,6 +339,7 @@ def _nowcast_ladder(
             forecast_f=sample.forecast_f,
             brackets=catalog.brackets,
             smoothing=smoothing,
+            ladder_floor=ladder_floor,
         )
         intervals = fitted.bracket_probabilities_with_lcb(
             station_id=sample.station_id,
@@ -335,10 +349,20 @@ def _nowcast_ladder(
             month=ref.date.month,
             forecast_f=sample.forecast_f,
             brackets=catalog.brackets,
+            ladder_floor=ladder_floor,
         )
-        return probabilities, {label: interval[1] for label, interval in intervals.items()}
-    except (NoResidualsError, ValueError):
+        counts = fitted.bracket_counts(
+            station_id=sample.station_id,
+            statistic=sample.statistic,
+            model=sample.model,
+            lead_days=sample.lead_days,
+            month=ref.date.month,
+            forecast_f=sample.forecast_f,
+            brackets=catalog.brackets,
+        )
+    except NoResidualsError:
         return None
+    return probabilities, {label: interval[1] for label, interval in intervals.items()}, counts
 
 
 def _replay_trade_nautilus(
@@ -691,6 +715,65 @@ def _print_economic_sweep(
                 )
 
 
+def _top_bin_report(
+    pairs: list[tuple[float, bool]],
+    *,
+    floor: float = 0.7,
+    tolerance: float = 0.05,
+    bins: int = 10,
+) -> dict[str, object] | None:
+    """Report the top reliability bins against a fixed tolerance.
+
+    ``gap`` is the observed frequency minus the mean probability, so a positive
+    gap is an under-predicted bin. ``within_tolerance`` covers only the bins
+    that hold pairs; ``complete`` says whether every required bin was populated,
+    so an empty bin is never counted as a pass.
+    """
+    if not pairs:
+        return None
+    reported: list[dict[str, object]] = []
+    present: set[float] = set()
+    for item in reliability_bins(
+        [
+            ScoredBracket(group="g2", label="", probability=probability, outcome=outcome)
+            for probability, outcome in pairs
+        ],
+        bins=bins,
+    ):
+        if item.lower < floor - 1e-12:
+            continue
+        gap = item.observed_rate - item.mean_probability
+        present.add(round(item.lower, 6))
+        reported.append(
+            {
+                "lower": item.lower,
+                "upper": item.upper,
+                "n": item.count,
+                "mean_probability": item.mean_probability,
+                "observed_rate": item.observed_rate,
+                "gap": gap,
+                # Float noise must not turn an exactly +-tolerance gap into a fail.
+                "within": abs(gap) <= tolerance + 1e-9,
+            },
+        )
+    required = [index / bins for index in range(round(floor * bins), bins)]
+    missing = [bound for bound in required if round(bound, 6) not in present]
+    gaps = [abs(float(item["gap"])) for item in reported]
+    within_tolerance = bool(reported) and all(bool(item["within"]) for item in reported)
+    return {
+        "lower": floor,
+        "upper": 1.0,
+        "tolerance": tolerance,
+        "bins_required": len(required),
+        "bins_present": len(reported),
+        "bins": reported,
+        "missing_bins": missing,
+        "complete": not missing,
+        "max_abs_gap": max(gaps) if gaps else None,
+        "within_tolerance": within_tolerance,
+    }
+
+
 def _proper_metrics_report(
     rps_scores: list[float],
     calibration_pairs: list[tuple[float, bool]],
@@ -708,6 +791,7 @@ def _proper_metrics_report(
         "market_ece": expected_calibration_error(market_calibration_pairs),
         "calibration_slope": calibration_slope(calibration_pairs),
         "calibration_pairs": len(calibration_pairs),
+        "top_bins": _top_bin_report(calibration_pairs),
     }
 
 
@@ -737,7 +821,58 @@ def _print_proper_metrics(
         f"calibration_slope={slope_text} "
         f"calibration_pairs={report['calibration_pairs']}",
     )
+    top_bins = report["top_bins"]
+    if top_bins is not None:
+        max_abs_gap = top_bins["max_abs_gap"]
+        max_abs_gap_text = f"{max_abs_gap:.4f}" if max_abs_gap is not None else "nan"
+        detail = " ".join(
+            f"{item['lower']:.2f}-{item['upper']:.2f} n={item['n']} gap={item['gap']:+.4f}"
+            for item in top_bins["bins"]
+        )
+        print(
+            f"G2 {label} top_bins={top_bins['lower']:.1f}-{top_bins['upper']:.1f} "
+            f"tolerance={top_bins['tolerance']:.2f} "
+            f"bins={top_bins['bins_present']}/{top_bins['bins_required']} "
+            f"complete={str(top_bins['complete']).lower()} "
+            f"within={str(top_bins['within_tolerance']).lower()} "
+            f"max_abs_gap={max_abs_gap_text} {detail}".rstrip(),
+        )
     return report
+
+
+def _support_report(
+    zero_support_logloss: list[float],
+    supported_logloss: list[float],
+) -> dict[str, object]:
+    """Split the winning-bracket log loss by empirical support."""
+    zero = list(zero_support_logloss)
+    supported = list(supported_logloss)
+    return {
+        "events": len(zero) + len(supported),
+        "zero_support_winners": len(zero),
+        "supported_winners": len(supported),
+        "winning_logloss_total": sum(zero) + sum(supported),
+        "zero_support_logloss": sum(zero),
+        "supported_logloss": sum(supported),
+        "zero_support_mean_logloss": sum(zero) / len(zero) if zero else None,
+        "supported_mean_logloss": sum(supported) / len(supported) if supported else None,
+    }
+
+
+def _print_support(label: str, report: dict[str, object]) -> None:
+    supported_mean = report["supported_mean_logloss"]
+    zero_mean = report["zero_support_mean_logloss"]
+    supported_text = f"{supported_mean:.4f}" if supported_mean is not None else "nan"
+    zero_text = f"{zero_mean:.4f}" if zero_mean is not None else "nan"
+    print(
+        f"G2 {label} support events={report['events']} "
+        f"zero_support_winners={report['zero_support_winners']} "
+        f"supported_winners={report['supported_winners']} "
+        f"zero_support_logloss={report['zero_support_logloss']:.4f} "
+        f"supported_logloss={report['supported_logloss']:.4f} "
+        f"supported_mean={supported_text} "
+        f"zero_support_mean={zero_text}",
+    )
 
 
 def _group_metrics(
@@ -1683,7 +1818,24 @@ def main() -> int:
     parser.add_argument("--model", default="gfs_seamless")
     parser.add_argument("--lead-days", type=int, default=1)
     parser.add_argument("--min-samples", type=int, default=30)
-    parser.add_argument("--smoothing", type=float, default=1.0)
+    parser.add_argument(
+        "--smoothing",
+        type=float,
+        default=None,
+        help=(
+            "Laplace pseudo-count on the empirical ladder (default: 1.0, or 0 "
+            "with --ladder-floor)"
+        ),
+    )
+    parser.add_argument(
+        "--ladder-floor",
+        type=float,
+        default=None,
+        help=(
+            "epsilon probability floor with no pseudo-count: "
+            "max(count/N, floor) renormalized; mutually exclusive with --smoothing > 0 "
+        ),
+    )
     parser.add_argument(
         "--distribution",
         choices=("empirical", "student_t"),
@@ -2049,8 +2201,14 @@ def main() -> int:
         parser.error("--lead-days must be positive")
     if args.min_samples < 1:
         parser.error("--min-samples must be positive")
+    if args.ladder_floor is not None and args.ladder_floor <= 0:
+        parser.error("--ladder-floor must be positive")
+    if args.smoothing is None:
+        args.smoothing = 0.0 if args.ladder_floor is not None else 1.0
     if args.smoothing < 0:
         parser.error("--smoothing must be non-negative")
+    if args.ladder_floor is not None and args.smoothing > 0:
+        parser.error("--ladder-floor cannot be combined with --smoothing > 0")
     if args.student_t_df <= 2:
         parser.error("--student-t-df must be greater than 2")
     if args.student_t_halflife_days <= 0:
@@ -2189,6 +2347,8 @@ def main() -> int:
     nowcast_calibration_pairs: list[tuple[float, bool]] = []
     nowcast_calibration_cutoff: date | None = None
     nowcast_market_calibration_pairs: list[tuple[float, bool]] = []
+    supported_winning_logloss: list[float] = []
+    zero_support_winning_logloss: list[float] = []
     economic_enabled = args.economic or args.economic_sweep
     economic_baseline_events: Counter[str] = Counter()
     economic_nowcast_events: Counter[str] = Counter()
@@ -2238,6 +2398,18 @@ def main() -> int:
             if catalog.errors:
                 skipped += 1
                 continue
+            brackets_count = len(catalog.brackets)
+            if (
+                args.ladder_floor is not None
+                and brackets_count
+                and args.ladder_floor >= 1 / brackets_count
+            ):
+                print(
+                    f"--ladder-floor {args.ladder_floor} must be < 1/{brackets_count} "
+                    f"for the {brackets_count}-bracket ladder of "
+                    f"{catalog.station.icao} {ref.date.isoformat()}",
+                )
+                return 2
             outcome = _resolved_outcome(catalog)
             if outcome is None:
                 skipped += 1
@@ -2260,6 +2432,7 @@ def main() -> int:
                 lead_days=args.lead_days,
                 min_samples=args.min_samples,
                 smoothing=args.smoothing,
+                ladder_floor=args.ladder_floor,
                 label_as_of=cutoff if args.label_pit else None,
                 distribution=args.distribution,
                 student_t_df=args.student_t_df,
@@ -2378,11 +2551,12 @@ def main() -> int:
                     catalog,
                     min_samples=args.min_samples,
                     smoothing=args.smoothing,
+                    ladder_floor=args.ladder_floor,
                 )
                 if nowcast_market is None or nowcast_ladder is None:
                     skipped_nowcast += 1
                     continue
-                nowcast_probs, nowcast_lcb = nowcast_ladder
+                nowcast_probs, nowcast_lcb, nowcast_counts = nowcast_ladder
                 nowcast_market_probs, nowcast_raw_sum, nowcast_price_age, nowcast_market_raw = (
                     nowcast_market
                 )
@@ -2428,6 +2602,10 @@ def main() -> int:
                             labels,
                         ),
                     )
+                    if nowcast_counts.get(outcome, 0) > 0:
+                        supported_winning_logloss.append(nowcast_logloss)
+                    else:
+                        zero_support_winning_logloss.append(nowcast_logloss)
                 if economic_enabled:
                     economic_nowcast_events[catalog.station.icao] += 1
                     selected_probs = nowcast_lcb if args.economic_lcb else nowcast_probs
@@ -2626,6 +2804,7 @@ def main() -> int:
             "student_t_min_samples": args.student_t_min_samples,
             "min_samples": args.min_samples,
             "smoothing": args.smoothing,
+            "ladder_floor": args.ladder_floor,
             "label_pit": args.label_pit,
             "nowcast_late_high_hour": args.nowcast_late_high_hour,
             "by_station": args.by_station,
@@ -2702,6 +2881,11 @@ def main() -> int:
             nowcast_market_rps,
             nowcast_market_calibration_pairs,
         )
+        g2_nowcast_support = _support_report(
+            zero_support_winning_logloss,
+            supported_winning_logloss,
+        )
+        _print_support("nowcast", g2_nowcast_support)
         if args.nowcast_temperature and nowcast_signals:
             _print_temperature(
                 nowcast_signals,
@@ -2809,6 +2993,7 @@ def main() -> int:
             "skipped": skipped_nowcast,
             "metrics": nowcast_means,
             "g2": g2_nowcast_report,
+            "support": g2_nowcast_support,
             "calibration_walk_forward": nowcast_calibration_wf_report,
             "economic": economic_nowcast_report,
             "walk_forward": walk_forward_nowcast_report,

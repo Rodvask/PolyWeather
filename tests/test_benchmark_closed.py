@@ -5,10 +5,13 @@ import sys
 from collections import Counter
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
-from polyweather.domain.models import SettlementStatistic, Venue
+from polyweather.domain.brackets import parse_bracket_label
+from polyweather.domain.models import SettlementStatistic, Unit, Venue
 from polyweather.domain.stations import require_station
 from polyweather.models.baseline import ForecastSample
 from polyweather.models.economics import Trade, WalkForwardSummary
@@ -19,12 +22,17 @@ from scripts.benchmark_closed import (
     _economic_report,
     _logit_blend,
     _market_entropy,
+    _nowcast_ladder,
     _print_nowcast_group,
+    _print_proper_metrics,
+    _print_support,
     _print_temperature_groups,
     _print_walk_forward_blend,
     _print_walk_forward_group,
     _proper_metrics_report,
+    _support_report,
     _temperature_rows,
+    _top_bin_report,
     _walk_forward_report,
     _write_report,
     main,
@@ -545,3 +553,233 @@ def test_write_report_rejects_non_finite_values(tmp_path) -> None:
     with pytest.raises(ValueError):
         _write_report(str(path), {"bad": float("nan")})
     assert not path.exists()
+
+
+def _nowcast_samples() -> dict[tuple[str, date, SettlementStatistic], ForecastSample]:
+    """Three prior days (-2, 0, +2 degF) and a target whose residual is +2."""
+    station = require_station(Venue.POLYMARKET_GLOBAL, "KLAX")
+    return {
+        (station.station_id, target, SettlementStatistic.HIGHEST): ForecastSample(
+            station_id=station.station_id,
+            date_local=target,
+            statistic=SettlementStatistic.HIGHEST,
+            model="nowcast@15",
+            lead_days=15,
+            forecast_f=Decimal("70"),
+            observed_f=Decimal("70") + Decimal(residual),
+        )
+        for target, residual in (
+            (date(2026, 11, 1), -2),
+            (date(2026, 11, 2), 0),
+            (date(2026, 11, 3), 2),
+            (date(2026, 11, 10), 2),
+        )
+    }
+
+
+def _ladder_catalog() -> object:
+    station = require_station(Venue.POLYMARKET_GLOBAL, "KLAX")
+    return SimpleNamespace(
+        ref=SimpleNamespace(date=date(2026, 11, 10), kind=SettlementStatistic.HIGHEST),
+        station=station,
+        brackets=tuple(
+            parse_bracket_label(label, default_unit=Unit.F)
+            for label in ("68-69", "70-71", "72-73", "74-75")
+        ),
+    )
+
+
+def test_nowcast_ladder_floor_floors_zero_support_bracket() -> None:
+    probabilities, _, counts = _nowcast_ladder(
+        _nowcast_samples(),
+        _ladder_catalog(),  # type: ignore[arg-type]
+        min_samples=3,
+        smoothing=0.0,
+        ladder_floor=0.001,
+    )
+    assert counts == {"68-69": 1, "70-71": 1, "72-73": 1, "74-75": 0}
+    assert probabilities["74-75"] == pytest.approx(0.001 / 1.001)
+    assert probabilities["68-69"] == pytest.approx((1 / 3) / 1.001)
+    assert sum(probabilities.values()) == pytest.approx(1.0)
+
+
+def test_nowcast_ladder_default_is_the_production_smoothed_ladder() -> None:
+    catalog = _ladder_catalog()
+    probabilities, lower_bounds, _ = _nowcast_ladder(
+        _nowcast_samples(),
+        catalog,  # type: ignore[arg-type]
+        min_samples=3,
+        smoothing=1.0,
+    )
+    assert probabilities == {"68-69": 2 / 7, "70-71": 2 / 7, "72-73": 2 / 7, "74-75": 1 / 7}
+    assert lower_bounds["74-75"] == 0.0
+
+
+def test_support_report_splits_winning_log_loss_by_support() -> None:
+    report = _support_report([4.34], [0.1, 0.2])
+    assert report["events"] == 3
+    assert report["zero_support_winners"] == 1
+    assert report["supported_winners"] == 2
+    assert report["zero_support_logloss"] == pytest.approx(4.34)
+    assert report["supported_logloss"] == pytest.approx(0.3)
+    assert report["zero_support_mean_logloss"] == pytest.approx(4.34)
+    assert report["supported_mean_logloss"] == pytest.approx(0.15)
+    assert report["winning_logloss_total"] == pytest.approx(4.64)
+
+    empty = _support_report([], [])
+    assert empty["events"] == 0
+    assert empty["winning_logloss_total"] == 0.0
+    assert empty["supported_mean_logloss"] is None
+    assert empty["zero_support_mean_logloss"] is None
+
+
+def test_support_report_prints_zero_support_count_and_split(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _print_support("nowcast", _support_report([4.34], [0.1, 0.2]))
+    output = capsys.readouterr().out
+    assert "G2 nowcast support events=3 zero_support_winners=1 supported_winners=2" in output
+    assert "zero_support_logloss=4.3400 supported_logloss=0.3000" in output
+    assert "supported_mean=0.1500 zero_support_mean=4.3400" in output
+
+
+def test_top_bins_report_flags_a_gap_above_tolerance() -> None:
+    report = _top_bin_report(
+        [(0.05, False), (0.75, True), (0.85, True), (0.95, True)],
+    )
+    assert [item["lower"] for item in report["bins"]] == [0.7, 0.8, 0.9]
+    assert report["missing_bins"] == []
+    assert report["bins_present"] == 3
+    assert report["complete"] is True
+    assert report["tolerance"] == pytest.approx(0.05)
+    assert report["bins"][0]["n"] == 1
+    assert report["bins"][0]["gap"] == pytest.approx(0.25)
+    assert report["bins"][0]["within"] is False
+    assert report["bins"][2]["gap"] == pytest.approx(0.05)
+    assert report["bins"][2]["within"] is True
+    assert report["max_abs_gap"] == pytest.approx(0.25)
+    assert report["within_tolerance"] is False
+
+
+def test_top_bins_report_accepts_well_calibrated_top_bins() -> None:
+    pairs = [
+        (probability, index < hits)
+        for probability, hits in ((0.75, 15), (0.85, 17), (0.95, 19))
+        for index in range(20)
+    ]
+    report = _top_bin_report(pairs)
+    assert report["within_tolerance"] is True
+    assert report["max_abs_gap"] == pytest.approx(0.0)
+
+
+def test_top_bins_report_marks_an_unpopulated_top_bin_incomplete() -> None:
+    report = _top_bin_report([(0.75, index < 3) for index in range(4)])
+    assert report["bins_present"] == 1
+    assert report["missing_bins"] == [0.8, 0.9]
+    assert report["complete"] is False
+    # The populated bin is calibrated, so only the missing bin is unreported.
+    assert report["within_tolerance"] is True
+    assert _top_bin_report([]) is None
+
+
+def test_proper_metrics_report_and_print_carry_the_top_bins_gate(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pairs = [(0.75, True), (0.85, True), (0.95, True)]
+    report = _print_proper_metrics("nowcast", [0.1], pairs, [0.2], pairs)
+    assert report is not None
+    assert report["top_bins"]["within_tolerance"] is False
+    output = capsys.readouterr().out
+    assert (
+        "G2 nowcast top_bins=0.7-1.0 tolerance=0.05 bins=3/3 complete=true within=false" in output
+    )
+    assert "0.70-0.80 n=1 gap=+0.2500" in output
+
+
+def test_benchmark_cli_rejects_ladder_floor_with_smoothing(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed",
+            "--start",
+            "2026-11-10",
+            "--end",
+            "2026-11-11",
+            "--ladder-floor",
+            "0.001",
+            "--smoothing",
+            "1.0",
+        ],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2
+    assert "cannot be combined with --smoothing" in capsys.readouterr().err
+
+
+def test_benchmark_cli_rejects_non_positive_ladder_floor(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed",
+            "--start",
+            "2026-11-10",
+            "--end",
+            "2026-11-11",
+            "--ladder-floor",
+            "0",
+        ],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2
+    assert "--ladder-floor must be positive" in capsys.readouterr().err
+
+
+def test_benchmark_cli_ladder_floor_disables_the_default_smoothing(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    store = MagicMock()
+    store.__enter__.return_value.latest_events.return_value = []
+    store.__enter__.return_value.training_samples.return_value = []
+    monkeypatch.setattr("scripts.benchmark_closed.PostgresStore", lambda _dsn: store)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed",
+            "--start",
+            "2026-11-10",
+            "--end",
+            "2026-11-11",
+            "--nowcast-cutoff",
+            "15",
+            "--ladder-floor",
+            "0.001",
+        ],
+    )
+    assert main() == 1
+    assert "no benchmark rows" in capsys.readouterr().out
+
+
+def test_proper_metrics_print_survives_a_ladder_with_no_top_bins(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A flat baseline ladder has no 0.7-1.0 mass; the gate must still print."""
+    pairs = [(0.05, False), (0.09, False)]
+    report = _print_proper_metrics("baseline", [0.1], pairs, [0.2], pairs)
+    assert report is not None
+    assert report["top_bins"]["bins_present"] == 0
+    assert report["top_bins"]["max_abs_gap"] is None
+    output = capsys.readouterr().out
+    assert "G2 baseline top_bins=0.7-1.0" in output
+    assert "bins=0/3 complete=false within=false max_abs_gap=nan" in output

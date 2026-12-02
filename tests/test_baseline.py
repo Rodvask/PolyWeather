@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from polyweather.domain.brackets import parse_bracket_label
-from polyweather.domain.models import SettlementStatistic, Unit
+from polyweather.domain.models import Bracket, SettlementStatistic, Unit
 from polyweather.models.baseline import (
     EmpiricalResidualModel,
     ForecastSample,
@@ -174,6 +174,123 @@ def test_point_forecast_uses_median_residual() -> None:
         month=1,
         forecast_f=Decimal("70"),
     ) == Decimal("70")
+
+
+def _ladder_model() -> EmpiricalResidualModel:
+    return fit_residuals(_samples(), min_samples=3)
+
+
+def _ladder_brackets() -> list[Bracket]:
+    return [
+        parse_bracket_label(label, default_unit=Unit.F)
+        for label in ("68-69", "70-71", "72-73", "74-75")
+    ]
+
+
+def _probabilities(model: EmpiricalResidualModel, **kwargs: object) -> dict[str, float]:
+    return model.bracket_probabilities(
+        station_id="polymarket_global:KLAX",
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        month=1,
+        forecast_f=Decimal("70"),
+        brackets=_ladder_brackets(),
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def test_ladder_floor_floors_zero_support_without_a_pseudo_count() -> None:
+    probabilities = _probabilities(_ladder_model(), ladder_floor=0.001)
+    # Three of four brackets carry one of the three residuals; the fourth has none.
+    assert probabilities["74-75"] == pytest.approx(0.001 / 1.001)
+    assert probabilities["68-69"] == pytest.approx((1 / 3) / 1.001)
+    assert sum(probabilities.values()) == pytest.approx(1.0)
+    # A Laplace pseudo-count would report (1+1)/(3+4) for the supported bracket.
+    assert probabilities["68-69"] != pytest.approx(2 / 7)
+
+
+@pytest.mark.parametrize("ladder_floor", [0.0, -0.001, 0.25, 1.0])
+def test_ladder_floor_rejects_values_outside_its_bound(ladder_floor: float) -> None:
+    with pytest.raises(ValueError, match="ladder_floor"):
+        _probabilities(_ladder_model(), ladder_floor=ladder_floor)
+
+
+def test_ladder_floor_rejects_smoothing() -> None:
+    with pytest.raises(ValueError, match="ladder_floor cannot be combined with smoothing"):
+        _probabilities(_ladder_model(), smoothing=1.0, ladder_floor=0.001)
+
+
+def test_ladder_floor_applies_to_bounded_ladders() -> None:
+    model = _ladder_model()
+    bounds = model.bracket_probabilities_with_bounds(
+        station_id="polymarket_global:KLAX",
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        month=1,
+        forecast_f=Decimal("70"),
+        brackets=_ladder_brackets(),
+        ladder_floor=0.001,
+    )
+    assert bounds["74-75"][0] == pytest.approx(0.001 / 1.001)
+    # The Wilson bounds stay on the raw count, so a zero-support bracket keeps 0.
+    assert bounds["74-75"][1] == 0.0
+    assert sum(probability for probability, _, _ in bounds.values()) == pytest.approx(1.0)
+
+    estimates = model.bracket_probabilities_with_lcb(
+        station_id="polymarket_global:KLAX",
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        month=1,
+        forecast_f=Decimal("70"),
+        brackets=_ladder_brackets(),
+        ladder_floor=0.001,
+    )
+    assert estimates["74-75"][0] == pytest.approx(0.001 / 1.001)
+    assert estimates["74-75"][1] == 0.0
+
+
+def test_default_ladder_is_unchanged_by_the_ladder_floor_option() -> None:
+    """Pin the pre-change ladder so the floor option cannot move the default path."""
+    model = _ladder_model()
+    plain = {"68-69": 1 / 3, "70-71": 1 / 3, "72-73": 1 / 3, "74-75": 0.0}
+    smoothed = {"68-69": 2 / 7, "70-71": 2 / 7, "72-73": 2 / 7, "74-75": 1 / 7}
+    lower = 0.07826572633372847
+    upper = 0.7464661317187757
+
+    assert _probabilities(model) == plain
+    assert _probabilities(model, ladder_floor=None) == plain
+    assert _probabilities(model, smoothing=1.0) == smoothed
+    assert model.bracket_probabilities_with_lcb(
+        station_id="polymarket_global:KLAX",
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        month=1,
+        forecast_f=Decimal("70"),
+        brackets=_ladder_brackets(),
+    ) == {
+        "68-69": (1 / 3, lower),
+        "70-71": (1 / 3, lower),
+        "72-73": (1 / 3, lower),
+        "74-75": (0.0, 0.0),
+    }
+    assert model.bracket_probabilities_with_bounds(
+        station_id="polymarket_global:KLAX",
+        statistic=SettlementStatistic.HIGHEST,
+        model="gfs_seamless",
+        lead_days=1,
+        month=1,
+        forecast_f=Decimal("70"),
+        brackets=_ladder_brackets(),
+    ) == {
+        "68-69": (1 / 3, lower, upper),
+        "70-71": (1 / 3, lower, upper),
+        "72-73": (1 / 3, lower, upper),
+        "74-75": (0.0, 0.0, 0.47419557415751257),
+    }
 
 
 def test_bracket_probabilities_with_bounds_enclose_point() -> None:

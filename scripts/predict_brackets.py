@@ -17,6 +17,7 @@ from polyweather.domain.stations import initial_stations
 from polyweather.features.nowcast import local_cutoff_utc, observed_so_far_f
 from polyweather.models.artifacts import (
     MODEL_FAMILY,
+    NOWCAST_FLOOR_MODEL_FAMILY,
     NOWCAST_MODEL_FAMILY,
     ModelArtifact,
     load_model_artifact,
@@ -252,6 +253,16 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--ladder-floor",
+        type=float,
+        default=None,
+        help=(
+            "epsilon probability floor for an epsilon-floored challenger "
+            "artifact: max(count/N, floor) renormalized, no pseudo-count "
+            "(default: off, production smoothing path)"
+        ),
+    )
+    parser.add_argument(
         "--nowcast-sources",
         type=_parse_sources,
         default=("aviationweather", "iem_asos"),
@@ -285,6 +296,8 @@ def main() -> int:
         parser.error("--market-blend-weight must be in [0, 1]")
     if args.market_price_max_age_seconds < 1:
         parser.error("--market-price-max-age-seconds must be positive")
+    if args.ladder_floor is not None and not 0.0 < args.ladder_floor < 1.0:
+        parser.error("--ladder-floor must be in (0, 1)")
 
     as_of = args.as_of or datetime.now(UTC)
     today = as_of.date()
@@ -323,6 +336,12 @@ def main() -> int:
             else:
                 print(f"champion family={family!r} is not supported by inference")
                 return 1
+        if args.ladder_floor is not None and args.nowcast_artifact is None:
+            print(
+                "--ladder-floor requires an epsilon-floored challenger "
+                "artifact (--nowcast-artifact)",
+            )
+            return 1
         artifact_sha256: str | None = None
         ensemble: EnsembleArtifact | None = None
         nowcast_artifact: ModelArtifact | None = None
@@ -334,7 +353,10 @@ def main() -> int:
             try:
                 nowcast_artifact = load_model_artifact(
                     args.nowcast_artifact,
-                    allowed_families=(NOWCAST_MODEL_FAMILY,),
+                    allowed_families=(
+                        NOWCAST_MODEL_FAMILY,
+                        NOWCAST_FLOOR_MODEL_FAMILY,
+                    ),
                 )
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 print(f"invalid nowcast artifact {args.nowcast_artifact}: {exc}")
@@ -343,6 +365,27 @@ def main() -> int:
             if nowcast_config.get("mode") != "nowcast":
                 print(f"artifact mode={nowcast_config.get('mode')!r} is not nowcast")
                 return 1
+            artifact_floor = nowcast_config.get("ladder_floor")
+            if args.ladder_floor is None and artifact_floor is not None:
+                print(
+                    f"nowcast model_version={nowcast_artifact.model_version!r} is "
+                    f"the epsilon-floored challenger; pass --ladder-floor "
+                    f"{float(artifact_floor):g}",
+                )
+                return 1
+            if args.ladder_floor is not None:
+                if artifact_floor is None:
+                    print(
+                        "--ladder-floor requires an epsilon-floored challenger "
+                        f"artifact; got model_version={nowcast_artifact.model_version!r}",
+                    )
+                    return 1
+                if float(artifact_floor) != args.ladder_floor:
+                    print(
+                        f"artifact ladder_floor={float(artifact_floor):g} does not "
+                        f"match --ladder-floor={args.ladder_floor:g}",
+                    )
+                    return 1
             base_model = str(
                 nowcast_config.get("base_model") or nowcast_config.get("model") or "",
             )
@@ -412,7 +455,7 @@ def main() -> int:
                     nowcast_artifact.model_version,
                 ),
             ]
-            model_family = NOWCAST_MODEL_FAMILY
+            model_family = nowcast_artifact.model_family
             model_label = nowcast_model
             model_version = nowcast_artifact.model_version
             data_cutoff = nowcast_artifact.data_cutoff
@@ -709,6 +752,11 @@ def main() -> int:
                 f" calibration_shrinkage={calibration_shrinkage:.2f}"
                 if calibration is not None
                 else ""
+            )
+            + (
+                f" ladder_floor={args.ladder_floor:g}"
+                if args.ladder_floor is not None
+                else ""
             ),
         )
         for catalog in catalogs:
@@ -803,9 +851,15 @@ def main() -> int:
                         forecast_f=component_forecast_f,
                         brackets=catalog.brackets,
                         confidence=args.confidence,
+                        ladder_floor=args.ladder_floor,
                     )
                 except NoResidualsError as exc:
                     missing_component = f"{lookup_model}: {exc}"
+                    break
+                except ValueError as exc:
+                    # Only --ladder-floor reaches this; a floor above
+                    # 1/brackets is rejected per ladder.
+                    missing_component = str(exc)
                     break
                 if not estimates:
                     missing_component = f"{lookup_model}: empty probability ladder"
@@ -910,6 +964,8 @@ def main() -> int:
                 ],
                 "rule_hashes": sorted(item.spec.rule_hash for item in catalog.markets),
             }
+            if args.ladder_floor is not None:
+                features["ladder_floor"] = args.ladder_floor
             if ensemble is not None:
                 features["components"] = component_features
             if market_blend_info is not None:
@@ -1071,6 +1127,8 @@ def main() -> int:
                             },
                         },
                     )
+                if args.ladder_floor is not None:
+                    config["ladder_floor"] = args.ladder_floor
                 if args.market_blend_weight is not None:
                     config["market_blend"] = _market_blend_run_config(
                         weight=args.market_blend_weight,

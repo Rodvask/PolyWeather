@@ -1,9 +1,18 @@
+import os
 from datetime import date
+from uuid import uuid4
 
 import pytest
 
+from polyweather.domain.predictions import ModelVersion
+from polyweather.models.artifacts import NOWCAST_FLOOR_MODEL_FAMILY
 from polyweather.models.challenger import VersionScore, recommend_champion
+from polyweather.storage import payload_hash
+from polyweather.storage.postgres import PostgresStore
 from scripts.challenger_report import _scores_from_rows
+from scripts.challenger_weekly import _scopes
+
+TEST_DSN = os.getenv("TEST_DATABASE_URL")
 
 
 def _score(version: str, *, ladders: int, brier: float, logloss: float = 1.0) -> VersionScore:
@@ -400,3 +409,30 @@ def test_counterfactual_selects_one_best_edge_trade_per_event() -> None:
     assert result["fill_rate"] == 0.5
     assert result["wins"] == 0
     assert result["net_pnl"] < 0
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
+def test_scopes_discovers_the_epsilon_floored_challenger() -> None:
+    """A registered challenger version is scored without a scope list change."""
+    assert TEST_DSN is not None
+    config = {"lead_days": 1, "ladder_floor": 1e-3}
+    version = ModelVersion(
+        model_version=f"test-floor-{uuid4().hex}-floor1e-3",
+        model_family=NOWCAST_FLOOR_MODEL_FAMILY,
+        data_cutoff=date(2026, 11, 12),
+        config_hash=payload_hash(config),
+        config=config,
+        artifact_path="/tmp/challenger.json",
+        artifact_sha256="a" * 64,
+    )
+    with PostgresStore(TEST_DSN) as store:
+        try:
+            store.record_model_version(version)
+            store.commit()
+            assert (NOWCAST_FLOOR_MODEL_FAMILY, 1) in _scopes(TEST_DSN)
+        finally:
+            store.conn.execute(
+                "DELETE FROM model_versions WHERE model_version = %s",
+                (version.model_version,),
+            )
+            store.commit()
