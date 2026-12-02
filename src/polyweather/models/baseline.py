@@ -99,7 +99,14 @@ class EmpiricalResidualModel:
         forecast_f: Decimal,
         brackets: Iterable[Bracket],
         smoothing: float = 0.0,
+        ladder_floor: float | None = None,
     ) -> dict[str, float]:
+        """Return the empirical ladder.
+
+        ``smoothing`` is a Laplace pseudo-count. ``ladder_floor`` instead
+        replaces the pseudo-count with a per-bracket probability floor
+        (``max(count / N, floor)`` renormalized) and must be used alone.
+        """
         group = self.select(
             station_id=station_id,
             statistic=statistic,
@@ -108,7 +115,12 @@ class EmpiricalResidualModel:
             month=month,
         )
         values = group.distribution(forecast_f)
-        return _probabilities_from_values(values, brackets, smoothing=smoothing)
+        return _probabilities_from_values(
+            values,
+            brackets,
+            smoothing=smoothing,
+            ladder_floor=ladder_floor,
+        )
 
     def bracket_counts(
         self,
@@ -141,8 +153,13 @@ class EmpiricalResidualModel:
         forecast_f: Decimal,
         brackets: Iterable[Bracket],
         confidence: float = 0.95,
+        ladder_floor: float | None = None,
     ) -> dict[str, tuple[float, float]]:
-        """Return ``(probability, lower confidence bound)`` per bracket."""
+        """Return ``(probability, lower confidence bound)`` per bracket.
+
+        The Wilson bound stays on the raw count, so ``ladder_floor`` only
+        moves the reported probability.
+        """
         if not 0.0 < confidence < 1.0:
             raise ValueError("confidence must be in (0, 1)")
         group = self.select(
@@ -157,9 +174,14 @@ class EmpiricalResidualModel:
         total = len(values)
         if total == 0:
             return {}
+        probabilities = _probabilities_from_counts(
+            counts,
+            total,
+            ladder_floor=ladder_floor,
+        )
         return {
             label: (
-                count / total,
+                probabilities[label],
                 wilson_lower_bound(count, total, confidence=confidence),
             )
             for label, count in counts.items()
@@ -176,8 +198,13 @@ class EmpiricalResidualModel:
         forecast_f: Decimal,
         brackets: Iterable[Bracket],
         confidence: float = 0.95,
+        ladder_floor: float | None = None,
     ) -> dict[str, tuple[float, float, float]]:
-        """Return ``(probability, lower bound, upper bound)`` per bracket."""
+        """Return ``(probability, lower bound, upper bound)`` per bracket.
+
+        The Wilson bounds stay on the raw count, so ``ladder_floor`` only
+        moves the reported probability.
+        """
         if not 0.0 < confidence < 1.0:
             raise ValueError("confidence must be in (0, 1)")
         group = self.select(
@@ -192,9 +219,14 @@ class EmpiricalResidualModel:
         total = len(values)
         if total == 0:
             return {}
+        probabilities = _probabilities_from_counts(
+            counts,
+            total,
+            ladder_floor=ladder_floor,
+        )
         return {
             label: (
-                count / total,
+                probabilities[label],
                 wilson_lower_bound(count, total, confidence=confidence),
                 wilson_upper_bound(count, total, confidence=confidence),
             )
@@ -238,21 +270,52 @@ def _counts_from_values(
     return counts
 
 
+def _validate_ladder_floor(ladder_floor: float, bracket_count: int) -> None:
+    """Reject a floor that is zero, negative, or at/above a uniform ladder."""
+    if not 0.0 < ladder_floor < 1.0 / bracket_count:
+        raise ValueError(
+            f"ladder_floor must be in (0, 1/{bracket_count}) for "
+            f"{bracket_count} brackets, got {ladder_floor}",
+        )
+
+
+def _probabilities_from_counts(
+    counts: Mapping[str, int],
+    total: int,
+    *,
+    smoothing: float = 0.0,
+    ladder_floor: float | None = None,
+) -> dict[str, float]:
+    if ladder_floor is not None and smoothing > 0.0:
+        raise ValueError("ladder_floor cannot be combined with smoothing > 0")
+    if smoothing < 0.0:
+        raise ValueError("smoothing must be non-negative")
+    if not counts or total == 0:
+        return {}
+    if ladder_floor is None:
+        denominator = total + smoothing * len(counts)
+        return {label: (count + smoothing) / denominator for label, count in counts.items()}
+    _validate_ladder_floor(ladder_floor, len(counts))
+    floored = {label: max(count / total, ladder_floor) for label, count in counts.items()}
+    denominator = sum(floored.values())
+    return {label: probability / denominator for label, probability in floored.items()}
+
+
 def _probabilities_from_values(
     values: Iterable[Decimal],
     brackets: Iterable[Bracket],
     *,
     smoothing: float = 0.0,
+    ladder_floor: float | None = None,
 ) -> dict[str, float]:
-    if smoothing < 0.0:
-        raise ValueError("smoothing must be non-negative")
     values = tuple(values)
     counts = _counts_from_values(values, brackets)
-    if not values or not counts:
-        return {}
-    total = len(values)
-    denominator = total + smoothing * len(counts)
-    return {label: (count + smoothing) / denominator for label, count in counts.items()}
+    return _probabilities_from_counts(
+        counts,
+        len(values),
+        smoothing=smoothing,
+        ladder_floor=ladder_floor,
+    )
 
 
 def fit_residuals(

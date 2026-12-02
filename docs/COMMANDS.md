@@ -48,6 +48,11 @@ cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --distribution student_t
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --model ncep_nbm_conus --distribution student_t
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --max-price-age-min 30 --blend-weights 0,0.25,0.5,0.75,1 --blend-min-history 30 --blend-objective brier --blend-group regime
+# --ladder-floor replaces the Laplace pseudo-count with an epsilon probability
+# floor, max(count/N, eps) renormalized, with no pseudo-count. It sets
+# --smoothing to 0 and is rejected with --smoothing > 0.
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --ladder-floor 0.001
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --ladder-floor 0.001 --report-json artifacts/g3-floor.json
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --economic --max-price-age-min 30 --spread-cents 5 --price-lag-sec 900
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 --cutoff-hour 6 --nowcast-cutoff 15 --kinds lowest --max-price-age-min 30 --price-lag-sec 900
 .venv/bin/python scripts/benchmark_latency.py

@@ -273,6 +273,49 @@ execution simulation.
 authorization to trade. The favorable Brier must not be presented as an economic
 edge.
 
+`benchmark_closed.py` prints three additional G2 lines because these are the
+quantities that actually failed the gate, not the slope alone:
+
+- `G2 <label> support` — the number of winners whose bracket has zero empirical
+  residual support, over the event total, and the winning-bracket log loss split
+  into zero-support and supported winners (count, sum, mean).
+- `G2 <label> top_bins=0.7-1.0` — the 0.7–1.0 reliability bins, each with `n`
+  and its `gap` (observed frequency minus mean probability), checked against
+  ±0.05. `complete` reports whether all three bins hold pairs, so an empty bin is
+  never counted as a passing one; `within` covers the bins that do hold pairs.
+- The 06:00 deterministic baseline prints the same top-bin line; its ladder is
+  flat, so `bins=0/3` is expected there.
+
+On the 161-event G2 sample the nowcast reports `zero_support_winners=1`
+(2026-11-07 KSEA 62-63°F, 4.3438 of 76.5142 nats, 5.7 % of the total) and top
+bins `3/3` at gaps `+0.1274`, `+0.1081`, `+0.0985` — all outside ±0.05, which is
+the under-confidence the slope already showed.
+
+### Epsilon-floored ladder diagnostic (`--ladder-floor`, not promotion)
+
+`max(count/N, ε)` renormalized, with no Laplace pseudo-count, replaces the
+production `smoothing=1.0` ladder only when `--ladder-floor` is passed (the flag
+implies `--smoothing 0` and is rejected together with `--smoothing > 0`). The
+production and forward-lock ladders are unchanged: without the flag the output
+of the same command is byte-identical. ε is validated to `0 < ε < 1/brackets`.
+
+Pinned G2 sample (161 events, KBKF excluded, nowcast cutoff 15:00, in-sample
+comparison of floors — ε was **not** tuned on these numbers):
+
+| Ladder | Brier | Log loss | RPS | ECE | Slope | Zero-support winners | Top bins 0.7–1.0 |
+|---|---:|---:|---:|---:|---:|---|---|
+| `smoothing=1.0` (production) | 0.2062 | 0.4752 | 0.1424 | 0.0210 | 1.4427 | 1/161, 4.3438 nats | 3/3, all outside ±0.05 |
+| `--ladder-floor 0.001` | 0.1950 | **0.3984** | 0.1317 | 0.0060 | **1.0050** | 1/161, 6.9167 nats | 2/3 (0.7–0.8 empty), present bins inside ±0.05 |
+
+The current-registry command with KBKF included (`n=180`) moves the same way:
+nowcast 0.2178 / 0.4987 / slope 1.4224 → 0.2066 / 0.4204 / slope 1.0042. The
+floor buys log-loss insurance on roughly one event in a hundred at about 6.9
+nats per hit instead of about 4.3 at the production cap of `(N+1)/(N+11) ≈
+0.884`, so the whole ladder can finally exceed 0.95. It is registered as its own
+challenger version; the locked primary and its evaluation do not change. A fixed
+in-sample temperature is still not shipped: walk-forward ladder temperature
+(minimum 30 prior events, grid 0.40–2.00) stays a diagnostic.
+
 ### Forward
 
 The first two reserved targets, 2026-11-10 and 2026-11-11, now have settled
@@ -463,6 +506,8 @@ remains not approved**.
   --nowcast-cutoff 15 --max-price-age-min 30 \
   --blend-weights 0,0.25,0.5,0.75,1 \
   --blend-min-history 30 --blend-objective brier --blend-group regime
+.venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 \
+  --nowcast-cutoff 15 --ladder-floor 0.001 --report-json artifacts/g3-floor.json
 .venv/bin/python scripts/evaluate_predictions.py \
   --forward-only --forward-lock docs/forward-lock-2026-11-14.json \
   --aggregate --json
