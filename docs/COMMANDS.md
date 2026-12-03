@@ -124,9 +124,17 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
   --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead2 \
   --out docs/forward-lock-2026-11-14.json
 .venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate
+# --aggregate also breaks every version down per station (ladders, Brier, log
+# loss, calibration slope and market skill on that station's quoted rows), as
+# "  station=<id> ladders=.. sufficient=.. ..." lines after the version line
+# and as a "stations" key per aggregate record with --json. A station below 10
+# settled ladders is flagged sufficient=false and reports no slope.
 .venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --reliability
 .venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --json
 .venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --no-decision-cutoff --all-runs
+.venv/bin/python scripts/challenger_report.py --start 2026-11-10 --family <family> --lead 1 --json
+# Each version score carries the same per-station rows under "stations"; the
+# text report prints them after the version line.
 .venv/bin/python scripts/calibration_ab.py --start 2026-11-10 --end 2026-11-14
 .venv/bin/python scripts/calibration_ab.py --start 2026-11-10 --lead 1 --json
 .venv/bin/python scripts/forward_coverage.py

@@ -672,6 +672,80 @@ def test_top_bins_report_accepts_well_calibrated_top_bins() -> None:
     assert report["max_abs_gap"] == pytest.approx(0.0)
 
 
+def test_top_bin_report_default_slice_is_unchanged() -> None:
+    """The default 10-bin, floor 0.7 slice keeps its existing G2 report."""
+    report = _top_bin_report(
+        [(0.05, False), (0.75, True), (0.85, True), (0.95, True)],
+    )
+    assert report == {
+        "lower": 0.7,
+        "upper": 1.0,
+        "tolerance": 0.05,
+        "bins_required": 3,
+        "bins_present": 3,
+        "bins": [
+            {
+                "lower": 0.7,
+                "upper": 0.8,
+                "n": 1,
+                "mean_probability": 0.75,
+                "observed_rate": 1.0,
+                "gap": pytest.approx(0.25),
+                "within": False,
+            },
+            {
+                "lower": 0.8,
+                "upper": 0.9,
+                "n": 1,
+                "mean_probability": 0.85,
+                "observed_rate": 1.0,
+                "gap": pytest.approx(0.15),
+                "within": False,
+            },
+            {
+                "lower": 0.9,
+                "upper": 1.0,
+                "n": 1,
+                "mean_probability": 0.95,
+                "observed_rate": 1.0,
+                "gap": pytest.approx(0.05),
+                "within": True,
+            },
+        ],
+        "missing_bins": [],
+        "complete": True,
+        "max_abs_gap": pytest.approx(0.25),
+        "within_tolerance": False,
+    }
+
+
+def test_top_bin_report_counts_a_three_bin_slice_that_overlaps_the_floor() -> None:
+    """With three bins the 0.667-1.0 bin holds the floor's mass; it is present."""
+    report = _top_bin_report([(0.75, True)], bins=3, floor=0.7)
+    assert report["bins_required"] == 1
+    assert report["bins_present"] == 1
+    assert [item["lower"] for item in report["bins"]] == [pytest.approx(2 / 3)]
+    assert report["missing_bins"] == []
+    assert report["complete"] is True
+
+
+def test_top_bin_report_counts_the_bin_that_overlaps_the_floor() -> None:
+    """The 0.5-0.75 bin overlaps >=0.7, so it is required and reported."""
+    report = _top_bin_report([(0.6, True)], bins=4, floor=0.7)
+    assert report["bins_required"] == 2
+    assert [item["lower"] for item in report["bins"]] == [0.5]
+    assert report["missing_bins"] == [0.75]
+    assert report["complete"] is False
+
+
+def test_top_bin_report_completes_when_the_overlapping_bin_is_populated() -> None:
+    report = _top_bin_report([(0.6, True), (0.9, True)], bins=4, floor=0.7)
+    assert report["bins_required"] == 2
+    assert [item["lower"] for item in report["bins"]] == [0.5, 0.75]
+    assert report["missing_bins"] == []
+    assert report["complete"] is True
+
+
 def test_top_bins_report_marks_an_unpopulated_top_bin_incomplete() -> None:
     report = _top_bin_report([(0.75, index < 3) for index in range(4)])
     assert report["bins_present"] == 1
@@ -742,6 +816,56 @@ def test_benchmark_cli_rejects_non_positive_ladder_floor(
         main()
     assert exit_info.value.code == 2
     assert "--ladder-floor must be positive" in capsys.readouterr().err
+
+
+def test_benchmark_cli_rejects_ladder_floor_with_student_t(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed",
+            "--start",
+            "2026-11-10",
+            "--end",
+            "2026-11-11",
+            "--ladder-floor",
+            "0.001",
+            "--distribution",
+            "student_t",
+        ],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2
+    assert "--ladder-floor does not support --distribution student_t" in capsys.readouterr().err
+
+
+def test_benchmark_cli_keeps_student_t_without_a_ladder_floor(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    store = MagicMock()
+    store.__enter__.return_value.latest_events.return_value = []
+    store.__enter__.return_value.training_samples.return_value = []
+    monkeypatch.setattr("scripts.benchmark_closed.PostgresStore", lambda _dsn: store)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark_closed",
+            "--start",
+            "2026-11-10",
+            "--end",
+            "2026-11-11",
+            "--distribution",
+            "student_t",
+        ],
+    )
+    assert main() == 1
+    assert "no benchmark rows" in capsys.readouterr().out
 
 
 def test_benchmark_cli_ladder_floor_disables_the_default_smoothing(
