@@ -22,6 +22,7 @@ class ScoredBracket:
     market_price: float | None = None
     market_source: str | None = None
     market_observed_at: datetime | None = None
+    station: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +148,69 @@ def summarize_predictions(rows: Iterable[ScoredBracket]) -> dict[str, float]:
         "market_logloss": market_logloss,
         "skill": skill,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class StationScore:
+    """Forward metrics for one station and the ladders behind them."""
+
+    station: str
+    n_ladders: int
+    sufficient: bool
+    metrics: dict[str, float]
+
+    def as_record(self) -> dict[str, object]:
+        """Return the JSON-safe record shared by the report CLIs."""
+        return {
+            "station": self.station,
+            "n_ladders": self.n_ladders,
+            "sufficient": self.sufficient,
+            "metrics": {
+                name: value if math.isfinite(value) else None
+                for name, value in self.metrics.items()
+            },
+        }
+
+
+MIN_STATION_LADDERS = 10
+
+
+def summarize_stations(
+    rows: Iterable[ScoredBracket],
+    *,
+    n_ladders: dict[str, int],
+    min_ladders: int = MIN_STATION_LADDERS,
+) -> list[StationScore]:
+    """Break the forward metrics down by station.
+
+    ``n_ladders`` holds the settled complete ladders per station: a challenger
+    gate needs to see whether a version's gain is spread or driven by one
+    station. A station below ``min_ladders`` keeps its Brier, log loss and
+    market skill, but reports no calibration slope, because a handful of
+    ladders cannot identify one. Rows without a station are not attributed.
+    """
+    if min_ladders < 1:
+        raise ValueError("min_ladders must be positive")
+    by_station: dict[str, list[ScoredBracket]] = defaultdict(list)
+    for row in rows:
+        if row.station is not None:
+            by_station[row.station].append(row)
+    scores: list[StationScore] = []
+    for station in sorted(by_station):
+        ladders = int(n_ladders.get(station, 0))
+        sufficient = ladders >= min_ladders
+        metrics = summarize_predictions(by_station[station])
+        if not sufficient:
+            metrics["calibration_slope"] = float("nan")
+        scores.append(
+            StationScore(
+                station=station,
+                n_ladders=ladders,
+                sufficient=sufficient,
+                metrics=metrics,
+            ),
+        )
+    return scores
 
 
 def select_latest_runs(

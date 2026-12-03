@@ -1,5 +1,10 @@
+from __future__ import annotations
+
+import json
 import os
-from datetime import date
+import sys
+from dataclasses import fields
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
@@ -9,6 +14,7 @@ from polyweather.models.artifacts import NOWCAST_FLOOR_MODEL_FAMILY
 from polyweather.models.challenger import VersionScore, recommend_champion
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
+from scripts import challenger_report
 from scripts.challenger_report import _scores_from_rows
 from scripts.challenger_weekly import _scopes
 
@@ -201,6 +207,171 @@ def test_gate_recommendation_requires_settled_positive_pnl() -> None:
     )
     assert gated.promote is True
     assert gated.reason == "no_champion"
+
+
+_OBSERVED_AT = datetime(2026, 11, 10, 12, tzinfo=UTC)
+_AS_OF = datetime(2026, 11, 10, 12, tzinfo=UTC)
+_TARGET = date(2026, 11, 10)
+# KLAX reaches the 10-ladder station threshold, KHOU stops one short.
+_KLAX_P = (0.50, 0.55, 0.60, 0.65, 0.70, 0.45, 0.40, 0.35, 0.30, 0.25)
+_KHOU_P = (0.50,) * 9
+
+
+def _report_rows(
+    *,
+    run_id: int,
+    station: str,
+    probabilities: tuple[float, ...],
+    market: bool,
+    start_prediction: int,
+) -> list[tuple[object, ...]]:
+    rows: list[tuple[object, ...]] = []
+    prediction_id = start_prediction
+    for index, probability in enumerate(probabilities):
+        event = f"{station}-event-{index}"
+        for label, low, high, value in (
+            ("69-70F", 69.5, 70.5, probability),
+            ("70-71F", 70.5, 71.5, 1.0 - probability),
+        ):
+            rows.append(
+                (
+                    run_id,
+                    "nowcast-v1",
+                    1,
+                    _TARGET,
+                    station,
+                    "highest",
+                    event,
+                    label,
+                    "closed",
+                    low,
+                    high,
+                    "F",
+                    value,
+                    0.50 if market else None,
+                    "book" if market else None,
+                    _OBSERVED_AT if market else None,
+                    70.2,
+                    "F",
+                    date(2026, 11, 9),
+                    _AS_OF,
+                    prediction_id,
+                    f"{event}-market",
+                    f"{event}-{label}-token",
+                    0.4,
+                ),
+            )
+            prediction_id += 1
+    return rows
+
+
+_CHALLENGER_ROWS = _report_rows(
+    run_id=1,
+    station="KLAX",
+    probabilities=_KLAX_P,
+    market=True,
+    start_prediction=100,
+) + _report_rows(
+    run_id=2,
+    station="KHOU",
+    probabilities=_KHOU_P,
+    market=False,
+    start_prediction=200,
+)
+
+
+class _Result:
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        self.rows = rows
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return self.rows
+
+
+class _Conn:
+    def execute(self, sql: str, _params: object) -> _Result:
+        if "FROM model_versions" in sql:
+            return _Result([("nowcast-v1", "nowcast_floor", "champion", 1)])
+        return _Result(_CHALLENGER_ROWS)
+
+
+class _Store:
+    def __init__(self, _dsn: str) -> None:
+        self.conn = _Conn()
+
+    def __enter__(self) -> _Store:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def latest_book(self, _token_id: str, *, as_of: datetime) -> None:
+        return None
+
+
+def _run_report(monkeypatch, capsys, *extra: str) -> str:
+    monkeypatch.setattr(challenger_report, "PostgresStore", _Store)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "challenger_report.py",
+            "--start",
+            "2026-11-09",
+            "--end",
+            "2026-11-10",
+            *extra,
+        ],
+    )
+    assert challenger_report.main() == 0
+    return capsys.readouterr().out
+
+
+def test_report_keeps_version_line_and_adds_per_station_rows(
+    monkeypatch,
+    capsys,
+) -> None:
+    text = _run_report(monkeypatch, capsys)
+
+    assert text == (
+        "window=2026-11-09..2026-11-10 min_ladders=30 min_improvement=0.0050 "
+        "min_settled=30 min_net_pnl=0.0000 family=None lead=None\n"
+        "version=nowcast-v1 family=nowcast_floor ladders=19 brackets=38 "
+        "brier=0.2743 logloss=0.7464 top1=0.737 settled=0 pnl=0.0000 roi=0.00% "
+        "fill=0.00%\n"
+        "  station=KHOU ladders=9 sufficient=false brier=0.2500 logloss=0.6931 "
+        "slope=- market_n=0 skill=-\n"
+        "  station=KLAX ladders=10 sufficient=true brier=0.2963 logloss=0.7944 "
+        "slope=-0.5876 market_n=20 skill=-0.1850\n"
+        "current=nowcast-v1 best=None promote=False reason=no_eligible_version "
+        "persisted=0\n"
+    )
+
+
+def test_report_json_keeps_existing_keys_and_adds_stations(
+    monkeypatch,
+    capsys,
+) -> None:
+    payload = json.loads(_run_report(monkeypatch, capsys, "--json"))
+
+    assert len(payload["scores"]) == 1
+    score = payload["scores"][0]
+    assert score["model_version"] == "nowcast-v1"
+    assert score["n_ladders"] == 19
+    assert set(score) == {field.name for field in fields(VersionScore)} | {"stations"}
+    assert [
+        {key: value for key, value in station.items() if key != "metrics"}
+        for station in score["stations"]
+    ] == [
+        {"station": "KHOU", "n_ladders": 9, "sufficient": False},
+        {"station": "KLAX", "n_ladders": 10, "sufficient": True},
+    ]
+    assert score["stations"][1]["metrics"]["brier"] == 0.29625
+    assert score["stations"][1]["metrics"]["calibration_slope"] == pytest.approx(
+        -0.5875907248226211,
+    )
+    assert score["stations"][0]["metrics"]["calibration_slope"] is None
+    assert payload["recommendation"]["reason"] == "no_eligible_version"
 
 
 def test_counterfactual_replay_selects_best_edge_and_settles() -> None:

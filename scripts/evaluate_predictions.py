@@ -10,7 +10,10 @@ snapshot per ``(model_version, target_date, lead_days, station)`` is scored;
 
 Metrics include Brier, log loss, ECE, calibration slope and top-1. With
 ``--aggregate`` the JSON also carries 10-bin reliability; ``--reliability``
-prints that table. A single outcome class leaves the slope undefined.
+prints that table. ``--aggregate`` also breaks every version down per station
+so a challenger gate can see whether a gain is driven by one station; a
+station with fewer than 10 settled ladders is flagged insufficient and reports
+no calibration slope. A single outcome class leaves the slope undefined.
 """
 
 from __future__ import annotations
@@ -30,9 +33,11 @@ from polyweather.domain.settlement import convert_temperature
 from polyweather.models.evaluation import FORWARD_TEST_START, station_decision_cutoff
 from polyweather.models.prediction_eval import (
     ScoredBracket,
+    StationScore,
     reliability_bins,
     select_latest_runs,
     summarize_predictions,
+    summarize_stations,
 )
 from polyweather.storage import payload_hash
 from polyweather.storage.postgres import PostgresStore
@@ -72,6 +77,19 @@ def _print_json(payload: dict[str, object]) -> None:
 
 def _fmt_value(value: float | None) -> str:
     return "-" if value is None else f"{value:.4f}"
+
+
+def _format_station(score: StationScore) -> str:
+    metrics = score.metrics
+    finite = _clean_metrics(metrics)
+    return (
+        f"  station={score.station} ladders={score.n_ladders} "
+        f"sufficient={str(score.sufficient).lower()} "
+        f"brier={metrics['brier']:.4f} logloss={metrics['logloss']:.4f} "
+        f"slope={_fmt_value(finite.get('calibration_slope'))} "
+        f"market_n={int(metrics['n_market'])} "
+        f"skill={_fmt_value(finite.get('skill'))}"
+    )
 
 
 def _format(metrics: dict[str, float]) -> str:
@@ -382,10 +400,14 @@ def main() -> int:
                 market_price=None if market_price is None else float(market_price),
                 market_source=market_source,
                 market_observed_at=market_observed_at,
+                station=str(station_id),
             )
         )
 
     by_run: dict[int, list[ScoredBracket]] = defaultdict(list)
+    ladders_by_version_station: dict[str, dict[str, int]] = defaultdict(
+        lambda: defaultdict(int),
+    )
     skipped_groups = 0
     for group_key, group_rows in groups.items():
         if len(units_by_group[group_key]) != 1:
@@ -395,6 +417,8 @@ def main() -> int:
             skipped_groups += 1
             continue
         by_run[group_key[0]].extend(group_rows)
+        version = run_meta[group_key[0]][2]
+        ladders_by_version_station[version][str(group_key[1])] += 1
 
     if not by_run:
         if args.json:
@@ -456,6 +480,10 @@ def main() -> int:
                 by_version[model_version],
                 bins=args.reliability_bins,
             )
+            stations = summarize_stations(
+                by_version[model_version],
+                n_ladders=ladders_by_version_station.get(model_version, {}),
+            )
             aggregate_records.append(
                 {
                     "model_version": model_version,
@@ -471,6 +499,7 @@ def main() -> int:
                         }
                         for item in reliability
                     ],
+                    "stations": [score.as_record() for score in stations],
                 },
             )
             if not args.json:
@@ -482,6 +511,8 @@ def main() -> int:
                             f"  {item.lower:.2f} {item.upper:.2f} {item.count} "
                             f"{item.mean_probability:.4f} {item.observed_rate:.4f}",
                         )
+                for score in stations:
+                    print(_format_station(score))
     skipped = {
         "unit_mismatches": 0,
         "converted_units": converted_units,

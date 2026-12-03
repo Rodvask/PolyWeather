@@ -8,6 +8,9 @@ complete settled ladders before it can be recommended. Promotion also requires
 counterfactual execution evidence: every settled bracket is replayed against
 the book stored at ``run.as_of`` under one common order policy, so the gate
 measures forecast quality rather than whichever shadow orders happened to fill.
+Every version score also carries a per-station breakdown (``stations``) so a
+gain concentrated in one station is visible; a station with fewer than 10
+settled ladders is flagged insufficient and reports no calibration slope.
 
 Example:
     .venv/bin/python scripts/challenger_report.py --start 2026-11-10 \
@@ -23,6 +26,7 @@ from collections import defaultdict
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from math import isfinite
 
 from polyweather.data.clob import OrderBook
 from polyweather.domain.brackets import bracket_contains
@@ -34,7 +38,12 @@ from polyweather.models.challenger import (
     recommend_champion,
 )
 from polyweather.models.counterfactual import ReplayPrediction, replay_counterfactual
-from polyweather.models.prediction_eval import ScoredBracket, summarize_predictions
+from polyweather.models.prediction_eval import (
+    ScoredBracket,
+    StationScore,
+    summarize_predictions,
+    summarize_stations,
+)
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
@@ -43,10 +52,30 @@ DEFAULT_DSN = os.getenv(
 )
 
 
-def _scores_from_rows(
+def _fmt_value(value: float) -> str:
+    return "-" if not isfinite(value) else f"{value:.4f}"
+
+
+def _format_station(score: StationScore) -> str:
+    metrics = score.metrics
+    return (
+        f"  station={score.station} ladders={score.n_ladders} "
+        f"sufficient={str(score.sufficient).lower()} "
+        f"brier={metrics['brier']:.4f} logloss={metrics['logloss']:.4f} "
+        f"slope={_fmt_value(metrics['calibration_slope'])} "
+        f"market_n={int(metrics['n_market'])} "
+        f"skill={_fmt_value(metrics['skill'])}"
+    )
+
+
+def _scored_versions(
     rows: list[tuple[object, ...]],
-    families: dict[str, str],
-) -> list[VersionScore]:
+) -> tuple[
+    dict[str, list[ScoredBracket]],
+    dict[str, int],
+    dict[str, dict[str, int]],
+]:
+    """Return scored rows per version, the ladders behind them, and its ladders per station."""
     run_meta: dict[int, tuple[str, int]] = {}
     raw_groups: dict[int, dict[str, list[tuple[object, ...]]]] = defaultdict(
         lambda: defaultdict(list),
@@ -83,6 +112,9 @@ def _scores_from_rows(
 
     by_version: dict[str, list[ScoredBracket]] = defaultdict(list)
     ladders_by_version: dict[str, set[tuple[int, str]]] = defaultdict(set)
+    ladders_by_version_station: dict[str, dict[str, int]] = defaultdict(
+        lambda: defaultdict(int),
+    )
     for run_id, run_groups in raw_groups.items():
         model_version, _lead_days = run_meta[run_id]
         for group_key, group_rows in run_groups.items():
@@ -93,6 +125,7 @@ def _scores_from_rows(
                 continue
             if any(row[11] != row[17] for row in group_rows):
                 continue
+            station = str(group_rows[0][4])
             scored_rows: list[ScoredBracket] = []
             for row in group_rows:
                 (
@@ -133,13 +166,30 @@ def _scores_from_rows(
                         market_price=None if market_price is None else float(market_price),
                         market_source=market_source,
                         market_observed_at=market_observed_at,
+                        station=station,
                     ),
                 )
             if sum(row.outcome for row in scored_rows) != 1:
                 continue
             by_version[model_version].extend(scored_rows)
             ladders_by_version[model_version].add((run_id, group_key))
+            ladders_by_version_station[model_version][station] += 1
 
+    return (
+        dict(by_version),
+        {version: len(ladders) for version, ladders in ladders_by_version.items()},
+        {
+            version: dict(counts)
+            for version, counts in ladders_by_version_station.items()
+        },
+    )
+
+
+def _version_scores(
+    by_version: dict[str, list[ScoredBracket]],
+    ladders_by_version: dict[str, int],
+    families: dict[str, str],
+) -> list[VersionScore]:
     scores: list[VersionScore] = []
     for model_version, scored_rows in sorted(by_version.items()):
         metrics = summarize_predictions(scored_rows)
@@ -147,7 +197,7 @@ def _scores_from_rows(
             VersionScore(
                 model_version=model_version,
                 model_family=families.get(model_version, "unknown"),
-                n_ladders=len(ladders_by_version[model_version]),
+                n_ladders=ladders_by_version[model_version],
                 n_brackets=len(scored_rows),
                 brier=metrics["brier"],
                 logloss=metrics["logloss"],
@@ -155,6 +205,27 @@ def _scores_from_rows(
             ),
         )
     return scores
+
+
+def _scores_from_rows(
+    rows: list[tuple[object, ...]],
+    families: dict[str, str],
+) -> list[VersionScore]:
+    by_version, ladders_by_version, _ = _scored_versions(rows)
+    return _version_scores(by_version, ladders_by_version, families)
+
+
+def _station_scores(
+    by_version: dict[str, list[ScoredBracket]],
+    ladders_by_version_station: dict[str, dict[str, int]],
+) -> dict[str, list[StationScore]]:
+    return {
+        model_version: summarize_stations(
+            scored_rows,
+            n_ladders=ladders_by_version_station.get(model_version, {}),
+        )
+        for model_version, scored_rows in by_version.items()
+    }
 
 
 def _replay_rows(rows: list[tuple[object, ...]]) -> list[ReplayPrediction]:
@@ -369,9 +440,11 @@ def main() -> int:
             max_book_age_seconds=args.max_book_age_seconds,
         )
 
+    by_version, ladders_by_version, ladders_by_version_station = _scored_versions(rows)
+    station_scores = _station_scores(by_version, ladders_by_version_station)
     scores = [
         replace(score, **counterfactual.get(score.model_version, {}))
-        for score in _scores_from_rows(rows, families)
+        for score in _version_scores(by_version, ladders_by_version, families)
     ]
     current_champion = champions[0] if champions else None
     recommendation = gate_recommendation(
@@ -440,7 +513,16 @@ def main() -> int:
                     },
                     "family": args.family,
                     "lead": args.lead,
-                    "scores": [asdict(score) for score in scores],
+                    "scores": [
+                        {
+                            **asdict(score),
+                            "stations": [
+                                station.as_record()
+                                for station in station_scores.get(score.model_version, [])
+                            ],
+                        }
+                        for score in scores
+                    ],
                     "recommendation": asdict(recommendation),
                     "persisted": persisted,
                 },
@@ -463,6 +545,8 @@ def main() -> int:
                 f"pnl={score.net_pnl:.4f} roi={score.roi:.2%} "
                 f"fill={score.fill_rate:.2%}",
             )
+            for station_score in station_scores.get(score.model_version, []):
+                print(_format_station(station_score))
         print(
             f"current={recommendation.current_champion} "
             f"best={recommendation.best_version} "
