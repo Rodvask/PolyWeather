@@ -731,6 +731,11 @@ def _top_bin_report(
     """
     if not pairs:
         return None
+
+    def covers_floor(index: int) -> bool:
+        """A bin counts when its upper edge sits above the floor."""
+        return (index + 1) / bins > floor + 1e-12
+
     reported: list[dict[str, object]] = []
     present: set[float] = set()
     for item in reliability_bins(
@@ -740,7 +745,7 @@ def _top_bin_report(
         ],
         bins=bins,
     ):
-        if item.lower < floor - 1e-12:
+        if not covers_floor(round(item.lower * bins)):
             continue
         gap = item.observed_rate - item.mean_probability
         present.add(round(item.lower, 6))
@@ -756,7 +761,7 @@ def _top_bin_report(
                 "within": abs(gap) <= tolerance + 1e-9,
             },
         )
-    required = [index / bins for index in range(round(floor * bins), bins)]
+    required = [index / bins for index in range(bins) if covers_floor(index)]
     missing = [bound for bound in required if round(bound, 6) not in present]
     gaps = [abs(float(item["gap"])) for item in reported]
     within_tolerance = bool(reported) and all(bool(item["within"]) for item in reported)
@@ -2209,6 +2214,8 @@ def main() -> int:
         parser.error("--smoothing must be non-negative")
     if args.ladder_floor is not None and args.smoothing > 0:
         parser.error("--ladder-floor cannot be combined with --smoothing > 0")
+    if args.ladder_floor is not None and args.distribution == "student_t":
+        parser.error("--ladder-floor does not support --distribution student_t")
     if args.student_t_df <= 2:
         parser.error("--student-t-df must be greater than 2")
     if args.student_t_halflife_days <= 0:
