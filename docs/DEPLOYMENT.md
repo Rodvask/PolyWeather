@@ -82,7 +82,8 @@ Restore a dump into the live database (destructive; stop `app` first; use the sa
 
 ```bash
 docker compose --env-file .env -f docker/compose.yaml stop app
-docker compose --env-file .env -f docker/compose.yaml run --rm --entrypoint pg_restore backup \
+BACKUP_HOST_DIR=$HOME/.local/share/polyweather/backups BACKUP_UID=$(id -u) BACKUP_GID=$(id -g) \
+  docker compose --env-file .env -f docker/compose.yaml run --rm --entrypoint pg_restore backup \
   -d polyweather --clean --if-exists --no-owner /backups/polyweather-<stamp>.dump
 ```
 
