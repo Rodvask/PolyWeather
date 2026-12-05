@@ -26,7 +26,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_LOCK = Path("docs/forward-lock-2026-11-14.json")
+DEFAULT_LOCK = Path("docs/forward-lock-2026-12-06.json")
 
 
 def _date(value: str) -> date:

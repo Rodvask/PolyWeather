@@ -3,16 +3,17 @@
 Pre-registered record of the blind holdout. Each epoch is generated before any
 settled label exists for targets on or after its `forward_start`.
 
-## Active epoch: 2026-11-14
+## Active epoch: 2026-12-06
 
-- **Forward start:** 2026-11-14
+- **Forward start:** 2026-12-06
 - **Decision cutoff:** 15:00 local station time + 15 min grace
 - **Selection:** one eligible snapshot per `(model_version, target_date, lead_days, station)`;
   the one with the highest `as_of`, tie-break by `run_id`
 - **Primary metric:** nowcast@15; the ensemble refresh is secondary/diagnostic.
-- **Manifest:** `docs/forward-lock-2026-11-14.json`
-- **SHA-256 of the manifest:** `4019cc34464aa7d50e1a65d5af34f6e4af15f5eb3a117086dd1fcd633f3e4b55`
-- **Registered:** 2026-11-14T06:40:35Z, before any 2026-11-14 outcome existed.
+- **Manifest:** `docs/forward-lock-2026-12-06.json`
+- **SHA-256 of the manifest:** `be43c9f72341e57cdc5ec13f9a31d55d49df31b19f16f14d8d7418bec17d2070`
+- **Registered:** 2026-12-05T21:28:14Z, before any 2026-12-06 outcome existed
+  (`forward_epoch.py` refuses a start with settled labels; labels stopped at 2026-12-04).
 
 | Role | Version | Data cutoff | Artifact SHA |
 |---|---|---|---|
@@ -20,10 +21,21 @@ settled label exists for targets on or after its `forward_start`.
 | secondary | `ensemble-equal-weight-refresh-2026-11-12-lead1` | 2026-11-12 | `1f96fb8a9244…` |
 | secondary | `ensemble-equal-weight-refresh-2026-11-12-lead2` | 2026-11-12 | `460a74a88d95…` |
 
-The primary is the freshest nowcast artifact registered before the epoch start.
-Using it for 2026-11-14+ does not reuse any new-epoch outcome for fitting. The
-old epoch remains in `docs/forward-lock.json` for history but is no longer the
-active evaluation contract.
+The models and artifact SHAs are the epoch-2 set unchanged; only the start moves.
+Epoch 2 lost its 2026-11-14→2026-12-01 predictions when the Postgres volume was
+recreated on 2026-12-01 (no backup existed), so `forward_audit` reported 180
+`MISSING_PAIR` rows it could never recover. Those targets are not regenerated:
+a run created now would carry today's `as_of` and fail the decision cutoff.
+2026-12-02→05 are excluded too, because their outcomes were already settled or
+observable at registration. Artifact paths are the container paths
+(`/app/artifacts/models/…`) used by the Docker runtime and the registry.
+
+## Closed epoch: 2026-11-14
+
+Manifest `docs/forward-lock-2026-11-14.json` (SHA `4019cc34464a…`), same
+models. Closed on 2026-12-05 after the volume loss above; its pre-reset scored
+sample (n_market=194, skill −0.281 vs market) is history, not part of epoch 3.
+The older 2026-11-10 epoch remains in `docs/forward-lock.json`.
 
 ## Locked result: target 2026-11-14
 
@@ -50,12 +62,12 @@ treat the headline Brier as market edge.
 
 ```bash
 .venv/bin/python scripts/forward_epoch.py \
-  --start 2026-11-14 \
+  --start 2026-12-06 \
   --primary-version nowcast-15-2026-11-12-gfs_seamless-lead1 \
   --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead1 \
   --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead2
 .venv/bin/python scripts/evaluate_predictions.py \
-  --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate
+  --forward-only --forward-lock docs/forward-lock-2026-12-06.json --aggregate
 ```
 
 `forward_epoch.py` refuses to register if any settled label exists on or after

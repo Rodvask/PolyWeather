@@ -34,13 +34,14 @@ It does not cover, yet:
 
 ## 2. Versions and contract
 
-The active manifest `docs/forward-lock-2026-11-14.json` freezes versions and
-SHA-256. Epoch 1 (`docs/forward-lock.json`) is closed; its missing 2026-11-13
-primary run was not backfilled. The pre-registered epoch-2 primary is:
+The active manifest `docs/forward-lock-2026-12-06.json` freezes versions and
+SHA-256. Epoch 3 (start 2026-12-06) keeps the epoch-2 models unchanged; epoch 2
+(`docs/forward-lock-2026-11-14.json`) closed after the 2026-12-01 database loss
+and epoch 1 (`docs/forward-lock.json`) is closed. The pre-registered primary is:
 
 | Role | Version | Family | Artifact |
 |---|---|---|---|
-| Primary | `nowcast-15-2026-11-12-gfs_seamless-lead1` | `metar_nowcast_empirical_residual` | `docs/forward-lock-2026-11-14.json` |
+| Primary | `nowcast-15-2026-11-12-gfs_seamless-lead1` | `metar_nowcast_empirical_residual` | `docs/forward-lock-2026-12-06.json` |
 | Secondary | `ensemble-equal-weight-refresh-2026-11-12-lead1/2` | equal-weight ensemble | lock |
 
 Evaluation rules:
@@ -534,11 +535,11 @@ remains not approved**.
 .venv/bin/python scripts/benchmark_closed.py --start 2026-10-04 --end 2026-11-08 \
   --nowcast-cutoff 15 --ladder-floor 0.001 --report-json artifacts/g3-floor.json
 .venv/bin/python scripts/evaluate_predictions.py \
-  --forward-only --forward-lock docs/forward-lock-2026-11-14.json \
+  --forward-only --forward-lock docs/forward-lock-2026-12-06.json \
   --aggregate --json
 .venv/bin/python scripts/audit_forward_predictions.py \
-  --lock docs/forward-lock-2026-11-14.json
-.venv/bin/python scripts/forward_coverage.py --start 2026-11-14
+  --lock docs/forward-lock-2026-12-06.json
+.venv/bin/python scripts/forward_coverage.py --start 2026-12-06
 ```
 
 The benchmark uses normalized last-trade prices and does not include costs; its

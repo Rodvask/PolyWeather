@@ -42,7 +42,7 @@ def test_systemd_nowcast_unit_keeps_the_forward_lock_and_adds_the_floor() -> Non
     )
     assert "scripts/nowcast_intraday.py --once" in exec_start, exec_start
     # The locked primary track is unchanged: the lock manifest still applies.
-    assert "--forward-lock @PROJECT_DIR@/docs/forward-lock-2026-11-14.json" in exec_start
+    assert "--forward-lock @PROJECT_DIR@/docs/forward-lock-2026-12-06.json" in exec_start
     assert exec_start.rstrip().endswith(FLAG), exec_start
 
 

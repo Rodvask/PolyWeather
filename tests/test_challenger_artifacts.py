@@ -26,7 +26,7 @@ from polyweather.models.challenger_artifacts import (
 from scripts.forward_epoch import build_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK_PATH = ROOT / "docs" / "forward-lock-2026-11-14.json"
+LOCK_PATH = ROOT / "docs" / "forward-lock-2026-12-06.json"
 SOURCE_VERSION = "nowcast-15-2026-11-12-gfs_seamless-lead1"
 STATION_ID = "polymarket_global:KLAX"
 

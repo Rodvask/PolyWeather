@@ -118,19 +118,19 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
 .venv/bin/python scripts/daily_refresh.py --force
 .venv/bin/python scripts/daily_refresh.py --force --calibration-latest
 .venv/bin/python scripts/daily_refresh.py --force --ignore-champion
-.venv/bin/python scripts/forward_epoch.py --start 2026-11-14 \
+.venv/bin/python scripts/forward_epoch.py --start 2026-12-06 \
   --primary-version nowcast-15-2026-11-12-gfs_seamless-lead1 \
   --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead1 \
   --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead2 \
-  --out docs/forward-lock-2026-11-14.json
-.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate
+  --out docs/forward-lock-2026-12-06.json
+.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-12-06.json --aggregate
 # --aggregate also breaks every version down per station (ladders, Brier, log
 # loss, calibration slope and market skill on that station's quoted rows), as
 # "  station=<id> ladders=.. sufficient=.. ..." lines after the version line
 # and as a "stations" key per aggregate record with --json. A station below 10
 # settled ladders is flagged sufficient=false and reports no slope.
-.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --reliability
-.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-11-14.json --aggregate --json
+.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-12-06.json --aggregate --reliability
+.venv/bin/python scripts/evaluate_predictions.py --forward-only --forward-lock docs/forward-lock-2026-12-06.json --aggregate --json
 .venv/bin/python scripts/evaluate_predictions.py --start 2026-11-10 --forward-only --no-decision-cutoff --all-runs
 .venv/bin/python scripts/challenger_report.py --start 2026-11-10 --family <family> --lead 1 --json
 # Each version score carries the same per-station rows under "stations"; the
@@ -139,9 +139,9 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/services/... .venv/bin/python scripts/
 .venv/bin/python scripts/calibration_ab.py --start 2026-11-10 --lead 1 --json
 .venv/bin/python scripts/forward_coverage.py
 .venv/bin/python scripts/forward_coverage.py --json
-.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json
-.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json --record-health
-.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-11-14.json --json
+.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-12-06.json
+.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-12-06.json --record-health
+.venv/bin/python scripts/audit_forward_predictions.py --lock docs/forward-lock-2026-12-06.json --json
 .venv/bin/python scripts/forward_microstructure.py --target-date 2026-11-10 --details --json-out artifacts/forward/microstructure-2026-11-10.json
 .venv/bin/python scripts/forward_microstructure.py --target-date 2026-11-10 --statistics highest,lowest
 .venv/bin/python scripts/predict_brackets.py --champion --champion-family equal_weight_residual_ensemble --target 2026-11-10 --lead 1

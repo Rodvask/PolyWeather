@@ -60,7 +60,7 @@ from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / "models"
-DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-11-14.json"
+DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-12-06.json"
 MODELS = ("gfs_seamless", "ecmwf_ifs025", "icon_seamless")
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",

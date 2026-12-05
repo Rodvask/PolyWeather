@@ -53,7 +53,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-11-14.json"
+DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-12-06.json"
 ARTIFACT_DIR = ROOT / "artifacts" / "models"
 LOCK_NAME = "polyweather-nowcast-intraday"
 HEALTH_SOURCE = "nowcast_scheduler"

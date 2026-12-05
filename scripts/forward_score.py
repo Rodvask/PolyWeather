@@ -21,7 +21,7 @@ DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
     "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
 )
-DEFAULT_LOCK = ROOT / "docs" / "forward-lock-2026-11-14.json"
+DEFAULT_LOCK = ROOT / "docs" / "forward-lock-2026-12-06.json"
 DEFAULT_REPORT = ROOT / "artifacts" / "forward" / "latest.json"
 CONFIRMATION_WINDOW = timedelta(hours=2)
 

@@ -88,6 +88,12 @@ changes the forward lock.
 
 ### Changed
 
+- New forward epoch 3 (`docs/forward-lock-2026-12-06.json`, SHA `be43c9f72341…`)
+  with the epoch-2 models and artifact SHAs unchanged. Epoch 2 lost its
+  2026-11-14→2026-12-01 predictions with the 2026-12-01 database volume, which
+  left 180 unrecoverable `MISSING_PAIR` rows in `forward_audit`. Scripts,
+  systemd units and docs now default to the new manifest; G2 evidence restarts
+  at 2026-12-06.
 - The systemd `polyweather-backup.timer` is the only backup producer. The
   compose `backup` loop moved behind the `loop-backup` profile, so `up -d` no
   longer starts a second producer that duplicated dumps and raced on
