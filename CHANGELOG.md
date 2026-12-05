@@ -88,8 +88,8 @@ changes the forward lock.
 
 ### Changed
 
-- New forward epoch 3 (`docs/forward-lock-2026-12-06.json`, SHA `be43c9f72341…`)
-  with the epoch-2 models and artifact SHAs unchanged. Epoch 2 lost its
+- New forward epoch 3 (`docs/forward-lock-2026-12-06.json`, SHA `4cf8bf5e514e…`)
+  freezing the 2026-12-04 nowcast@15 and ensemble artifacts. Epoch 2 lost its
   2026-11-14→2026-12-01 predictions with the 2026-12-01 database volume, which
   left 180 unrecoverable `MISSING_PAIR` rows in `forward_audit`. Scripts,
   systemd units and docs now default to the new manifest; G2 evidence restarts

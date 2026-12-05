@@ -35,14 +35,14 @@ It does not cover, yet:
 ## 2. Versions and contract
 
 The active manifest `docs/forward-lock-2026-12-06.json` freezes versions and
-SHA-256. Epoch 3 (start 2026-12-06) keeps the epoch-2 models unchanged; epoch 2
+SHA-256. Epoch 3 (start 2026-12-06) freezes the 2026-12-04 daily artifacts; epoch 2
 (`docs/forward-lock-2026-11-14.json`) closed after the 2026-12-01 database loss
 and epoch 1 (`docs/forward-lock.json`) is closed. The pre-registered primary is:
 
 | Role | Version | Family | Artifact |
 |---|---|---|---|
-| Primary | `nowcast-15-2026-11-12-gfs_seamless-lead1` | `metar_nowcast_empirical_residual` | `docs/forward-lock-2026-12-06.json` |
-| Secondary | `ensemble-equal-weight-refresh-2026-11-12-lead1/2` | equal-weight ensemble | lock |
+| Primary | `nowcast-15-2026-12-04-gfs_seamless-lead1` | `metar_nowcast_empirical_residual` | `docs/forward-lock-2026-12-06.json` |
+| Secondary | `ensemble-equal-weight-refresh-2026-12-04-lead1/2` | equal-weight ensemble | lock |
 
 Evaluation rules:
 

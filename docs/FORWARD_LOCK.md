@@ -11,17 +11,18 @@ settled label exists for targets on or after its `forward_start`.
   the one with the highest `as_of`, tie-break by `run_id`
 - **Primary metric:** nowcast@15; the ensemble refresh is secondary/diagnostic.
 - **Manifest:** `docs/forward-lock-2026-12-06.json`
-- **SHA-256 of the manifest:** `be43c9f72341e57cdc5ec13f9a31d55d49df31b19f16f14d8d7418bec17d2070`
-- **Registered:** 2026-12-05T21:28:14Z, before any 2026-12-06 outcome existed
+- **SHA-256 of the manifest:** `4cf8bf5e514e0e2891d9aa6158b26a05e6d51c98ecd21e0309b9684dcadc4284`
+- **Registered:** 2026-12-05T21:48:21Z, before any 2026-12-06 outcome existed
   (`forward_epoch.py` refuses a start with settled labels; labels stopped at 2026-12-04).
 
 | Role | Version | Data cutoff | Artifact SHA |
 |---|---|---|---|
-| primary | `nowcast-15-2026-11-12-gfs_seamless-lead1` | 2026-11-12 | `72a39821cc11…` |
-| secondary | `ensemble-equal-weight-refresh-2026-11-12-lead1` | 2026-11-12 | `1f96fb8a9244…` |
-| secondary | `ensemble-equal-weight-refresh-2026-11-12-lead2` | 2026-11-12 | `460a74a88d95…` |
+| primary | `nowcast-15-2026-12-04-gfs_seamless-lead1` | 2026-12-04 | `34d523125035…` |
+| secondary | `ensemble-equal-weight-refresh-2026-12-04-lead1` | 2026-12-04 | `b2cb4a4b8ef8…` |
+| secondary | `ensemble-equal-weight-refresh-2026-12-04-lead2` | 2026-12-04 | `9e5297b89f91…` |
 
-The models and artifact SHAs are the epoch-2 set unchanged; only the start moves.
+Epoch 3 freezes the models in current daily use (cutoff 2026-12-04, same
+families and nowcast@15 rule as epoch 2), not the 24-day-old epoch-2 artifacts.
 Epoch 2 lost its 2026-11-14→2026-12-01 predictions when the Postgres volume was
 recreated on 2026-12-01 (no backup existed), so `forward_audit` reported 180
 `MISSING_PAIR` rows it could never recover. Those targets are not regenerated:
@@ -63,9 +64,9 @@ treat the headline Brier as market edge.
 ```bash
 .venv/bin/python scripts/forward_epoch.py \
   --start 2026-12-06 \
-  --primary-version nowcast-15-2026-11-12-gfs_seamless-lead1 \
-  --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead1 \
-  --secondary-version ensemble-equal-weight-refresh-2026-11-12-lead2
+  --primary-version nowcast-15-2026-12-04-gfs_seamless-lead1 \
+  --secondary-version ensemble-equal-weight-refresh-2026-12-04-lead1 \
+  --secondary-version ensemble-equal-weight-refresh-2026-12-04-lead2
 .venv/bin/python scripts/evaluate_predictions.py \
   --forward-only --forward-lock docs/forward-lock-2026-12-06.json --aggregate
 ```
