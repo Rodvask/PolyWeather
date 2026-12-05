@@ -127,6 +127,9 @@ def main() -> int:
     if args.start is None:
         raw_start = lock.get("forward_start")
         args.start = _date(str(raw_start)) if raw_start else FORWARD_TEST_START
+        # A freshly registered epoch may start tomorrow: audit its empty first
+        # day instead of failing every run until the UTC date catches up.
+        args.end = max(args.end, args.start)
     if args.start < FORWARD_TEST_START:
         parser.error(f"--start must be >= {FORWARD_TEST_START.isoformat()}")
     if args.end < args.start:
