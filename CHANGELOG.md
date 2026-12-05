@@ -88,6 +88,11 @@ changes the forward lock.
 
 ### Changed
 
+- The systemd `polyweather-backup.timer` is the only backup producer. The
+  compose `backup` loop moved behind the `loop-backup` profile, so `up -d` no
+  longer starts a second producer that duplicated dumps and raced on
+  `data_health.db_backup`. Docker hosts enable the timer alone with
+  `systemctl --user enable --now polyweather-backup.timer`.
 - Compose no longer falls back to a built-in Postgres password. `POSTGRES_PASSWORD`
   is required in `.env`; `docker compose` fails with a clear error when it is missing.
   The app `DATABASE_URL` is built from `POSTGRES_*` unless `DOCKER_DATABASE_URL` is set.

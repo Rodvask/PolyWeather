@@ -49,25 +49,36 @@ docker compose --env-file .env -f docker/compose.yaml down -v
 
 The app uses `DOCKER_DATABASE_URL` when set; otherwise Compose builds it from `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`. `POSTGRES_PASSWORD` has no built-in default: Compose fails until it is set in `.env`. `.env.example` ships the development value `polyweather`; change it before exposing a host. The host/systemd value `DATABASE_URL` is ignored by Compose. Postgres is published only on `127.0.0.1:5433` for local tools. Compose keeps data in the `polyweather_pg`, `polyweather_artifacts` and `polyweather_runtime` volumes (Docker prefixes them with the Compose project name).
 
-Backups run in the `backup` service (`docker/backup.sh`): a daily `pg_dump -Fc`
-plus an artifacts tarball, written to `BACKUP_HOST_DIR` (default
-`/var/backups/polyweather`, outside the Compose volumes so `down -v` keeps them).
-`BACKUP_KEEP` (default 7) dumps are kept. Each run writes `data_health.db_backup`;
-the healthcheck pages when the last good dump is older than 26 h or the last run failed.
+Backups use the `backup` service image (`docker/backup.sh`): a daily `pg_dump -Fc`
+plus an artifacts tarball, written to `BACKUP_HOST_DIR` (a host bind mount outside
+the Compose volumes, so `down -v` keeps them). `BACKUP_KEEP` (default 7) dumps are
+kept. Each run writes `data_health.db_backup`; the healthcheck pages when the last
+good dump is older than 26 h or the last run failed.
 
-Create the directory once, owned by the uid the backup container runs as (10001, the app user that owns the artifacts):
+The single backup producer is `polyweather-backup.timer` (see the systemd section
+below); enable it even when the rest of the stack runs in Docker. The service has
+the `loop-backup` profile, so `up -d` does not start it. Its in-container loop
+(daily at `BACKUP_HOUR_UTC`, default 3) is only for hosts without user systemd:
+start it with `--profile loop-backup` and keep the timer disabled. Running both
+writes duplicate dumps and races on `data_health.db_backup`.
+
+For the loop profile, create the default directory once, owned by the uid the
+container runs as (10001, the app user that owns the artifacts):
 
 ```bash
 sudo install -d -o 10001 -g 10001 -m 0750 /var/backups/polyweather
 ```
 
-Verify the newest dump restores into a scratch database (production is untouched):
+Verify the newest timer dump restores into a scratch database (production is
+untouched). Point the run at the timer's directory and uid:
 
 ```bash
-docker compose --env-file .env -f docker/compose.yaml run --rm backup --verify
+BACKUP_HOST_DIR=$HOME/.local/share/polyweather/backups BACKUP_UID=$(id -u) BACKUP_GID=$(id -g) \
+  docker compose --env-file .env -f docker/compose.yaml run --rm backup --verify
 ```
 
-Restore a dump into the live database (destructive; stop `app` first):
+Restore a dump into the live database (destructive; stop `app` first; use the same
+`BACKUP_HOST_DIR`/`BACKUP_UID`/`BACKUP_GID` as above):
 
 ```bash
 docker compose --env-file .env -f docker/compose.yaml stop app
@@ -104,7 +115,7 @@ journalctl --user -u polyweather-health.service -n 50
 
 `make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`; `make verify-units` renders the units to a temporary XDG root and runs `systemd-analyze --user verify` without enabling anything. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
 
-`polyweather-backup.timer` runs `docker compose run --rm backup --once` daily at 03:10 UTC (`Persistent=true` catches up a missed run). It writes to `~/.local/share/polyweather/backups` as the invoking user, so no sudo is needed, and reads `artifacts/` from the project directory because the systemd runtime does not use the compose artifacts volume.
+`polyweather-backup.timer` runs `docker compose run --rm backup --once` daily at 03:10 UTC (`Persistent=true` catches up a missed run). It is the only backup producer: the compose `backup` loop stays behind the `loop-backup` profile. With the Docker runtime, enable just the timer: `systemctl --user enable --now polyweather-backup.timer`. It writes to `~/.local/share/polyweather/backups` as the invoking user, so no sudo is needed, and reads `artifacts/` from the project directory because the systemd runtime does not use the compose artifacts volume.
 
 ### Epsilon-floored challenger track (enabled)
 

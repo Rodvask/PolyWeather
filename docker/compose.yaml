@@ -62,8 +62,12 @@ services:
       start_period: 5m
 
   # Daily pg_dump + artifacts tarball; see docker/backup.sh. The host bind
-  # mount survives `down -v`, unlike the Compose named volumes.
+  # mount survives `down -v`, unlike the Compose named volumes. The default
+  # producer is the systemd timer (deploy/systemd/polyweather-backup.timer),
+  # which uses `run --rm backup --once`; the in-container loop starts only
+  # with `--profile loop-backup`, on hosts without user systemd. Never run both.
   backup:
+    profiles: ["loop-backup"]
     image: postgres:16-alpine
     container_name: polyweather-backup
     entrypoint: ["sh", "/backup.sh"]
