@@ -63,6 +63,8 @@ def main() -> int:
         parser.error(str(exc))
     if args.start is None:
         args.start = lock_start
+        # A new epoch may start tomorrow; report its empty first day.
+        args.end = max(args.end, args.start)
     if args.start < FORWARD_TEST_START:
         parser.error(
             f"--start must be >= blind split {FORWARD_TEST_START.isoformat()}"
