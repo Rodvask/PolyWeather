@@ -61,6 +61,39 @@ services:
       retries: 3
       start_period: 5m
 
+  # Daily pg_dump + artifacts tarball; see docker/backup.sh. The host bind
+  # mount survives `down -v`, unlike the Compose named volumes.
+  backup:
+    image: postgres:16-alpine
+    container_name: polyweather-backup
+    entrypoint: ["sh", "/backup.sh"]
+    # Same uid as the app: it owns the artifacts (mode 600 reports) and writes
+    # the backups. A different uid cannot read the shadow/ reports.
+    user: "10001:10001"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-polyweather}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-polyweather}
+      PGDATABASE: ${POSTGRES_DB:-polyweather}
+      BACKUP_DIR: /backups
+      ARTIFACTS_DIR: /artifacts
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-3}
+      TZ: UTC
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ${BACKUP_HOST_DIR:-/var/backups/polyweather}:/backups
+      - polyweather_artifacts:/artifacts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
   web:
     image: caddy:2.10-alpine
     container_name: polyweather-web

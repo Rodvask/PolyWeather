@@ -68,6 +68,7 @@ DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
     "labels_iem": HealthThreshold(172_800, "warning", "daily labels"),
     "shadow_scheduler": HealthThreshold(93_600, "critical", "shadow scheduler"),
     "nowcast_scheduler": HealthThreshold(93_600, "critical", "nowcast scheduler"),
+    "db_backup": HealthThreshold(93_600, "critical", "daily database backup"),
     "forward_audit": HealthThreshold(
         7_200,
         "warning",

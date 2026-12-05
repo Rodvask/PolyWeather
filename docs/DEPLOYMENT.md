@@ -49,11 +49,30 @@ docker compose --env-file .env -f docker/compose.yaml down -v
 
 The app uses `DOCKER_DATABASE_URL`; the host/systemd value `DATABASE_URL` is ignored by Compose. The default database credentials are `polyweather`/`polyweather`; change `POSTGRES_PASSWORD` and `DOCKER_DATABASE_URL` together. Postgres is published only on `127.0.0.1:5433` for local tools. Compose keeps data in the `polyweather_pg`, `polyweather_artifacts` and `polyweather_runtime` volumes (Docker prefixes them with the Compose project name).
 
-Backup the database with:
+Backups run in the `backup` service (`docker/backup.sh`): a daily `pg_dump -Fc`
+plus an artifacts tarball, written to `BACKUP_HOST_DIR` (default
+`/var/backups/polyweather`, outside the Compose volumes so `down -v` keeps them).
+`BACKUP_KEEP` (default 7) dumps are kept. Each run writes `data_health.db_backup`;
+the healthcheck pages when the last good dump is older than 26 h or the last run failed.
+
+Create the directory once, owned by the uid the backup container runs as (10001, the app user that owns the artifacts):
 
 ```bash
-docker compose --env-file .env -f docker/compose.yaml exec -T db \
-  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > polyweather.sql
+sudo install -d -o 10001 -g 10001 -m 0750 /var/backups/polyweather
+```
+
+Verify the newest dump restores into a scratch database (production is untouched):
+
+```bash
+docker compose --env-file .env -f docker/compose.yaml run --rm backup --verify
+```
+
+Restore a dump into the live database (destructive; stop `app` first):
+
+```bash
+docker compose --env-file .env -f docker/compose.yaml stop app
+docker compose --env-file .env -f docker/compose.yaml run --rm --entrypoint pg_restore backup \
+  -d polyweather --clean --if-exists --no-owner /backups/polyweather-<stamp>.dump
 ```
 
 Unlike systemd timers, the in-container scheduler does not replay missed jobs after downtime. The scripts are idempotent and the label/score jobs run several times per day; a missed one-shot waits for its next window. Use user systemd below if exact `Persistent=true` catch-up is required.

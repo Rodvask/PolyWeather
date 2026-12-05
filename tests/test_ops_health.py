@@ -174,6 +174,19 @@ def test_each_pruned_table_has_its_own_threshold() -> None:
     ]
 
 
+def test_db_backup_pages_when_stale_or_failed() -> None:
+    threshold = DEFAULT_THRESHOLDS["db_backup"]
+    assert threshold.optional is False
+    fresh = [HealthRow("db_backup", "ok", NOW - timedelta(hours=1))]
+    assert evaluate_health(fresh, now=NOW, required={"db_backup"}) == []
+    stale = [HealthRow("db_backup", "ok", NOW - timedelta(hours=27))]
+    issues = evaluate_health(stale, now=NOW, required={"db_backup"})
+    assert [issue.severity for issue in issues] == ["critical"]
+    failed = [HealthRow("db_backup", "error", NOW - timedelta(hours=1))]
+    issues = evaluate_health(failed, now=NOW, required={"db_backup"})
+    assert [issue.severity for issue in issues] == ["critical"]
+
+
 def test_pruned_tables_match_every_record_prune_health_caller() -> None:
     """Every table with a scheduled prune run has a health source, and no phantom."""
     from scripts import prune_quote_ticks, prune_wss_book_updates
