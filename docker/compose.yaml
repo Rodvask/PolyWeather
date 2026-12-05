@@ -4,7 +4,7 @@ services:
     container_name: polyweather-db
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-polyweather}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-polyweather}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-polyweather}
     ports:
       # Local tools/systemd use 5433; do not expose the database publicly.
@@ -30,7 +30,7 @@ services:
     environment:
       # The app always talks to the compose database unless DOCKER_DATABASE_URL
       # explicitly points at an external Postgres.
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://polyweather:polyweather@db:5432/polyweather}
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-polyweather}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-polyweather}}
       ARTIFACTS_DIR: /app/artifacts
       TZ: UTC
       PYTHONUNBUFFERED: "1"
@@ -74,7 +74,7 @@ services:
       PGHOST: db
       PGPORT: "5432"
       PGUSER: ${POSTGRES_USER:-polyweather}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-polyweather}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       PGDATABASE: ${POSTGRES_DB:-polyweather}
       BACKUP_DIR: /backups
       ARTIFACTS_DIR: /artifacts

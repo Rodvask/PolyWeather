@@ -88,6 +88,10 @@ changes the forward lock.
 
 ### Changed
 
+- Compose no longer falls back to a built-in Postgres password. `POSTGRES_PASSWORD`
+  is required in `.env`; `docker compose` fails with a clear error when it is missing.
+  The app `DATABASE_URL` is built from `POSTGRES_*` unless `DOCKER_DATABASE_URL` is set.
+  Deployments must add `POSTGRES_PASSWORD` to `.env` before `make up`.
 - Dropped the redundant descending `(token_id, observed_at DESC)` indexes on
   `quote_ticks` and `wss_book_updates` (migration `0029`). The unique
   token/time keys cover the same ordered scans, and removing the duplicates

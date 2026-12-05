@@ -47,7 +47,7 @@ docker compose --env-file .env -f docker/compose.yaml down
 docker compose --env-file .env -f docker/compose.yaml down -v
 ```
 
-The app uses `DOCKER_DATABASE_URL`; the host/systemd value `DATABASE_URL` is ignored by Compose. The default database credentials are `polyweather`/`polyweather`; change `POSTGRES_PASSWORD` and `DOCKER_DATABASE_URL` together. Postgres is published only on `127.0.0.1:5433` for local tools. Compose keeps data in the `polyweather_pg`, `polyweather_artifacts` and `polyweather_runtime` volumes (Docker prefixes them with the Compose project name).
+The app uses `DOCKER_DATABASE_URL` when set; otherwise Compose builds it from `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`. `POSTGRES_PASSWORD` has no built-in default: Compose fails until it is set in `.env`. `.env.example` ships the development value `polyweather`; change it before exposing a host. The host/systemd value `DATABASE_URL` is ignored by Compose. Postgres is published only on `127.0.0.1:5433` for local tools. Compose keeps data in the `polyweather_pg`, `polyweather_artifacts` and `polyweather_runtime` volumes (Docker prefixes them with the Compose project name).
 
 Backups run in the `backup` service (`docker/backup.sh`): a daily `pg_dump -Fc`
 plus an artifacts tarball, written to `BACKUP_HOST_DIR` (default
