@@ -226,6 +226,7 @@ make drift ARGS='--start 2026-09-01 --end 2026-11-09'
   --icao KLAX --timezone America/Los_Angeles --unit F --kind highest
 ```
 
-The local DB listens on `127.0.0.1:5433` (`polyweather/polyweather`);
-`scripts/collect.py` uses `DATABASE_URL` or that DSN by default. Storage
+The local DB listens on `127.0.0.1:5433` (user `polyweather`, password from
+`POSTGRES_PASSWORD` in `.env`); scripts read `DATABASE_URL` and fall back to a
+password-less DSN, so set `DATABASE_URL` (or `PGPASSWORD`). Storage
 integration tests run only when `TEST_DATABASE_URL` is defined.

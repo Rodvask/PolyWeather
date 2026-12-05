@@ -41,7 +41,7 @@ set -a
 . ./.env
 set +a
 
-export DATABASE_URL="${DATABASE_URL:-postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather}"
+export DATABASE_URL="${DATABASE_URL:-postgresql://polyweather@127.0.0.1:5433/polyweather}"
 
 if [[ "$SKIP_DEPS" -eq 0 ]]; then
   if command -v uv >/dev/null 2>&1; then

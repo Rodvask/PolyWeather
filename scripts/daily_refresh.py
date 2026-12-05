@@ -64,7 +64,7 @@ DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-12-06.json"
 MODELS = ("gfs_seamless", "ecmwf_ifs025", "icon_seamless")
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 DEFAULT_MIN_SAMPLES = 60
 

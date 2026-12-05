@@ -33,7 +33,7 @@ from polyweather.storage.retention import (
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 LOCK_NAME = "wss_book_updates"
 _AGE_SQL = """

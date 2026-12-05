@@ -24,7 +24,7 @@ from polyweather.execution.relative_value import pair_capacity, relative_value_e
 from polyweather.models.evaluation import station_decision_cutoff
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather"
+DEFAULT_DSN = "postgresql://polyweather@127.0.0.1:5433/polyweather"
 
 
 @dataclass(frozen=True, slots=True)

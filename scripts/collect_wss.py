@@ -83,7 +83,7 @@ from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 SHORTLIST_TIMEZONES = {
     station.slug_city: ZoneInfo(station.timezone) for station in initial_stations()

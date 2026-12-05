@@ -42,7 +42,7 @@ from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 DEFAULT_LOCK = Path("docs/forward-lock-2026-12-06.json")
 CAPACITY_MAX_SHARES = 1_000_000_000_000.0

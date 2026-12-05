@@ -25,7 +25,7 @@ import psycopg
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 LOCK_NAME = "polyweather-collector"
 

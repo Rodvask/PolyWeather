@@ -121,7 +121,7 @@ from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 SHORTLIST = ("los-angeles", "houston", "denver", "seattle", "miami")
 MAX_MARKET_SUM = Decimal("1.20")

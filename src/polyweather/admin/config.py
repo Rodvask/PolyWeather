@@ -6,7 +6,7 @@ import hashlib
 import os
 from dataclasses import dataclass
 
-DEFAULT_DSN = "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather"
+DEFAULT_DSN = "postgresql://polyweather@127.0.0.1:5433/polyweather"
 
 
 class AdminConfigError(ValueError):

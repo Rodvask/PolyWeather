@@ -24,7 +24,7 @@ from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 DEFAULT_STATIONS = "KNYC,KMDW,KSFO,KMIA,KLAX"
 PARSER_VERSION = "cli-v1"

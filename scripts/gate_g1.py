@@ -62,7 +62,7 @@ from scripts.leakage_audit import scan_persisted_runs  # noqa: E402
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 CITIES = {"los-angeles", "houston", "denver", "seattle", "miami"}
 LABEL_START = date(2026, 10, 4)

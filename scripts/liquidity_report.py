@@ -24,7 +24,7 @@ from polyweather.domain.stations import all_stations
 from polyweather.models.evaluation import station_decision_cutoff
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather"
+DEFAULT_DSN = "postgresql://polyweather@127.0.0.1:5433/polyweather"
 
 BookRow = tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]
 

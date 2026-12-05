@@ -30,7 +30,7 @@ The integration tests under `tests/test_storage.py` use `TEST_DATABASE_URL` when
 it is set and are skipped otherwise. For a full local run:
 
 ```bash
-TEST_DATABASE_URL=postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather_test \
+TEST_DATABASE_URL=postgresql://polyweather:<password>@127.0.0.1:5433/polyweather_test \
   make test
 ```
 

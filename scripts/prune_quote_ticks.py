@@ -35,7 +35,7 @@ from polyweather.storage.retention import (
 
 DEFAULT_DSN = os.getenv(
     "DATABASE_URL",
-    "postgresql://polyweather:polyweather@127.0.0.1:5433/polyweather",
+    "postgresql://polyweather@127.0.0.1:5433/polyweather",
 )
 MIN_KEEP_DAYS = 8
 LOCK_NAME = "quote_ticks"
