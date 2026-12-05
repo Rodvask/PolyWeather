@@ -1,0 +1,24 @@
+[Unit]
+PartOf=polyweather.target
+Description=Daily PolyWeather Postgres and artifacts backup
+Documentation=file://@PROJECT_DIR@/README.md
+OnFailure=polyweather-alert@%N.service
+After=network-online.target polyweather-db.service
+Wants=network-online.target polyweather-db.service
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=@PROJECT_DIR@
+EnvironmentFile=-@PROJECT_DIR@/.env
+# The backup runs as the invoking user, so the dumps and tarballs are owned by
+# it and need no sudo. Artifacts come from the project directory, not the
+# compose volume, because the systemd runtime writes them there.
+Environment=BACKUP_UID=%U
+Environment=BACKUP_GID=%G
+Environment=BACKUP_HOST_DIR=%h/.local/share/polyweather/backups
+Environment=BACKUP_ARTIFACTS_SOURCE=@PROJECT_DIR@/artifacts
+ExecStartPre=/bin/mkdir -p %h/.local/share/polyweather/backups
+ExecStart=/usr/bin/env docker compose -f @PROJECT_DIR@/docker/compose.yaml run --rm -T --no-deps backup --once
+TimeoutStartSec=1h

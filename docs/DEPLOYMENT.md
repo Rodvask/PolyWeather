@@ -104,6 +104,8 @@ journalctl --user -u polyweather-health.service -n 50
 
 `make status` prints the target state, active timers and the freshness report; `make stop` and `make restart` apply to all units through `PartOf=polyweather.target`; `make verify-units` renders the units to a temporary XDG root and runs `systemd-analyze --user verify` without enabling anything. The target automates collection, forecasts, labels, daily model refresh/shadow fills, settlement, forward scoring/audit, drift, challenger evaluation and health alerts. Champion promotion/rollback and any live execution remain explicit, human-gated commands; they are not enabled by the target.
 
+`polyweather-backup.timer` runs `docker compose run --rm backup --once` daily at 03:10 UTC (`Persistent=true` catches up a missed run). It writes to `~/.local/share/polyweather/backups` as the invoking user, so no sudo is needed, and reads `artifacts/` from the project directory because the systemd runtime does not use the compose artifacts volume.
+
 ### Epsilon-floored challenger track (enabled)
 
 `scripts/nowcast_intraday.py --challenger-floor 0.001` is the only switch for

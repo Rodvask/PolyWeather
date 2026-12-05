@@ -67,9 +67,9 @@ services:
     image: postgres:16-alpine
     container_name: polyweather-backup
     entrypoint: ["sh", "/backup.sh"]
-    # Same uid as the app: it owns the artifacts (mode 600 reports) and writes
-    # the backups. A different uid cannot read the shadow/ reports.
-    user: "10001:10001"
+    # Defaults to the app uid: it owns the artifacts (mode 600 reports). The
+    # systemd producer passes the invoking user's uid instead.
+    user: "${BACKUP_UID:-10001}:${BACKUP_GID:-10001}"
     environment:
       PGHOST: db
       PGPORT: "5432"
@@ -84,7 +84,7 @@ services:
     volumes:
       - ./backup.sh:/backup.sh:ro
       - ${BACKUP_HOST_DIR:-/var/backups/polyweather}:/backups
-      - polyweather_artifacts:/artifacts:ro
+      - ${BACKUP_ARTIFACTS_SOURCE:-polyweather_artifacts}:/artifacts:ro
     depends_on:
       db:
         condition: service_healthy

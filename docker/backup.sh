@@ -64,6 +64,13 @@ backup_once() {
     dump="$BACKUP_DIR/polyweather-$stamp.dump"
     tarball="$BACKUP_DIR/artifacts-$stamp.tar.gz"
     started=$(date -u +%s)
+    # An empty source is a failed backup: a missing volume or wrong bind mount
+    # must not yield a snapshot that looks complete.
+    if [ -z "$(find "$ARTIFACTS_DIR" -type f -print -quit 2>/dev/null)" ]; then
+        echo "backup: no artifact files under $ARTIFACTS_DIR" >&2
+        record_health error
+        return 1
+    fi
     # Work under .partial names: rotation and restores only ever see complete,
     # listable dumps.
     if ! pg_dump -Fc -f "$dump.partial"; then
@@ -79,15 +86,13 @@ backup_once() {
         return 1
     fi
     mv -- "$dump.partial" "$dump"
-    if [ -d "$ARTIFACTS_DIR" ]; then
-        if ! tar -czf "$tarball.partial" -C "$ARTIFACTS_DIR" .; then
-            rm -f -- "$tarball.partial"
-            echo "backup: artifacts tar failed" >&2
-            record_health error
-            return 1
-        fi
-        mv -- "$tarball.partial" "$tarball"
+    if ! tar -czf "$tarball.partial" -C "$ARTIFACTS_DIR" .; then
+        rm -f -- "$tarball.partial"
+        echo "backup: artifacts tar failed" >&2
+        record_health error
+        return 1
     fi
+    mv -- "$tarball.partial" "$tarball"
     rotate polyweather .dump
     rotate artifacts .tar.gz
     record_health ok

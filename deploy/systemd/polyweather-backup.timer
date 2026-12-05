@@ -1,0 +1,12 @@
+[Unit]
+PartOf=polyweather.target
+Description=Run the PolyWeather database and artifacts backup daily
+
+[Timer]
+OnCalendar=*-*-* 03:10:00 UTC
+AccuracySec=5min
+Persistent=true
+Unit=polyweather-backup.service
+
+[Install]
+WantedBy=timers.target

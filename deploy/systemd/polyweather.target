@@ -16,7 +16,8 @@ Wants=network-online.target \
       polyweather-health.timer \
       polyweather-labels.timer \
       polyweather-prices.timer \
-      polyweather-prune.timer
+      polyweather-prune.timer \
+      polyweather-backup.timer
 After=network-online.target
 
 [Install]
