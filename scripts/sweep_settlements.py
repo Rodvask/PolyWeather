@@ -16,8 +16,6 @@ import datetime as dt
 from collections import Counter
 from decimal import Decimal
 
-import httpx
-
 from polyweather.data.gamma import GammaClient
 from polyweather.data.metar import MetarClient, observations_for_date
 from polyweather.domain.brackets import bracket_contains, parse_bracket_label
@@ -40,18 +38,6 @@ CITIES = (
     ("KMIA", "miami", "America/New_York"),
 )
 KINDS = (("highest", SettlementStatistic.HIGHEST), ("lowest", SettlementStatistic.LOWEST))
-
-
-async def _fetch_with_retry(metar: MetarClient, url: str) -> tuple[str, ...]:
-    delays = (1.0, 2.0, 4.0)
-    for attempt in range(len(delays) + 1):
-        try:
-            return await metar.fetch_from_url(url)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 429 or attempt == len(delays):
-                raise
-            await asyncio.sleep(delays[attempt])
-    raise AssertionError("unreachable")
 
 
 def _winner(event):
@@ -110,7 +96,7 @@ async def main() -> int:
                         if market_station != icao:
                             skipped["station_mismatch"] += 1
                         try:
-                            raw = await _fetch_with_retry(metar, market.resolution_source)
+                            raw = await metar.fetch_from_url(market.resolution_source)
                             observations = observations_for_date(
                                 raw,
                                 station_icao=market_station,

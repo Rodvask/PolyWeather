@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 import httpx
 
@@ -20,6 +22,9 @@ from polyweather.domain.settlement import (
     parse_metar,
     settlement_value,
 )
+
+# Transient AWC responses worth retrying: rate limit and gateway errors.
+RETRY_STATUSES = frozenset({429, 502, 503, 504})
 
 
 class MetarError(RuntimeError):
@@ -110,11 +115,15 @@ class MetarClient:
         *,
         timeout: float = 20.0,
         http: httpx.AsyncClient | None = None,
+        retries: int = 3,
+        retry_delay: float = 2.0,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._http = http
         self._owns_http = http is None
+        self._retries = retries
+        self._retry_delay = retry_delay
 
     async def __aenter__(self) -> MetarClient:
         if self._http is None:
@@ -131,6 +140,23 @@ class MetarClient:
             raise RuntimeError("MetarClient must be used as an async context manager")
         return self._http
 
+    async def _get(self, url: str, params: dict[str, Any] | None = None) -> httpx.Response:
+        """GET with linear backoff on transient AWC gateway/rate-limit errors."""
+        for attempt in range(self._retries + 1):
+            try:
+                response = await self._client().get(url, params=params)
+            except httpx.TransportError:
+                if attempt == self._retries:
+                    raise
+                await asyncio.sleep(self._retry_delay * (attempt + 1))
+                continue
+            if response.status_code in RETRY_STATUSES and attempt < self._retries:
+                await asyncio.sleep(self._retry_delay * (attempt + 1))
+                continue
+            response.raise_for_status()
+            return response
+        raise AssertionError("unreachable")
+
     async def fetch_raw(
         self,
         ids: str | Iterable[str],
@@ -140,7 +166,7 @@ class MetarClient:
     ) -> tuple[str, ...]:
         station_ids = ids if isinstance(ids, str) else ",".join(ids)
         when = date if date.tzinfo is not None else date.replace(tzinfo=UTC)
-        response = await self._client().get(
+        response = await self._get(
             "/api/data/metar",
             params={
                 "ids": station_ids,
@@ -149,7 +175,6 @@ class MetarClient:
                 "hours": hours,
             },
         )
-        response.raise_for_status()
         return _raw_lines(response.text)
 
     async def fetch_reports(
@@ -160,11 +185,10 @@ class MetarClient:
     ) -> tuple[MetarReport, ...]:
         """Fetch METAR/SPECI rows with observation timestamps from AWC JSON."""
         station_ids = ids if isinstance(ids, str) else ",".join(ids)
-        response = await self._client().get(
+        response = await self._get(
             "/api/data/metar",
             params={"ids": station_ids, "format": "json", "hours": hours},
         )
-        response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, list):
             raise MetarError(f"unexpected METAR payload: {type(payload).__name__}")
@@ -191,6 +215,5 @@ class MetarClient:
         return tuple(reports)
 
     async def fetch_from_url(self, url: str) -> tuple[str, ...]:
-        response = await self._client().get(url)
-        response.raise_for_status()
+        response = await self._get(url)
         return _raw_lines(response.text)

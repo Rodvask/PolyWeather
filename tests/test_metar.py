@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import httpx
+import pytest
 
 from polyweather.data.metar import MetarClient, observations_for_date, settle_from_raw
 from polyweather.domain.models import (
@@ -125,3 +126,55 @@ async def test_fetch_from_url_filters_empty_and_missing_lines() -> None:
     client = MetarClient(http=http)
     lines = await client.fetch_from_url("/api/data/metar?ids=KLGA")
     assert lines == ("METAR KLGA 092351Z 13/03 A2994",)
+
+
+async def test_fetch_from_url_retries_transient_gateway_errors() -> None:
+    statuses = iter((502, 504, 200))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status = next(statuses)
+        return httpx.Response(status, text="METAR KLGA 092351Z 13/03 A2994\n")
+
+    http = httpx.AsyncClient(
+        base_url="https://aviationweather.gov",
+        transport=httpx.MockTransport(handler),
+    )
+    client = MetarClient(http=http, retry_delay=0.0)
+    lines = await client.fetch_from_url("/api/data/metar?ids=KLGA")
+    assert lines == ("METAR KLGA 092351Z 13/03 A2994",)
+
+
+async def test_fetch_reports_raises_after_exhausting_retries() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(502)
+
+    http = httpx.AsyncClient(
+        base_url="https://aviationweather.gov",
+        transport=httpx.MockTransport(handler),
+    )
+    client = MetarClient(http=http, retries=2, retry_delay=0.0)
+    with pytest.raises(httpx.HTTPStatusError):
+        await client.fetch_reports("KLGA")
+    assert calls == 3
+
+
+async def test_fetch_reports_does_not_retry_client_errors() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(400)
+
+    http = httpx.AsyncClient(
+        base_url="https://aviationweather.gov",
+        transport=httpx.MockTransport(handler),
+    )
+    client = MetarClient(http=http, retry_delay=0.0)
+    with pytest.raises(httpx.HTTPStatusError):
+        await client.fetch_reports("KLGA")
+    assert calls == 1
