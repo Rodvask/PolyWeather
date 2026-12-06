@@ -206,9 +206,25 @@ def test_spa_serves_index_and_immutable_assets(
 def test_admin_database_url_overrides_pipeline_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ADMIN_ALLOW_ANONYMOUS", raising=False)
     monkeypatch.setenv("ADMIN_PASSWORD", "test-password")
+    monkeypatch.setenv("ADMIN_SECRET", "s" * 32)
     monkeypatch.setenv("DATABASE_URL", "postgresql://writer@db/polyweather")
     monkeypatch.setenv("ADMIN_DATABASE_URL", "postgresql://reader@db/polyweather")
     assert AdminConfig.from_env().dsn == "postgresql://reader@db/polyweather"
+
+
+@pytest.mark.parametrize("secret", [None, "too-short"])
+def test_password_mode_requires_a_strong_secret(
+    monkeypatch: pytest.MonkeyPatch,
+    secret: str | None,
+) -> None:
+    monkeypatch.delenv("ADMIN_ALLOW_ANONYMOUS", raising=False)
+    monkeypatch.setenv("ADMIN_PASSWORD", "test-password")
+    if secret is None:
+        monkeypatch.delenv("ADMIN_SECRET", raising=False)
+    else:
+        monkeypatch.setenv("ADMIN_SECRET", secret)
+    with pytest.raises(AdminConfigError, match="ADMIN_SECRET"):
+        AdminConfig.from_env()
 
 
 def test_readyz_reports_database(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:

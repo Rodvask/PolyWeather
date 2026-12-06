@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
+import secrets
 from dataclasses import dataclass
 
-DEFAULT_DSN = "postgresql://polyweather@127.0.0.1:5433/polyweather"
+from polyweather.storage import default_dsn
 
 
 class AdminConfigError(ValueError):
@@ -36,9 +36,16 @@ class AdminConfig:
     def from_env(cls) -> AdminConfig:
         password = os.getenv("ADMIN_PASSWORD") or None
         secret = os.getenv("ADMIN_SECRET") or ""
+        if password and len(secret) < 32:
+            # A secret derived from the password would let anyone who learns the
+            # password forge sessions forever, and rotating it would not help.
+            raise AdminConfigError(
+                "ADMIN_SECRET (32+ characters) is required with ADMIN_PASSWORD; "
+                "generate one with: openssl rand -hex 32",
+            )
         if not secret:
-            material = f"{password or 'anonymous'}:polyweather-admin"
-            secret = hashlib.sha256(material.encode("utf-8")).hexdigest()
+            # Anonymous loopback mode issues no login sessions.
+            secret = secrets.token_hex(32)
         allow_anonymous = _env_bool("ADMIN_ALLOW_ANONYMOUS")
         if not password and not allow_anonymous:
             raise AdminConfigError(
@@ -52,7 +59,7 @@ class AdminConfig:
         if port < 1 or port > 65535:
             raise AdminConfigError("ADMIN_PORT must be between 1 and 65535")
         return cls(
-            dsn=os.getenv("ADMIN_DATABASE_URL") or os.getenv("DATABASE_URL", DEFAULT_DSN),
+            dsn=os.getenv("ADMIN_DATABASE_URL") or default_dsn(),
             password=password,
             secret=secret,
             host=os.getenv("ADMIN_HOST", "127.0.0.1"),

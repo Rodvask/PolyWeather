@@ -64,7 +64,9 @@ applications, Astro for content, SvelteKit for lean interactive apps
 
 - Local: `make web` builds `web/admin/dist`; `make admin` serves it on
   `127.0.0.1:8080`. The process refuses to start without `ADMIN_PASSWORD` unless
-  `ADMIN_ALLOW_ANONYMOUS=1` is explicitly set on a loopback bind.
+  `ADMIN_ALLOW_ANONYMOUS=1` is explicitly set on a loopback bind. With a password,
+  `ADMIN_SECRET` (32+ characters, signs session cookies) is required; it is never
+  derived from the password. Rotate `ADMIN_SECRET` to invalidate every session.
 - Docker: the Node build stage emits the static assets into the runtime image; the
   app service runs `scripts/admin_server.py` under supervisord. The port is published
   only on host loopback (`127.0.0.1:8080`). Without a password the process logs why it
