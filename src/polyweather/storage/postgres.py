@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 from polyweather.data.clob import BookLevel, OrderBook, PricePoint
@@ -72,6 +73,42 @@ def _database_unit(value: object) -> Unit:
 
 def connect(dsn: str) -> psycopg.Connection:
     return psycopg.connect(dsn, autocommit=False)
+
+
+# Above this planner estimate an exact count(*) is a full scan of a large
+# append-only table; the display counts use the estimate instead.
+EXACT_COUNT_BELOW = 100_000
+
+
+def table_row_counts(conn: psycopg.Connection[Any], tables: Iterable[str]) -> dict[str, int]:
+    """Return display row counts: exact for small tables, planner estimate for large.
+
+    ``pg_class.reltuples`` is refreshed by autovacuum/ANALYZE and is -1 for a
+    table never analyzed, which falls back to an exact count.
+    """
+    names = list(tables)
+    with conn.cursor(row_factory=tuple_row) as cursor:
+        estimates = {
+            str(name): float(reltuples)
+            for name, reltuples in cursor.execute(
+                """
+                SELECT c.relname, c.reltuples
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = current_schema() AND c.relname = ANY(%s)
+                """,
+                (names,),
+            ).fetchall()
+        }
+        counts: dict[str, int] = {}
+        for table in names:
+            estimate = estimates.get(table, -1.0)
+            if estimate >= EXACT_COUNT_BELOW:
+                counts[table] = int(estimate)
+            else:
+                row = cursor.execute(f"SELECT count(*) FROM {table}").fetchone()
+                counts[table] = int(row[0]) if row else 0
+    return counts
 
 
 def apply_migrations(conn: psycopg.Connection) -> None:
@@ -1858,10 +1895,7 @@ class PostgresStore:
             "data_api_activity",
             "shadow_decisions",
         )
-        return {
-            table: int(self.conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
-            for table in tables
-        }
+        return table_row_counts(self.conn, tables)
 
     def latest_books(self, limit: int = 5) -> list[tuple[Any, ...]]:
         return list(

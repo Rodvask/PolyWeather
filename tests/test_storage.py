@@ -25,7 +25,8 @@ from polyweather.domain.models import (
 from polyweather.domain.predictions import BracketPrediction, ModelVersion, PredictionRun
 from polyweather.domain.shadow import ShadowDecision, ShadowSettlement
 from polyweather.storage import catalog_metadata_hash, payload_hash
-from polyweather.storage.postgres import PostgresStore, apply_migrations
+from polyweather.storage import postgres as postgres_module
+from polyweather.storage.postgres import PostgresStore, apply_migrations, table_row_counts
 
 TEST_DSN = os.getenv("TEST_DATABASE_URL")
 
@@ -990,3 +991,31 @@ def test_quote_window_keeps_latest_row_per_timestamp() -> None:
             ]
         finally:
             store.conn.rollback()
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
+def test_table_row_counts_uses_estimates_only_for_large_tables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert TEST_DSN is not None
+    big = f"rowcount_big_{uuid4().hex[:8]}"
+    small = f"rowcount_small_{uuid4().hex[:8]}"
+    with psycopg.connect(TEST_DSN) as conn:
+        try:
+            for name, rows in ((big, 50), (small, 3)):
+                conn.execute(sql.SQL("CREATE TABLE {} (n int)").format(sql.Identifier(name)))
+                conn.execute(
+                    sql.SQL("INSERT INTO {} SELECT generate_series(1, %s)").format(
+                        sql.Identifier(name),
+                    ),
+                    (rows,),
+                )
+            conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(big)))
+            # Rows added after ANALYZE are invisible to the estimate.
+            conn.execute(sql.SQL("INSERT INTO {} VALUES (0)").format(sql.Identifier(big)))
+            monkeypatch.setattr(postgres_module, "EXACT_COUNT_BELOW", 10)
+            counts = table_row_counts(conn, [big, small])
+            # The analyzed table reports its estimate; the never-analyzed one is exact.
+            assert counts == {big: 50, small: 3}
+        finally:
+            conn.rollback()

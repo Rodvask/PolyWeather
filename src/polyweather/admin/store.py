@@ -14,6 +14,7 @@ from polyweather.ops.health import (
     HealthRow,
     evaluate_health,
 )
+from polyweather.storage.postgres import table_row_counts
 
 CORE_TABLES = (
     "event_snapshots",
@@ -111,9 +112,7 @@ class AdminStore:
         return dict(row) if row is not None else None
 
     def counts(self) -> dict[str, int]:
-        columns = ", ".join(f"(SELECT count(*) FROM {table}) AS {table}" for table in CORE_TABLES)
-        row = self._one(f"SELECT {columns}")
-        return {name: int(row[name]) for name in CORE_TABLES} if row else {}
+        return table_row_counts(self.conn, CORE_TABLES)
 
     def health(self, now: datetime) -> dict[str, Any]:
         rows = self._rows(
