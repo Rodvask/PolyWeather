@@ -38,7 +38,7 @@ The app applies migrations, collects data, runs the paper scheduler and exposes
 the operations jobs. The first cycle takes a few minutes. Use
 `make docker-logs` to follow it and `make docker-down` to stop it.
 
-Set `ADMIN_PASSWORD` in `.env` to enable the read-only admin console. The Compose
+Set `ADMIN_PASSWORD` and a 32+ character `ADMIN_SECRET` (`openssl rand -hex 32`) in `.env` to enable the read-only admin console. The Compose
 stack terminates TLS with Caddy and serves it at
 <https://5-189-164-189.sslip.io>; the app itself binds only host loopback
 (`127.0.0.1:8080`). For a local, password-less instance, set

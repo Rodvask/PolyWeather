@@ -8,7 +8,7 @@ uv sync --extra dev
 .venv/bin/python -m pytest -q
 .venv/bin/python -m ruff check .
 docker compose --env-file .env -f docker/compose.yaml up -d
-# Read-only admin console (set ADMIN_PASSWORD in .env first):
+# Read-only admin console (set ADMIN_PASSWORD and ADMIN_SECRET in .env first):
 # Remote HTTPS via Caddy: https://5-189-164-189.sslip.io
 cd web/admin && npm ci && npm run build && cd ../..
 .venv/bin/python scripts/admin_server.py
