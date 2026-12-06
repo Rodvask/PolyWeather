@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
@@ -26,12 +25,10 @@ from polyweather.data.hko import HKO_DATA_TYPES, fetch_hko_daily
 from polyweather.domain.labels import SettlementLabel
 from polyweather.domain.models import SettlementSource, SettlementStatistic, Unit, Venue
 from polyweather.domain.stations import get_station
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 STATISTICS = {
     SettlementStatistic.HIGHEST: "CLMMAXT",
     SettlementStatistic.LOWEST: "CLMMINT",

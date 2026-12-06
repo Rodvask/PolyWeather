@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from collections import defaultdict
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
@@ -44,12 +43,10 @@ from polyweather.models.prediction_eval import (
     summarize_predictions,
     summarize_stations,
 )
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _fmt_value(value: float) -> str:

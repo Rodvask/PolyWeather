@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -16,12 +15,10 @@ from polyweather.data.previous import (
     valid_previous_forecasts,
 )
 from polyweather.domain.stations import initial_stations
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_MODELS = "gfs_seamless,ecmwf_ifs025,icon_seamless,ncep_nbm_conus"
 
 

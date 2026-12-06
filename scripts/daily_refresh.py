@@ -55,17 +55,14 @@ from polyweather.models.ensemble_artifacts import (
     load_ensemble_artifact,
 )
 from polyweather.models.evaluation import FORWARD_TEST_START
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / "models"
 DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-12-06.json"
 MODELS = ("gfs_seamless", "ecmwf_ifs025", "icon_seamless")
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_MIN_SAMPLES = 60
 
 

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
@@ -17,14 +16,12 @@ from polyweather.domain.models import (
 )
 from polyweather.domain.settlement import day_bounds_utc
 from polyweather.domain.stations import get_station, initial_stations
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
 COMPLETENESS_MARGIN = timedelta(hours=1)
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _expected_latest(now: datetime) -> date:

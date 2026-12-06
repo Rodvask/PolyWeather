@@ -13,19 +13,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 from polyweather.models.evaluation import FORWARD_TEST_START
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 SELECTION_RULE = "latest_as_of_per_model_target_lead_station_before_cutoff"
 
 

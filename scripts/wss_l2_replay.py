@@ -17,19 +17,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 from polyweather.domain.models import WssBookLevel
 from polyweather.ops.wss_book import MissingSnapshotError, replay
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _levels(raw: object) -> tuple[WssBookLevel, ...]:

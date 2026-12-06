@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from datetime import UTC, date, datetime
 
@@ -20,12 +19,10 @@ from polyweather.data.nws_cli import NWS_CLI_LOCATIONS, CliProduct, NwsCliClient
 from polyweather.domain.labels import SettlementLabel
 from polyweather.domain.models import SettlementSource, SettlementStatistic, Unit, Venue
 from polyweather.domain.stations import StationSpec, all_stations
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_STATIONS = "KNYC,KMDW,KSFO,KMIA,KLAX"
 PARSER_VERSION = "cli-v1"
 

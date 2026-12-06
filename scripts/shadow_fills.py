@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -46,13 +45,10 @@ from polyweather.models.drift_source import (
 )
 from polyweather.models.economics import PaperFill
 from polyweather.models.evaluation import station_decision_cutoff
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _select_event_winners(decisions: list[dict[str, object]]) -> int:

@@ -14,14 +14,12 @@ import subprocess
 import sys
 from datetime import UTC, date, datetime
 
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEALTH_SOURCE = "challenger_weekly"
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _scopes(dsn: str) -> list[tuple[str, int]]:

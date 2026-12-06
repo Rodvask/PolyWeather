@@ -19,7 +19,6 @@ paper P&L or a wall-clock settlement time.
 from __future__ import annotations
 
 import argparse
-import os
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from decimal import Decimal
@@ -33,12 +32,10 @@ from polyweather.domain.shadow import (
     shadow_pnl,
     valid_group_outcomes,
 )
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def main() -> int:

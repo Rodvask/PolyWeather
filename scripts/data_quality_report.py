@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -30,12 +29,10 @@ from zoneinfo import ZoneInfo
 from polyweather.data.gamma import GammaEvent, parse_gamma_event
 from polyweather.domain.catalog import EventCatalog, build_event_catalog
 from polyweather.domain.settlement import day_bounds_utc
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _parse_date(value: str) -> date:

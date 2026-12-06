@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from collections import defaultdict
 from datetime import date, timedelta
 from statistics import mean
@@ -17,12 +16,10 @@ from polyweather.models.baseline import (
     fit_residuals,
 )
 from polyweather.models.evaluation import local_ladder, outcome_label
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _evaluate(

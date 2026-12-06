@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -37,13 +36,10 @@ from polyweather.models.ensemble_artifacts import (
     load_ensemble_artifact,
 )
 from polyweather.models.nowcast import nowcast_anchor
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _lead_for(target: date, today: date, explicit: int | None) -> int | None:

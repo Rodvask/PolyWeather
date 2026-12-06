@@ -45,14 +45,11 @@ from polyweather.models.challenger_artifacts import (
     write_challenger_artifact,
 )
 from polyweather.models.evaluation import local_decision_cutoff
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_FORWARD_LOCK = ROOT / "docs" / "forward-lock-2026-12-06.json"
 ARTIFACT_DIR = ROOT / "artifacts" / "models"
 LOCK_NAME = "polyweather-nowcast-intraday"

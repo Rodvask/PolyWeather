@@ -18,7 +18,6 @@ the in-repo matcher.
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -29,12 +28,10 @@ from polyweather.execution.fill_engine import (
     run_l2_entry_backtest,
 )
 from polyweather.execution.replay import datetime_to_ns
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _parse_datetime(value: str) -> datetime:

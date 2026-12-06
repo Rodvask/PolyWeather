@@ -55,15 +55,13 @@ if str(ROOT) not in sys.path:
 from polyweather.data.gamma import GammaClient, GammaEvent, parse_gamma_event  # noqa: E402
 from polyweather.domain.stations import initial_stations  # noqa: E402
 from polyweather.ops.gaps import gaps, summary  # noqa: E402
+from polyweather.storage import default_dsn  # noqa: E402
 from polyweather.storage.postgres import PostgresStore  # noqa: E402
 from scripts.audit_settlement_alignment import settlement_alignment_counts  # noqa: E402
 from scripts.collect import _current_events, _select_events  # noqa: E402
 from scripts.leakage_audit import scan_persisted_runs  # noqa: E402
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 CITIES = {"los-angeles", "houston", "denver", "seattle", "miami"}
 LABEL_START = date(2026, 10, 4)
 LABEL_END = date(2026, 11, 8)

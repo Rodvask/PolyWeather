@@ -13,18 +13,15 @@ the first quote at/after ``--entry-at`` (or the first quote in the window).
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import UTC, datetime
 from decimal import Decimal
 
 from polyweather.execution.fill_engine import run_entry_backtest
 from polyweather.execution.replay import datetime_to_ns, quotes_from_ticks
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _parse_datetime(value: str) -> datetime:

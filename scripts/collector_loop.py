@@ -22,11 +22,10 @@ from pathlib import Path
 
 import psycopg
 
+from polyweather.storage import default_dsn
+
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 LOCK_NAME = "polyweather-collector"
 
 log = logging.getLogger("collector_loop")

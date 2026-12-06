@@ -16,18 +16,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import re
 from collections import Counter, defaultdict
 from typing import Any
 
 from polyweather.data.data_api import DataApiActivity, DataApiClient, DataApiTrade
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 CONDITION_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 BATCH_SIZE = 2_000
 

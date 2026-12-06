@@ -29,13 +29,11 @@ import psycopg
 
 from polyweather.ops.scheduler import missed_daily_run, next_daily_run, parse_daily_time
 from polyweather.ops.shadow_report import shadow_report_path
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 LOCK_NAME = "polyweather-shadow-daily"
 HEALTH_SOURCE = "shadow_scheduler"
 

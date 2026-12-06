@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from bisect import bisect_right
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import groupby
@@ -40,12 +39,10 @@ from polyweather.ops.execution_style import (
     summarize_execution,
     taker_entry,
 )
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _date(value: str) -> date:

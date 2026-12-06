@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import re
 from pathlib import Path
 
@@ -16,13 +15,10 @@ from polyweather.models.ensemble_artifacts import (
     ComponentArtifact,
     write_ensemble_artifact,
 )
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 VERSION_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 

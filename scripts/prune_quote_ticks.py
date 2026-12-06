@@ -21,10 +21,10 @@ Example:
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 from polyweather.storage.retention import (
     prune_lock,
@@ -33,10 +33,7 @@ from polyweather.storage.retention import (
     skipped_result,
 )
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 MIN_KEEP_DAYS = 8
 LOCK_NAME = "quote_ticks"
 _AGE_SQL = """

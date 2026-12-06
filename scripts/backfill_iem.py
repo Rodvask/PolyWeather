@@ -13,18 +13,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 
 from polyweather.data.iem import IemAsosClient
 from polyweather.domain.stations import initial_stations
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _recent_bounds(today: date, recent_days: int) -> tuple[date, date]:

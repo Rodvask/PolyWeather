@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from decimal import ROUND_FLOOR, Decimal
@@ -38,12 +37,10 @@ from polyweather.data.clob import OrderBook
 from polyweather.models.economics import PaperFill, paper_fill_asks
 from polyweather.models.evaluation import station_decision_cutoff
 from polyweather.models.prediction_eval import select_latest_runs
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_LOCK = Path("docs/forward-lock-2026-12-06.json")
 CAPACITY_MAX_SHARES = 1_000_000_000_000.0
 STATUS_ORDER = (

@@ -14,13 +14,11 @@ from zoneinfo import ZoneInfo
 
 from polyweather.domain.settlement import day_bounds_utc
 from polyweather.domain.stations import initial_stations
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_LOCK = ROOT / "docs" / "forward-lock-2026-12-06.json"
 DEFAULT_REPORT = ROOT / "artifacts" / "forward" / "latest.json"
 CONFIRMATION_WINDOW = timedelta(hours=2)

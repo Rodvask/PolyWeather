@@ -15,7 +15,6 @@ a proxy: the archive does not contain the original dissemination timestamp.
 from __future__ import annotations
 
 import argparse
-import os
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,12 +35,10 @@ from polyweather.models.baseline import (
 )
 from polyweather.models.evaluation import local_ladder, outcome_label
 from polyweather.models.nowcast import nowcast_anchor
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 @dataclass(frozen=True, slots=True)

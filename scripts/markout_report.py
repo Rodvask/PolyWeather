@@ -19,17 +19,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from datetime import date, timedelta
 from decimal import Decimal
 
 from polyweather.ops.markouts import MarkoutRow, summarize_markouts
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_HORIZONS = (1, 5, 60)
 
 

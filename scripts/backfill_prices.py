@@ -5,18 +5,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from datetime import UTC, datetime
 
 from polyweather.data.clob import ClobClient, PricePoint
 from polyweather.data.gamma import GammaClient, GammaEvent
 from polyweather.domain.slugs import parse_weather_event_slug
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 SHORTLIST = {"los-angeles", "houston", "denver", "seattle", "miami"}
 
 

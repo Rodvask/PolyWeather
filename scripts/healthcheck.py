@@ -31,12 +31,10 @@ from polyweather.ops.health import (
     evaluate_health,
     has_critical,
 )
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def _parse_age_overrides(values: list[str]) -> dict[str, HealthThreshold]:

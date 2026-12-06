@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import re
 import sys
 from datetime import UTC, date, datetime, time, timedelta
@@ -32,12 +31,10 @@ from polyweather.domain.slugs import (
     parse_weather_event_slug,
     weather_event_slug,
 )
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 SHORTLIST = ("los-angeles", "houston", "denver", "seattle", "miami")
 KINDS: tuple[WeatherKind, ...] = ("highest", "lowest")
 DAILY_TITLE_RE = re.compile(

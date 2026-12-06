@@ -9,14 +9,11 @@ easier to reason about.
 from __future__ import annotations
 
 import argparse
-import os
 
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import apply_migrations, connect
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 
 
 def main() -> int:

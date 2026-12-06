@@ -22,9 +22,10 @@ from typing import Any
 from polyweather.domain.stations import all_stations
 from polyweather.execution.relative_value import pair_capacity, relative_value_edge
 from polyweather.models.evaluation import station_decision_cutoff
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = "postgresql://polyweather@127.0.0.1:5433/polyweather"
+DEFAULT_DSN = default_dsn()
 
 
 @dataclass(frozen=True, slots=True)

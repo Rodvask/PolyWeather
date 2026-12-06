@@ -56,7 +56,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import random
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -116,13 +115,10 @@ from polyweather.models.evaluation import FORWARD_TEST_START, ranked_probability
 from polyweather.models.nowcast import nowcast_anchor
 from polyweather.models.prediction_eval import ScoredBracket, reliability_bins
 from polyweather.models.student_t import NoStudentTError, fit_student_t_residuals
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 SHORTLIST = ("los-angeles", "houston", "denver", "seattle", "miami")
 MAX_MARKET_SUM = Decimal("1.20")
 

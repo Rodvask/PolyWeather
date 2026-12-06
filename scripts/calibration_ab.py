@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import random
 from collections import defaultdict
 from dataclasses import dataclass
@@ -31,12 +30,10 @@ from polyweather.domain.models import Bracket, BracketKind, Unit
 from polyweather.domain.settlement import convert_temperature
 from polyweather.models.evaluation import FORWARD_TEST_START, station_decision_cutoff
 from polyweather.models.prediction_eval import ScoredBracket, summarize_predictions
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 BASE_MODEL = "ensemble"
 CALIBRATED_MODEL = "ensemble+calibration"
 

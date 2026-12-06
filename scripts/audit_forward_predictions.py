@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -21,13 +20,10 @@ from pathlib import Path
 from polyweather.domain.stations import initial_stations
 from polyweather.models.evaluation import FORWARD_TEST_START, station_decision_cutoff
 from polyweather.models.prediction_eval import select_latest_runs
-from polyweather.storage import payload_hash
+from polyweather.storage import default_dsn, payload_hash
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 DEFAULT_LOCK = Path("docs/forward-lock-2026-12-06.json")
 PROBABILITY_TOLERANCE = Decimal("0.01")
 PRIMARY_STATISTICS = ("highest", "lowest")

@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from polyweather.data.forecasts import ForecastRun
     from polyweather.data.gamma import GammaEvent
+
+# Local development database; credentials come from DATABASE_URL or PGPASSWORD.
+LOCAL_DSN = "postgresql://polyweather@127.0.0.1:5433/polyweather"
+
+
+def default_dsn() -> str:
+    """Return ``DATABASE_URL`` or the password-less local DSN."""
+    return os.getenv("DATABASE_URL", LOCAL_DSN)
 
 
 # Fields that define a catalog vintage. Volatile Gamma fields (volume, liquidity,

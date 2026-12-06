@@ -18,7 +18,6 @@ official product's publication time.
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -26,12 +25,10 @@ from zoneinfo import ZoneInfo
 from polyweather.data.previous import PreviousDailyForecast
 from polyweather.domain.models import SettlementStatistic, Unit
 from polyweather.domain.stations import initial_stations
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 MODEL = "persistence"
 SOURCE = "derived_persistence"
 

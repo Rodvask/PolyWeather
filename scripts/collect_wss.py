@@ -37,7 +37,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import queue
 import random
 import signal
@@ -79,12 +78,10 @@ from polyweather.domain.models import (
 from polyweather.domain.slugs import parse_weather_event_slug
 from polyweather.domain.stations import initial_stations
 from polyweather.ops.wss_book import ReplayedBook
+from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
-DEFAULT_DSN = os.getenv(
-    "DATABASE_URL",
-    "postgresql://polyweather@127.0.0.1:5433/polyweather",
-)
+DEFAULT_DSN = default_dsn()
 SHORTLIST_TIMEZONES = {
     station.slug_city: ZoneInfo(station.timezone) for station in initial_stations()
 }
