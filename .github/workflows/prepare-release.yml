@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       name:
-        description: Short release name (becomes "vX.Y.Z: <name>")
+        description: 'Short release name; the release is titled "vX.Y.Z: <name>"'
         required: true
         type: string
       summary:
