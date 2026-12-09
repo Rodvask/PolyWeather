@@ -6,11 +6,31 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Releases are published by `.github/workflows/release.yml` when a `vX.Y.Z`
+  tag is pushed: tests, packages, notes from this changelog
+  (`make release-notes VERSION=X.Y.Z` previews them) and grouped pull requests.
+- CI checks commit subjects and pull request titles against the Conventional
+  Commits rules in `CONTRIBUTING.md`; `make hooks` enables the same check and
+  a commit template locally. Dependabot commits follow the same format.
+
 ## [0.3.0] - 2026-12-09
 
 PolyWeather is now a trading engine instead of a research pipeline. The
 forecast-based daily model lost to the market; the engine trades only once a
 day's high is anchored by what airport observations have already shown.
+
+### Upgrade notes
+
+- Take a `pg_dump` before upgrading: migration `0035_drop_research.sql`
+  permanently drops the research tables (predictions, models, drift, shadow
+  decisions, forecasts, labels, Data API, REST books and price history).
+- Review the new `ENGINE_*` settings in `.env.example`; paper mode needs no
+  other setting. Set `POLYWEATHER_DOMAIN` for HTTPS on your own domain.
+- The collector loop, shadow scheduler and all research commands and make
+  targets are gone; `make engine`, `make wss` and `make docker-up` replace
+  them. Reinstall the systemd units with `deploy/install-systemd.sh`.
 
 ### Added
 
@@ -80,6 +100,10 @@ day's high is anchored by what airport observations have already shown.
 - No live order has been sent yet; paper results decide when live starts.
 
 ## [0.2.0] - 2026-11-12
+
+Research and paper-trading release: Polymarket Protocol V2 dual-read, new
+historical data sources, capital-path stress diagnostics, execution capacity
+controls, and stronger point-in-time and operations checks.
 
 ### Added
 
@@ -442,6 +466,9 @@ day's high is anchored by what airport observations have already shown.
 
 ## [0.1.1] - 2026-11-11
 
+Packaging fix that supersedes 0.1.0, whose source tree omitted the
+`polyweather.data` package. Use 0.1.1 or later for new installs.
+
 ### Fixed
 
 - Ship the `polyweather.data` package (`gamma`, `clob`, `metar`, `wss`,
@@ -452,6 +479,10 @@ day's high is anchored by what airport observations have already shown.
   interpreter or checkout layout.
 
 ## [0.1.0] - 2026-11-11
+
+First public research release: point-in-time data collection, settlement-aware
+METAR parsing, forecast and nowcast models, and paper/shadow trading. It does
+not place live orders.
 
 ### Added
 

@@ -11,7 +11,7 @@ HALT_FILE ?= .runtime/HALT
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate engine engine-once wss halt resume health services status stop restart verify-units test lint format check logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
+.PHONY: help setup install start db up migrate engine engine-once wss halt resume health services status stop restart verify-units test lint format check hooks release-notes logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
 
 help:
 	@printf '%s\n' \
@@ -40,6 +40,8 @@ help:
 	  '  make lint         Run ruff check' \
 	  '  make format       Format the code with ruff' \
 	  '  make check        Run lint and tests' \
+	  '  make hooks        Use the repo commit template and commit-msg check' \
+	  '  make release-notes VERSION=X.Y.Z  Preview a GitHub Release body' \
 	  '  make logs         Follow the main systemd services' \
 	  '  make down         Stop the Docker app + Postgres stack (volumes are kept)' \
 
@@ -131,6 +133,15 @@ format:
 	@$(LOAD_ENV) $(PY) -m ruff format .
 
 check: lint test
+
+hooks:
+	git config core.hooksPath .githooks
+	git config commit.template .gitmessage
+	@echo "commit-msg check and commit template enabled"
+
+release-notes:
+	@test -n "$(VERSION)" || { echo "usage: make release-notes VERSION=X.Y.Z"; exit 2; }
+	@$(PY) scripts/release_notes.py "$(VERSION)"
 
 logs:
 	journalctl --user -u polyweather-engine.service -u polyweather-wss.service \

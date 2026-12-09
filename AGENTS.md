@@ -13,8 +13,9 @@ pushed, and green in CI. Do not wait for the user to ask.
 4. Add a line under `## [Unreleased]` in `CHANGELOG.md` for any user-visible
    change (behavior, configuration, deployment, dashboard). Internal refactors
    and test-only changes do not need one.
-5. Commit with Conventional Commits: `feat(scope): ...`, `fix(scope): ...`,
-   `docs: ...`, `chore: ...`; mark breaking changes with `!`.
+5. Commit following `CONTRIBUTING.md#commit-messages` (Conventional Commits,
+   imperative summary within 72 characters, no trailing period, `!` for breaking
+   changes). CI rejects other subjects.
 6. Push the branch (`git push origin <branch>`) and confirm the CI run for the
    pushed commit succeeds (`gh run list --limit 1`). A red run is not done.
 7. Run `git status --short` after the push. Files changed by the task must be

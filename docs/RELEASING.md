@@ -18,15 +18,35 @@ database schema and admin API are stable enough to promise compatibility.
 
 ## Day-to-day rules
 
-- `main` is always releasable: every push runs CI (lint, tests with Postgres,
-  frontend build, Docker image and crontab checks).
+- `main` is always releasable: every push runs CI (commit messages, lint,
+  tests with Postgres, frontend build, Docker image and crontab checks).
 - Each user-visible change adds a line under `## [Unreleased]` in
   `CHANGELOG.md` in the same commit or pull request, using the sections
   `Added`, `Changed`, `Fixed`, `Removed`, `Security`, `Notes`.
-- Commits and pull request titles use Conventional Commits; `!` marks a
-  breaking change.
+- Commits and pull request titles follow
+  [the commit message rules](../CONTRIBUTING.md#commit-messages); CI enforces
+  them.
 - Tags are annotated `vX.Y.Z`, immutable and never moved or reused. Fix
   forward with a new PATCH release.
+
+## What a release contains
+
+The GitHub Release is generated, never written by hand, so every release has
+the same shape:
+
+| Part | Source |
+|---|---|
+| Title `vX.Y.Z: <name>` | the tag annotation (`git tag -a vX.Y.Z -m "<name>"`) |
+| Summary and sections | the `## [X.Y.Z] - YYYY-MM-DD` section of `CHANGELOG.md` |
+| Upgrade and changelog links | `scripts/release_notes.py` |
+| Merged pull requests, new contributors, compare link | GitHub generated notes, grouped by `.github/release.yml` labels |
+| Wheel and sdist | `uv build` in the release workflow |
+
+A version section starts with one or two sentences saying what the release is
+about, then the Keep a Changelog sections. Add `### Upgrade notes` whenever an
+operator must act: a migration that drops data, a renamed or new required
+setting, a removed command. Each bullet says what changed for the user, not
+how the code changed.
 
 ## Release checklist
 
@@ -41,34 +61,24 @@ make check
 uv version --bump minor       # or: --bump patch
 uv version                    # confirm X.Y.Z
 
-# 3. In CHANGELOG.md, rename "## [Unreleased]" content into
-#    "## [X.Y.Z] - YYYY-MM-DD", leave an empty "## [Unreleased]" above it,
-#    and update the compare links at the bottom.
+# 3. In CHANGELOG.md, move the Unreleased entries into
+#    "## [X.Y.Z] - YYYY-MM-DD", add the summary sentence (and Upgrade notes),
+#    leave an empty "## [Unreleased]" above it, and update the compare links.
+make release-notes VERSION=X.Y.Z   # preview the release body
 git add pyproject.toml uv.lock CHANGELOG.md
 git commit -m "chore(release): vX.Y.Z"
+git push origin main
 
-# 4. Verify the exact commit from a clean checkout, not the working tree.
-git worktree add --detach /tmp/polyweather-release HEAD
-(cd /tmp/polyweather-release && uv sync --frozen --extra dev --python 3.13 \
-  && uv run ruff check . && uv run pytest -q && uv build \
-  && mkdir -p /tmp/polyweather-dist && cp dist/* /tmp/polyweather-dist/)
-git worktree remove /tmp/polyweather-release
-
-# 5. Tag and push the commit and tag together.
-git tag -a vX.Y.Z -m "PolyWeather vX.Y.Z"
-git push origin main --follow-tags
-
-# 6. Wait for CI on the release commit.
-gh run watch "$(gh run list --commit "$(git rev-parse HEAD)" --workflow CI \
-  --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
-
-# 7. Publish the GitHub Release with this version's changelog section.
-awk -v v="X.Y.Z" 'BEGIN{p=0} $0 ~ "^## \\[" v "\\]"{p=1;next} p && /^## \[/{exit} p' \
-  CHANGELOG.md > /tmp/polyweather-release-notes.md
-gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" \
-  --notes-file /tmp/polyweather-release-notes.md /tmp/polyweather-dist/*
-gh release view vX.Y.Z
+# 4. When CI on that commit is green, tag it with a short release name.
+git tag -a vX.Y.Z -m "Short release name"
+git push origin vX.Y.Z
 ```
+
+Pushing the tag runs `.github/workflows/release.yml`: it checks that the tag
+matches `pyproject.toml`, runs lint and tests, builds the packages, and
+publishes the release. Watch it with `gh run watch` and check the result with
+`gh release view vX.Y.Z`. If the workflow fails before publishing, fix forward
+on `main` and release the next PATCH; never move the tag.
 
 ## Deploying a release
 

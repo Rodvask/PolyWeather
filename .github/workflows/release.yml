@@ -1,0 +1,70 @@
+name: Release
+
+# Publishing a vX.Y.Z tag creates the GitHub Release: tests, builds the
+# packages, takes the notes from CHANGELOG.md and the title from the tag
+# annotation (git tag -a vX.Y.Z -m "Short release name").
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: polyweather
+          POSTGRES_PASSWORD: polyweather
+          POSTGRES_DB: polyweather_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U polyweather -d polyweather_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      TEST_DATABASE_URL: postgresql://polyweather:polyweather@127.0.0.1:5432/polyweather_test
+      TAG: ${{ github.ref_name }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Check the tag matches the package version
+        run: |
+          version="$(uv version --short)"
+          test "v${version}" = "$TAG" || { echo "tag $TAG != pyproject $version"; exit 1; }
+
+      - name: Test
+        run: |
+          uv sync --frozen --extra dev --python 3.13
+          .venv/bin/python -m ruff check .
+          .venv/bin/python -m pytest -q
+
+      - name: Build packages
+        run: uv build
+
+      - name: Release notes
+        run: .venv/bin/python scripts/release_notes.py "$TAG" > release-notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          name="$(git for-each-ref "refs/tags/$TAG" --format='%(contents:subject)')"
+          title="$TAG"
+          if [ -n "$name" ] && [ "$name" != "PolyWeather $TAG" ]; then title="$TAG: $name"; fi
+          gh release create "$TAG" --verify-tag --title "$title" \
+            --notes-file release-notes.md --generate-notes dist/*
