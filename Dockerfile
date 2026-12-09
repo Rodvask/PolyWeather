@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # Build the React admin console. The output is served by FastAPI in the
 # runtime image; it has no separate Node process.
-FROM node:24-slim AS admin
+FROM node:26-slim AS admin
 
 WORKDIR /app/web/admin
 
