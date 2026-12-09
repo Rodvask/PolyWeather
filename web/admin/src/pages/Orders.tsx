@@ -1,22 +1,11 @@
-import { Fragment, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 import type { OrderAction, OrderFilters, OrderStatus } from "@/api/types";
-import {
-  ActionTag,
-  Card,
-  EmptyRow,
-  ErrorPanel,
-  LoadingPage,
-  OrderStatusPill,
-  PageHead,
-  Segmented,
-  SideTag,
-  orderStatusLabel,
-} from "@/components/ui";
-import { cents, day, money, prob, shares, shortDt } from "@/lib/format";
+import { OrdersTable } from "@/components/positions/OrdersTable";
+import { Card, ErrorPanel, LoadingPage, PageHead, Segmented, orderStatusLabel } from "@/components/ui";
 import { useMode } from "@/lib/mode";
+import "@/styles/positions.css";
 
 const ACTIONS: OrderAction[] = ["BUY", "SELL"];
 const STATUSES: OrderStatus[] = ["filled", "partial", "unfilled", "rejected", "error"];
@@ -25,7 +14,6 @@ const LIMITS = [100, 500, 2000];
 export function OrdersPage() {
   const mode = useMode();
   const [params, setParams] = useSearchParams();
-  const [expanded, setExpanded] = useState<number | null>(null);
   const action = ACTIONS.find((value) => value === params.get("action"));
   const status = STATUSES.find((value) => value === params.get("status"));
   const limit = LIMITS.find((value) => String(value) === params.get("limit")) ?? 500;
@@ -52,7 +40,7 @@ export function OrdersPage() {
     <>
       <PageHead
         title="Orders"
-        sub="Every buy or sell attempt by the engine, with its reason. Times in UTC."
+        sub="Every buy or sell attempt by the engine and the signal behind it, grouped by day. Times in UTC; click a row for details."
         right={<span className="muted">{facets.total} orders in total</span>}
       />
       <div className="filters toolbar">
@@ -121,109 +109,13 @@ export function OrdersPage() {
         ) : null}
       </div>
       <Card flush>
-        <div className="table-wrap table-scroll tall">
-          <table className="data">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>City</th>
-                <th>Date</th>
-                <th>Bracket</th>
-                <th>Action</th>
-                <th>Side</th>
-                <th>Status</th>
-                <th className="num">p</th>
-                <th className="num">lcb</th>
-                <th className="num">Limit</th>
-                <th className="num">Requested</th>
-                <th className="num">Filled</th>
-                <th className="num">Price</th>
-                <th className="num">Notional</th>
-                <th className="num">Fee</th>
-                <th>Reason</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.length ? (
-                orders.map((order) => (
-                  <Fragment key={order.order_id}>
-                    <tr
-                      className={`clickable ${expanded === order.order_id ? "expanded" : ""}`}
-                      tabIndex={0}
-                      aria-expanded={expanded === order.order_id}
-                      onClick={() => setExpanded(expanded === order.order_id ? null : order.order_id)}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Enter" && event.key !== " ") return;
-                        event.preventDefault();
-                        setExpanded(expanded === order.order_id ? null : order.order_id);
-                      }}
-                    >
-                      <td className="mono muted">{shortDt(order.created_at)}</td>
-                      <td className="strong">{order.city}</td>
-                      <td className="mono">{day(order.target_date)}</td>
-                      <td className="mono">{order.bracket_label}</td>
-                      <td>
-                        <ActionTag action={order.action} />
-                      </td>
-                      <td>
-                        <SideTag side={order.side} />
-                      </td>
-                      <td>
-                        <OrderStatusPill status={order.status} />
-                      </td>
-                      <td className="num">{prob(order.prob)}</td>
-                      <td className="num muted">{prob(order.prob_lcb)}</td>
-                      <td className="num">{cents(order.limit_price)}</td>
-                      <td className="num">{shares(order.requested_shares)}</td>
-                      <td className="num">{shares(order.filled_shares)}</td>
-                      <td className="num">{cents(order.avg_price)}</td>
-                      <td className="num">{money(order.notional)}</td>
-                      <td className="num muted">{money(order.fee)}</td>
-                      <td className="reason" title={order.reason}>
-                        {order.reason}
-                      </td>
-                    </tr>
-                    {expanded === order.order_id ? (
-                      <tr className="detail-row">
-                        <td colSpan={16}>
-                          <div className="detail-grid">
-                            <div>
-                              <span>Reason</span>
-                              <p>{order.reason}</p>
-                            </div>
-                            <div>
-                              <span>Event</span>
-                              <p className="mono">{order.event_slug}</p>
-                            </div>
-                            <div>
-                              <span>Token</span>
-                              <p className="mono">{order.token_id}</p>
-                            </div>
-                            <div>
-                              <span>Exchange order · cycle</span>
-                              <p className="mono">
-                                {order.exchange_order_id ?? "—"} · #{order.cycle_id ?? "—"}
-                              </p>
-                            </div>
-                          </div>
-                          {Object.keys(order.detail).length ? (
-                            <pre className="json">{JSON.stringify(order.detail, null, 2)}</pre>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                ))
-              ) : (
-                <EmptyRow
-                  colSpan={16}
-                  title="No orders"
-                  copy={facets.total ? "No order matches the filters." : "The engine has not sent any orders in this mode yet."}
-                />
-              )}
-            </tbody>
-          </table>
-        </div>
+        <OrdersTable
+          orders={orders}
+          nowIso={query.data.now}
+          limited={orders.length >= limit}
+          emptyCopy={facets.total ? "No order matches the filters." : "The engine has not sent any orders in this mode yet."}
+          onCity={(city) => setFilter("city", city)}
+        />
       </Card>
     </>
   );

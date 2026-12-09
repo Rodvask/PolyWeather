@@ -5,7 +5,14 @@ from typing import Any
 
 import pytest
 
-from polyweather.admin.store import _calibration, _disagrees, _journal_entry, _market_p
+from polyweather.admin.store import (
+    _calibration,
+    _disagrees,
+    _journal_entry,
+    _market_p,
+    _position,
+    _risk_reward,
+)
 
 NOW = datetime(2031, 3, 10, 18, 0, tzinfo=UTC)
 
@@ -118,3 +125,23 @@ def test_calibration_bucket_edges_and_low_bucket() -> None:
     assert calibration["buckets"][2]["win_rate"] == 0.5
     assert calibration["buckets"][2]["avg_p"] == pytest.approx((0.85 + 0.8999) / 2)
     assert calibration["totals"]["trades"] == 4
+
+
+def test_position_exit_reason_is_the_rule_of_the_last_sell() -> None:
+    assert _position(_row(exit_reason="take_profit: bid=0.996 p=0.991"), NOW)["exit_reason"] == (
+        "take_profit"
+    )
+    assert _position(_row(status="settled", settle_value=0), NOW)["exit_reason"] is None
+
+
+def test_risk_reward_compares_average_win_and_loss() -> None:
+    pnls = [1.0, 2.0, -9.0, 0.0]
+    risk = _risk_reward({"realized_pnl": pnl} for pnl in pnls)
+    # Break-even trades count toward the total but are neither wins nor losses.
+    assert (risk["trades"], risk["wins"], risk["losses"]) == (4, 2, 1)
+    assert risk["win_rate"] == 0.5
+    assert (risk["avg_win"], risk["avg_loss"]) == (1.5, 9.0)
+    assert risk["profit_factor"] == pytest.approx(3 / 9)
+    empty = _risk_reward([{"realized_pnl": 2.0}])
+    assert (empty["avg_loss"], empty["profit_factor"]) == (None, None)
+    assert _risk_reward([])["win_rate"] is None

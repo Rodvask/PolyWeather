@@ -507,6 +507,12 @@ def test_positions_split_open_and_history_with_roi(book: psycopg.Connection[Any]
     held = payload["open"][0]
     assert held["unrealized_pct"] == pytest.approx(1.3 / 4.2)
     assert held["age_s"] == pytest.approx(6 * 3600)
+    assert closed["exit_reason"] == "take_profit"
+    assert payload["history"][1]["exit_reason"] is None
+    risk = payload["totals"]["risk"]
+    assert (risk["trades"], risk["wins"], risk["losses"]) == (2, 1, 1)
+    assert (risk["avg_win"], risk["avg_loss"]) == pytest.approx((1.5, 4.0))
+    assert risk["profit_factor"] == pytest.approx(1.5 / 4.0)
 
 
 def test_journal_rows_and_own_trade_calibration(book: psycopg.Connection[Any]) -> None:

@@ -167,10 +167,25 @@ export interface Position {
   roi: number | null;
   fees: number;
   settle_value: number | null;
+  /** Rule of the last filled SELL (`take_profit`, `fair_value`); null when never sold. */
+  exit_reason: string | null;
   opened_at: string;
   closed_at: string | null;
   age_s: number | null;
   hold_s: number | null;
+}
+
+/** Average win against average loss over every closed or settled position. */
+export interface RiskReward {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  gross_win: number;
+  gross_loss: number;
+  avg_win: number | null;
+  avg_loss: number | null;
+  profit_factor: number | null;
 }
 
 export interface Positions {
@@ -185,6 +200,7 @@ export interface Positions {
     unrealized_pnl: number;
     closed_count: number;
     realized_pnl: number;
+    risk: RiskReward;
   };
 }
 

@@ -162,6 +162,7 @@ def _position(row: dict[str, Any], now: datetime) -> dict[str, Any]:
         "roi": None if is_open else _ratio(realized, invested),
         "fees": _f(row["fees"]) or 0.0,
         "settle_value": _f(row["settle_value"]),
+        "exit_reason": _exit_reason(row["exit_reason"]),
         "opened_at": opened_at,
         "closed_at": closed_at,
         "age_s": _age(now, opened_at),
@@ -197,6 +198,33 @@ def _trade_stats(trades: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "invested": invested,
         "roi": realized / invested if invested else None,
         "avg_roi": sum(rois) / len(rois) if rois else None,
+        "profit_factor": gross_win / gross_loss if gross_loss else None,
+    }
+
+
+def _risk_reward(trades: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Size of the average win against the average loss over closed/settled positions."""
+    count = 0
+    wins: list[float] = []
+    losses: list[float] = []
+    for trade in trades:
+        count += 1
+        pnl = trade["realized_pnl"]
+        if pnl > 0:
+            wins.append(pnl)
+        elif pnl < 0:
+            losses.append(-pnl)
+    gross_win = sum(wins)
+    gross_loss = sum(losses)
+    return {
+        "trades": count,
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": len(wins) / count if count else None,
+        "gross_win": gross_win,
+        "gross_loss": gross_loss,
+        "avg_win": gross_win / len(wins) if wins else None,
+        "avg_loss": gross_loss / len(losses) if losses else None,
         "profit_factor": gross_win / gross_loss if gross_loss else None,
     }
 
@@ -642,6 +670,7 @@ class AdminStore:
                 "unrealized_pnl": sum(row["unrealized_pnl"] for row in marked),
                 "closed_count": len(history),
                 "realized_pnl": sum(row["realized_pnl"] for row in rows),
+                "risk": _risk_reward(history),
             },
         }
 

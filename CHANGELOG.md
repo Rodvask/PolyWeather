@@ -33,6 +33,14 @@ All notable changes to PolyWeather are documented here. The format follows
 - Light theme (follows the operating system, toggle in the header),
   self-hosted Inter and JetBrains Mono fonts, a mobile layout with a bottom
   tab bar, and automatic refresh every 30 s with an "updated X ago" indicator.
+- Positions shows open positions as cards (price track with entry, bid and
+  model value, max profit against max loss, station weather and time left)
+  and a risk/reward summary: win rate, average win against average loss,
+  profit factor and the break-even win rate. History is grouped by day with
+  the exit route of every position.
+- Orders groups orders by day with daily totals, shows the signal behind each
+  order as chips (model p, lower bound, edge or exit route), a signed cash
+  flow, full details on click, and stacked cards on mobile.
 
 ### Fixed
 
