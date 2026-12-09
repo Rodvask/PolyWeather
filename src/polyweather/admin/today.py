@@ -87,6 +87,13 @@ class TodayStore:
         rows = self._rows(
             "SELECT event_id, station_id, outlook, closes_at FROM engine_event_state"
         )
+        # A city can list several stations (Denver: KDEN, KBKF) while its
+        # markets resolve on one; the others are shown only when none of the
+        # city's stations has an event.
+        with_events = {row["station_id"] for row in rows}
+        cities_with_events = {
+            station.city for station in trading_stations() if station.station_id in with_events
+        }
         stations = [
             {
                 "station_id": station.station_id,
@@ -98,7 +105,9 @@ class TodayStore:
                 "lon": station.longitude,
             }
             for station in trading_stations()
-            if station.latitude is not None and station.longitude is not None
+            if station.latitude is not None
+            and station.longitude is not None
+            and (station.station_id in with_events or station.city not in cities_with_events)
         ]
         return {
             "now": now,
