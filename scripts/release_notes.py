@@ -36,8 +36,41 @@ def changelog_section(text: str, version: str) -> str:
     return body
 
 
+_BLOCK_START = re.compile(r"^\s*(?:[-*+] |\d+[.)] |#|>|\||```|---$)")
+
+
+def unwrap(markdown: str) -> str:
+    """Join hard-wrapped paragraph and list-item lines into single lines.
+
+    GitHub renders release bodies (like issues and comments) with every line
+    break as a visible break, so the 80-column CHANGELOG wrapping would show
+    as half-width text. Code fences, tables, headings and new list items keep
+    their own lines.
+    """
+    out: list[str] = []
+    in_fence = False
+    for line in markdown.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        joinable = (
+            not in_fence
+            and line.strip()
+            and out
+            and out[-1].strip()
+            and not _BLOCK_START.match(line)
+            and not out[-1].lstrip().startswith(("#", "|", "```"))
+        )
+        if joinable:
+            out[-1] = f"{out[-1].rstrip()} {line.strip()}"
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def release_notes(text: str, version: str) -> str:
-    body = changelog_section(text, version)
+    body = unwrap(changelog_section(text, version))
     tagged = f"{REPO_URL}/blob/v{version}"
     upgrading = f"{tagged}/docs/RELEASING.md#deploying-a-release"
     return (

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from scripts.release_notes import changelog_section, release_notes
+from scripts.release_notes import changelog_section, release_notes, unwrap
 
 CHANGELOG = """# Changelog
 
@@ -46,6 +46,27 @@ def test_missing_or_undated_section_fails(version: str) -> None:
 def test_empty_section_fails() -> None:
     with pytest.raises(ValueError, match="empty"):
         changelog_section("## [1.0.0] - 2027-01-01\n\n## [0.9.0] - 2026-12-01\n- x\n", "1.0.0")
+
+
+def test_unwrap_joins_wrapped_lines_but_keeps_structure() -> None:
+    wrapped = (
+        "Summary that wraps\nonto a second line.\n\n"
+        "### Added\n\n"
+        "- First item wraps\n  onto two lines.\n"
+        "- Second item.\n"
+        "  - Nested item\n    continues.\n\n"
+        "```bash\nmake check\nmake test\n```\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |"
+    )
+    assert unwrap(wrapped) == (
+        "Summary that wraps onto a second line.\n\n"
+        "### Added\n\n"
+        "- First item wraps onto two lines.\n"
+        "- Second item.\n"
+        "  - Nested item continues.\n\n"
+        "```bash\nmake check\nmake test\n```\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |"
+    )
 
 
 def test_notes_link_the_tagged_docs() -> None:
