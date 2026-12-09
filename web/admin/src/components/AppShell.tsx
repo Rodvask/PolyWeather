@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
+import markUrl from "@/assets/brand/mark.svg";
 import type { Mode } from "@/api/types";
 import { LoadingPage, Segmented } from "@/components/ui";
 import { modeSearch, useMode, useSetMode } from "@/lib/mode";
@@ -134,7 +135,7 @@ export function AppShell() {
       <div className={`app-shell mode-${mode}`}>
         <aside className="sidebar" aria-label="Main navigation">
           <NavLink className="brand" to={{ pathname: "/", search }}>
-            <span className="brand-mark">PW</span>
+            <img className="brand-mark" src={markUrl} alt="" width={30} height={30} />
             <span>
               <strong>PolyWeather</strong>
               <small>Trading engine</small>

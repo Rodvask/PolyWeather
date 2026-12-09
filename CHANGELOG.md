@@ -41,6 +41,11 @@ day's high is anchored by what airport observations have already shown.
   retention, alongside 8-day `quote_ticks`/`trade_ticks`.
 - Docker deployment terminates TLS with Caddy for `POLYWEATHER_DOMAIN`; extra
   host-specific sites go in untracked `docker/sites/*.caddy`.
+- PolyWeather brand: mark, logos, favicon and social preview in
+  `assets/brand/` with usage rules in `docs/BRAND.md`; the dashboard and README
+  use them.
+- Contributor workflow for the open-source release: issue and pull request
+  templates, Dependabot, and host-specific deployment kept out of the repo.
 
 ### Changed
 

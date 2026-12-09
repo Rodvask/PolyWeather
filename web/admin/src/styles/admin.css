@@ -10,8 +10,8 @@
   --text: #e6edf5;
   --muted: #8b98a9;
   --muted-2: #5d6b7d;
-  --accent: #5aa9ff;
-  --accent-soft: rgba(90, 169, 255, 0.12);
+  --accent: #6fa2ff;
+  --accent-soft: rgba(111, 162, 255, 0.12);
   --up: #2fbf71;
   --up-soft: rgba(47, 191, 113, 0.12);
   --down: #f0525f;
@@ -78,18 +78,7 @@ h1, h2 { margin: 0; }
   z-index: 30;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 6px; }
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  background: linear-gradient(145deg, #5aa9ff, #3b6fd8);
-  color: #06101f;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: -0.03em;
-}
+.brand-mark { display: block; flex: 0 0 auto; width: 30px; height: 30px; }
 .brand strong { display: block; font-size: 13px; }
 .brand small { display: block; color: var(--muted); font-size: 11px; }
 .nav-section { display: flex; flex-direction: column; gap: 2px; }
@@ -380,7 +369,7 @@ pre.json {
 /* Masonry flow: cards keep their natural height and stack without holes. */
 .ladder-grid { columns: 440px; column-gap: 10px; }
 .ladder-card { break-inside: avoid; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-.ladder-card.has-position { border-color: rgba(90, 169, 255, 0.4); }
+.ladder-card.has-position { border-color: rgba(111, 162, 255, 0.4); }
 .ladder-card.status-closed { opacity: 0.6; }
 .ladder-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 .ladder-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
@@ -406,7 +395,7 @@ table.ladder tr.dead .prob-bar { opacity: 0.25; }
 table.ladder tr.dead .side { filter: grayscale(0.6); }
 table.ladder tr.hit td { background: rgba(245, 165, 36, 0.08); }
 table.ladder tr.hit td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
-table.ladder tr.held td { background: rgba(90, 169, 255, 0.07); }
+table.ladder tr.held td { background: rgba(111, 162, 255, 0.07); }
 table.ladder tr.held.hit td { background: rgba(245, 165, 36, 0.1); }
 .ladder-label { font-family: var(--mono); font-size: 11px; }
 .prob-cell { position: relative; }
@@ -442,7 +431,7 @@ tr.dead .quote .bid, tr.dead .quote .ask { color: var(--muted-2); }
   justify-content: space-between;
   padding: clamp(28px, 5vw, 64px);
   border-right: 1px solid var(--border);
-  background: radial-gradient(700px 480px at 20% 10%, rgba(90, 169, 255, 0.12), transparent 65%), var(--bg-elevated);
+  background: radial-gradient(700px 480px at 20% 10%, rgba(46, 107, 255, 0.16), transparent 65%), var(--bg-elevated);
 }
 .login-brand .brand { padding: 0; }
 .eyebrow { margin: 0 0 10px; color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }

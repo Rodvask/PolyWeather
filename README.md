@@ -1,4 +1,20 @@
-# PolyWeather
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo.svg">
+    <img src="assets/brand/logo.svg" alt="PolyWeather" width="360">
+  </picture>
+</h1>
+
+<p align="center"><strong>Trading Polymarket temperature markets from live airport observations.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/Rodvask/PolyWeather/actions/workflows/ci.yml"><img src="https://github.com/Rodvask/PolyWeather/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2E6BFF" alt="License: MIT"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.13%E2%80%933.14-2E6BFF?logo=python&logoColor=white" alt="Python 3.13–3.14"></a>
+</p>
+
+<p align="center"><sub>Independent open-source project. Not affiliated with or endorsed by Polymarket.</sub></p>
 
 An observation-driven trading engine for Polymarket daily **highest**-temperature
 ladders, built in Python on Postgres. Paper trading is the default; live trading

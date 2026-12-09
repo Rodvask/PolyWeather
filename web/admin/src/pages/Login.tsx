@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, queryKeys } from "@/api/client";
+import markUrl from "@/assets/brand/mark.svg";
 
 function safeNext(value: string | null): string {
   if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
@@ -73,7 +74,7 @@ export function LoginPage() {
     <div className="login-shell">
       <section className="login-brand">
         <a className="brand" href="/">
-          <span className="brand-mark">PW</span>
+          <img className="brand-mark" src={markUrl} alt="" width={30} height={30} />
           <span>
             <strong>PolyWeather</strong>
             <small>Trading engine</small>
@@ -111,7 +112,7 @@ export function LoginPage() {
       <section className="login-panel">
         <div className="login-card">
           <div className="brand login-mobile-brand">
-            <span className="brand-mark">PW</span>
+            <img className="brand-mark" src={markUrl} alt="" width={30} height={30} />
             <span>
               <strong>PolyWeather</strong>
               <small>Trading engine</small>
