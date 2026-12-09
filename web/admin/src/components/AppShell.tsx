@@ -1,11 +1,13 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 import markUrl from "@/assets/brand/mark.svg";
 import type { Mode } from "@/api/types";
 import { LoadingPage, Segmented } from "@/components/ui";
+import { LIVE_REFETCH_MS, STALE_AFTER_MS, elapsed, enableLiveRefetch, useDataUpdatedAt, useNow } from "@/lib/live";
 import { modeSearch, useMode, useSetMode } from "@/lib/mode";
+import { useTheme } from "@/lib/theme";
 
 export const NAV = [
   { href: "/", label: "Today", id: "today" },
@@ -25,7 +27,7 @@ const ICONS: Record<(typeof NAV)[number]["id"], string> = {
 
 function NavIcon({ id }: { id: (typeof NAV)[number]["id"] }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={ICONS[id]} />
       {id === "system" ? <circle cx="12" cy="12" r="3.5" /> : null}
     </svg>
@@ -37,14 +39,58 @@ const MODE_OPTIONS: { value: Mode; label: string }[] = [
   { value: "live", label: "Live" },
 ];
 
+const TIME_UTC = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+/** Age of the visible page's data, ticking every second; amber once it is stale. */
+function UpdatedIndicator() {
+  const queryClient = useQueryClient();
+  const updatedAt = useDataUpdatedAt(queryClient);
+  const now = useNow();
+  if (!updatedAt) return null;
+  const age = now - updatedAt;
+  const stale = age > STALE_AFTER_MS;
+  return (
+    <span
+      className={`updated ${stale ? "stale" : ""}`}
+      title={`Data from ${TIME_UTC.format(updatedAt)} UTC. Refreshes every ${LIVE_REFETCH_MS / 1000} s while this tab is visible.`}
+    >
+      <span className="updated-dot" aria-hidden="true" />
+      <span>
+        <span className="updated-long">Updated </span>
+        {elapsed(age)}
+        <span className="updated-long"> ago</span>
+      </span>
+    </span>
+  );
+}
+
+function ThemeToggle() {
+  const [theme, toggle] = useTheme();
+  const label = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  return (
+    <button className="icon-button" type="button" onClick={toggle} aria-label={label} title={label}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {theme === "dark" ? (
+          <>
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+          </>
+        ) : (
+          <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+        )}
+      </svg>
+    </button>
+  );
+}
+
 export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  enableLiveRefetch(queryClient);
   const isFetching = useIsFetching();
   const mode = useMode();
   const setMode = useSetMode();
-  const [menuOpen, setMenuOpen] = useState(false);
   const me = useQuery({
     queryKey: queryKeys.me,
     queryFn: api.me,
@@ -55,6 +101,7 @@ export function AppShell() {
     queryKey: queryKeys.meta,
     queryFn: api.meta,
     staleTime: 300_000,
+    refetchInterval: false,
   });
   const logout = useMutation({
     mutationFn: api.logout,
@@ -63,23 +110,6 @@ export function AppShell() {
       navigate("/login", { replace: true });
     },
   });
-
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [location.pathname]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  useEffect(() => {
-    document.body.classList.toggle("nav-open", menuOpen);
-    return () => document.body.classList.remove("nav-open");
-  }, [menuOpen]);
 
   useEffect(() => {
     document.documentElement.dataset.mode = mode;
@@ -106,7 +136,7 @@ export function AppShell() {
           <div className="login-card">
             <h2>Dashboard unavailable</h2>
             <p className="muted">The dashboard process did not respond in time.</p>
-            <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+            <div className="button-row">
               <button className="button primary" type="button" onClick={() => void me.refetch()}>
                 Retry
               </button>
@@ -130,106 +160,100 @@ export function AppShell() {
   const search = modeSearch(mode);
 
   return (
-    <>
-      <div className="nav-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
-      <div className={`app-shell mode-${mode}`}>
-        <aside className="sidebar" aria-label="Main navigation">
-          <NavLink className="brand" to={{ pathname: "/", search }}>
-            <img className="brand-mark" src={markUrl} alt="" width={30} height={30} />
-            <span>
-              <strong>PolyWeather</strong>
-              <small>Trading engine</small>
-            </span>
-          </NavLink>
-          <nav className="nav-section">
-            {NAV.map((item) => (
-              <NavLink
-                className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
-                end={item.href === "/"}
-                key={item.id}
-                to={{ pathname: item.href, search }}
-              >
-                <NavIcon id={item.id} />
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-          <div className="sidebar-footer">
-            <div className={`mode-line ${mode}`}>
-              <span className="mode-dot" aria-hidden="true" />
-              {mode === "live" ? "Live · real money" : "Paper · simulated"}
-            </div>
-            <div>
-              v{meta.data?.version ?? "—"} · read-only
-            </div>
+    <div className={`app-shell mode-${mode}`}>
+      <aside className="sidebar">
+        <NavLink className="brand" to={{ pathname: "/", search }} aria-label="PolyWeather home">
+          <img className="brand-mark" src={markUrl} alt="" width={30} height={30} />
+          <span className="brand-text">
+            <strong>PolyWeather</strong>
+            <small>Trading engine</small>
+          </span>
+        </NavLink>
+        <nav className="nav-section" aria-label="Main navigation">
+          {NAV.map((item) => (
+            <NavLink
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+              end={item.href === "/"}
+              key={item.id}
+              to={{ pathname: item.href, search }}
+              title={item.label}
+            >
+              <NavIcon id={item.id} />
+              <span className="nav-label">{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <div className={`mode-line ${mode}`}>
+            <span className="mode-dot" aria-hidden="true" />
+            {mode === "live" ? "Live · real money" : "Paper · simulated"}
           </div>
-        </aside>
-
-        <div className="main">
-          <header className="topbar">
-            <div className="topbar-title">
-              <button
-                className="icon-button menu-button"
-                type="button"
-                onClick={() => setMenuOpen((open) => !open)}
-                aria-label="Open navigation"
-                aria-expanded={menuOpen}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M4 7h16M4 12h16M4 17h16" />
-                </svg>
-              </button>
-              <strong>{title}</strong>
-              {mode === "live" ? (
-                <span className="live-badge" title="Real-money account data">
-                  LIVE
-                </span>
-              ) : (
-                <span className="paper-badge">PAPER</span>
-              )}
-            </div>
-            <div className="topbar-actions">
-              <Segmented label="Trading mode" options={MODE_OPTIONS} value={mode} onChange={setMode} />
-              <button
-                className="icon-button"
-                type="button"
-                onClick={() => queryClient.invalidateQueries()}
-                disabled={isFetching > 0}
-                aria-label="Refresh data"
-                title="Refresh data"
-              >
-                <svg
-                  className={isFetching > 0 ? "spin" : ""}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M20 11a8.1 8.1 0 0 0-14.8-4.3L3 9" />
-                  <path d="M3 4v5h5" />
-                  <path d="M4 13a8.1 8.1 0 0 0 14.8 4.3L21 15" />
-                  <path d="M21 20v-5h-5" />
-                </svg>
-              </button>
-              <button
-                className="button ghost"
-                type="button"
-                onClick={() => logout.mutate()}
-                disabled={logout.isPending}
-              >
-                Sign out
-              </button>
-            </div>
-          </header>
-          <main className="content">
-            <Suspense fallback={<LoadingPage cards={4} />}>
-              <Outlet />
-            </Suspense>
-          </main>
+          <div>v{meta.data?.version ?? "—"} · read-only</div>
         </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <div className="topbar-title">
+            <img className="topbar-mark" src={markUrl} alt="PolyWeather" width={26} height={26} />
+            <strong className="topbar-name">{title}</strong>
+            {mode === "live" ? (
+              <span className="live-badge" title="Real-money account data">
+                LIVE
+              </span>
+            ) : (
+              <span className="paper-badge">PAPER</span>
+            )}
+          </div>
+          <div className="topbar-actions">
+            <UpdatedIndicator />
+            <Segmented label="Trading mode" options={MODE_OPTIONS} value={mode} onChange={setMode} />
+            <button
+              className="icon-button"
+              type="button"
+              onClick={() => queryClient.invalidateQueries()}
+              disabled={isFetching > 0}
+              aria-label="Refresh data"
+              title="Refresh data"
+            >
+              <svg
+                className={isFetching > 0 ? "spin" : ""}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8.1 8.1 0 0 0-14.8-4.3L3 9" />
+                <path d="M3 4v5h5" />
+                <path d="M4 13a8.1 8.1 0 0 0 14.8 4.3L21 15" />
+                <path d="M21 20v-5h-5" />
+              </svg>
+            </button>
+            <ThemeToggle />
+            <button
+              className="button ghost sign-out"
+              type="button"
+              onClick={() => logout.mutate()}
+              disabled={logout.isPending}
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4" />
+              </svg>
+              <span>Sign out</span>
+            </button>
+          </div>
+        </header>
+        <main className="content">
+          <Suspense fallback={<LoadingPage cards={4} />}>
+            <Outlet />
+          </Suspense>
+        </main>
       </div>
-    </>
+    </div>
   );
 }

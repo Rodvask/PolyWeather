@@ -26,7 +26,6 @@ export function PositionsPage() {
   const query = useQuery({
     queryKey: queryKeys.positions(mode),
     queryFn: () => api.positions(mode),
-    refetchInterval: 30_000,
   });
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();

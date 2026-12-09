@@ -34,7 +34,6 @@ export function OrdersPage() {
     queryKey: queryKeys.orders(mode, filters),
     queryFn: () => api.orders(mode, filters),
     placeholderData: keepPreviousData,
-    refetchInterval: 30_000,
   });
 
   const setFilter = (key: string, value: string | undefined) =>
@@ -150,7 +149,14 @@ export function OrdersPage() {
                   <Fragment key={order.order_id}>
                     <tr
                       className={`clickable ${expanded === order.order_id ? "expanded" : ""}`}
+                      tabIndex={0}
+                      aria-expanded={expanded === order.order_id}
                       onClick={() => setExpanded(expanded === order.order_id ? null : order.order_id)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        setExpanded(expanded === order.order_id ? null : order.order_id);
+                      }}
                     >
                       <td className="mono muted">{shortDt(order.created_at)}</td>
                       <td className="strong">{order.city}</td>

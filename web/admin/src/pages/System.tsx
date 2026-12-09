@@ -23,7 +23,6 @@ export function SystemPage() {
   const query = useQuery({
     queryKey: queryKeys.system(mode),
     queryFn: () => api.system(mode),
-    refetchInterval: 30_000,
   });
 
   if (query.isPending) return <LoadingPage cards={3} />;

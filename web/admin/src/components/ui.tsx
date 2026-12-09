@@ -137,11 +137,13 @@ export function Card({
   );
 }
 
-export function Empty({ title, copy }: { title: string; copy?: ReactNode }) {
+/** The one empty state: title, optional explanation and optional action, centred. */
+export function Empty({ title, copy, action }: { title: string; copy?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
       <strong>{title}</strong>
       {copy ? <span>{copy}</span> : null}
+      {action}
     </div>
   );
 }
@@ -158,15 +160,16 @@ export function EmptyRow({ colSpan, title, copy }: { colSpan: number; title: str
 
 export function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="card">
-      <div className="card-body">
-        <Empty title="Could not load this view" copy={message} />
-        <div className="center" style={{ paddingBottom: 16 }}>
+    <div className="card" role="alert">
+      <Empty
+        title="Could not load this view"
+        copy={message}
+        action={
           <button className="button" type="button" onClick={onRetry}>
             Retry
           </button>
-        </div>
-      </div>
+        }
+      />
     </div>
   );
 }
