@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -31,6 +31,8 @@ class LadderBracket:
     closed: bool
     accepting_orders: bool
     resolved_yes: bool | None
+    # Gamma's nominal endDate: noon UTC of the target date, not when trading stops.
+    end_date: datetime | None = None
 
     @property
     def label(self) -> str:
@@ -111,6 +113,7 @@ def ladders_from_events(
                     closed=market.closed,
                     accepting_orders=market.accepting_orders,
                     resolved_yes=market_resolution(market),
+                    end_date=market.end_date,
                 )
             )
         else:

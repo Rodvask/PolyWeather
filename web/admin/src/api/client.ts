@@ -1,4 +1,5 @@
 import type {
+  EventObservations,
   Events,
   Journal,
   Me,
@@ -10,6 +11,7 @@ import type {
   Positions,
   Summary,
   SystemView,
+  TodayContext,
 } from "./types";
 
 export class ApiError extends Error {
@@ -128,6 +130,9 @@ export const api = {
   performance: (mode: Mode) => request<Performance>(`/api/v1/performance?${query({ mode })}`),
   journal: (mode: Mode) => request<Journal>(`/api/v1/journal?${query({ mode })}`),
   system: (mode: Mode) => request<SystemView>(`/api/v1/system?${query({ mode })}`),
+  today: () => request<TodayContext>("/api/v1/today"),
+  observations: (eventId: string) =>
+    request<EventObservations>(`/api/v1/events/${encodeURIComponent(eventId)}/observations`),
 };
 
 export const queryKeys = {
@@ -140,4 +145,6 @@ export const queryKeys = {
   performance: (mode: Mode) => ["performance", mode] as const,
   journal: (mode: Mode) => ["journal", mode] as const,
   system: (mode: Mode) => ["system", mode] as const,
+  today: ["today"] as const,
+  observations: (eventId: string) => ["observations", eventId] as const,
 };

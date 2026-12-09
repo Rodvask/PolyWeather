@@ -1,7 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
-import type { Bracket, EngineEvent, Summary } from "@/api/types";
+import type { Bracket, EngineEvent, Summary, TodayEventExtra } from "@/api/types";
+import { CardClock } from "@/components/today/Clock";
+import { disagrees as bracketDisagrees, mapStations } from "@/components/today/model";
+import { Opportunities } from "@/components/today/Opportunities";
+import { TempPanel } from "@/components/today/TempChart";
+import { WorldMap } from "@/components/today/WorldMap";
+import "@/styles/today.css";
 import { curveSeries, LineChart, timeAxisFormat } from "@/components/charts";
 import {
   Card,
@@ -24,7 +30,6 @@ import {
   centsValue,
   day,
   duration,
-  isNum,
   money,
   pct,
   pnlClass,
@@ -36,8 +41,6 @@ import {
 import { useMode } from "@/lib/mode";
 
 const STALE_CYCLE_S = 10 * 60;
-// Float slack so a gap of exactly the threshold is flagged, matching the API.
-const GAP_EPS = 1e-9;
 
 function SummaryStrip({ summary }: { summary: Summary }) {
   const { kpis, last_cycle: cycle } = summary;
@@ -116,9 +119,9 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
   ]
     .filter(Boolean)
     .join(" ");
-  const p = bracket.p ?? 0;
   const resolved = bracket.resolved_yes !== null && bracket.resolved_yes !== undefined;
-  const disagrees = isNum(bracket.gap) && Math.abs(bracket.gap) >= gapThreshold - GAP_EPS;
+  const disagrees = bracketDisagrees(bracket, gapThreshold);
+  const width = (value: number | null) => `${Math.min(100, Math.max(0, (value ?? 0) * 100))}%`;
   return (
     <tr className={classes}>
       <td className="ladder-label" title={bracket.label}>
@@ -129,17 +132,23 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
         ) : null}
         {bracket.label}
       </td>
-      <td className="num prob-cell" title={`Model p ${prob(bracket.p)} · lcb ${prob(bracket.p_lcb)}`}>
-        <span className="prob-bar" style={{ width: `${Math.min(100, Math.max(0, p * 100))}%` }} />
-        <span className="prob-value">{prob(bracket.p)}</span>
-      </td>
       <td
-        className={`num mkt-cell${disagrees ? " disagree" : ""}`}
+        className={`bars-cell${disagrees ? " disagree" : ""}`}
         title={
-          disagrees ? `Model and market disagree by ${Math.round(Math.abs(bracket.gap ?? 0) * 100)} points` : undefined
+          `Model p ${prob(bracket.p)} · lcb ${prob(bracket.p_lcb)} · market ${prob(bracket.market_p)}` +
+          (disagrees ? ` · disagree by ${Math.round(Math.abs(bracket.gap ?? 0) * 100)} points` : "")
         }
       >
-        {prob(bracket.market_p)}
+        <div className="pbars">
+          <span className="pbar model">
+            <i style={{ width: width(bracket.p) }} />
+          </span>
+          <span className="v mono">{prob(bracket.p)}</span>
+          <span className="pbar market">
+            <i style={{ width: width(bracket.market_p) }} />
+          </span>
+          <span className="v market mono">{prob(bracket.market_p)}</span>
+        </div>
       </td>
       <td className="num muted lcb-cell">{prob(bracket.p_lcb)}</td>
       <td className="num quote">
@@ -191,16 +200,36 @@ function OpenTailPill({ event, threshold }: { event: EngineEvent; threshold: num
   );
 }
 
-function EventCard({ event, threshold, gapThreshold }: { event: EngineEvent; threshold: number; gapThreshold: number }) {
+function EventCard({
+  event,
+  threshold,
+  gapThreshold,
+  extra,
+  focused,
+}: {
+  event: EngineEvent;
+  threshold: number;
+  gapThreshold: number;
+  extra: TodayEventExtra | undefined;
+  focused: boolean;
+}) {
   const obsTone = event.obs_age_s === null ? "critical" : event.obs_age_s > 3 * 3600 ? "warning" : "neutral";
   return (
-    <article className={`ladder-card status-${event.status} ${event.positions ? "has-position" : ""}`}>
+    <article
+      id={`event-${event.event_id}`}
+      className={`ladder-card status-${event.status} ${event.positions ? "has-position" : ""}${focused ? " focused" : ""}`}
+    >
       <header className="ladder-head">
         <div className="ladder-title">
           <span className="ladder-city">{event.city}</span>
           <span className="mono muted">{event.icao}</span>
           <span className="ladder-date">{day(event.target_date)}</span>
-          <span className="mono muted">{event.local_time} local</span>
+          <CardClock
+            timeZone={extra?.timezone}
+            closesAt={extra?.closes_at}
+            closed={event.status === "closed"}
+            fallbackTime={event.local_time}
+          />
         </div>
         <div className="ladder-pills">
           {event.positions ? <Pill tone="info">{event.positions} pos</Pill> : null}
@@ -240,14 +269,11 @@ function EventCard({ event, threshold, gapThreshold }: { event: EngineEvent; thr
           <thead>
             <tr>
               <th>Bracket</th>
-              <th className="num col-p" title="Model probability (%)">
-                p %
-              </th>
               <th
-                className="num col-mkt"
-                title={`Market-implied YES probability (%): mid of the YES bid/ask, else 1 − mid of the NO bid/ask. Amber when model and market disagree by ≥ ${Math.round(gapThreshold * 100)} points.`}
+                className="num col-bars"
+                title={`Model probability (blue) vs market-implied YES probability (%): mid of the YES bid/ask, else 1 − mid of the NO bid/ask. Amber when they disagree by ≥ ${Math.round(gapThreshold * 100)} points.`}
               >
-                Mkt %
+                Model · Mkt %
               </th>
               <th className="num col-lcb lcb-cell" title="Lower confidence bound of the model probability (%)">
                 lcb
@@ -270,6 +296,7 @@ function EventCard({ event, threshold, gapThreshold }: { event: EngineEvent; thr
       ) : (
         <Empty title="No brackets" />
       )}
+      <TempPanel eventId={event.event_id} />
     </article>
   );
 }
@@ -302,6 +329,21 @@ export function TodayPage() {
   const [onlyAnchored, setOnlyAnchored] = useState(false);
   const [hideClosed, setHideClosed] = useState(true);
   const [showInactive, setShowInactive] = useState(false);
+  const [city, setCity] = useState<string | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const today = useQuery({ queryKey: queryKeys.today, queryFn: api.today });
+
+  useEffect(() => {
+    if (!focusId) return;
+    document.getElementById(`event-${focusId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const timer = window.setTimeout(() => setFocusId(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [focusId]);
+
+  const stations = useMemo(
+    () => mapStations(today.data?.stations ?? [], events.data?.events ?? []),
+    [today.data, events.data],
+  );
 
   const curve = useMemo(() => curveSeries(summary.data?.curve ?? []), [summary.data]);
   const series = useMemo(() => [{ label: "Equity", points: curve, tone: "accent" as const, area: true }], [curve]);
@@ -316,6 +358,7 @@ export function TodayPage() {
       if (onlyHeld && !event.positions) continue;
       if (onlyAnchored && !event.anchored) continue;
       if (needle && !`${event.city} ${event.icao}`.toLowerCase().includes(needle)) continue;
+      if (city && event.city !== city) continue;
       if (isInactive(event)) {
         inactive += 1;
         if (!showInactive) continue;
@@ -329,7 +372,7 @@ export function TodayPage() {
         rank(a) - rank(b) || a.city.localeCompare(b.city) || b.target_date.localeCompare(a.target_date),
     );
     return { visible: list, inactiveCount: inactive };
-  }, [events.data, search, onlyHeld, onlyAnchored, hideClosed, showInactive]);
+  }, [events.data, search, onlyHeld, onlyAnchored, hideClosed, showInactive, city]);
 
   if (summary.isPending) return <LoadingPage cards={3} />;
   if (summary.isError) return <ErrorPanel message={summary.error.message} onRetry={() => void summary.refetch()} />;
@@ -352,17 +395,40 @@ export function TodayPage() {
         }
       />
       <SummaryStrip summary={summary.data} />
-      <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush>
-        <LineChart
-          label="Equity curve"
-          series={series}
-          height={200}
-          yFormat={(value) => money(value)}
-          xFormat={xFormat}
-          reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-          empty="The engine has not recorded any cycles in this mode yet."
-        />
-      </Card>
+      <Opportunities
+        events={events.data?.events ?? []}
+        gapThreshold={gapThreshold}
+        maxOpenTail={threshold}
+        onSelect={(eventId) => {
+          if (!visible.some((event) => event.event_id === eventId)) {
+            setCity(null);
+            setSearch("");
+            setOnlyHeld(false);
+            setShowInactive(true);
+          }
+          setFocusId(eventId);
+        }}
+      />
+      <div className="today-overview">
+        <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush>
+          <LineChart
+            label="Equity curve"
+            series={series}
+            height={200}
+            yFormat={(value) => money(value)}
+            xFormat={xFormat}
+            reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
+            empty="The engine has not recorded any cycles in this mode yet."
+          />
+        </Card>
+        <Card title="Stations" sub="Most actionable state per station; click a dot to show only that city" flush>
+          <WorldMap
+            stations={stations}
+            selectedCity={city}
+            onSelect={(next) => setCity((current) => (current === next ? null : next))}
+          />
+        </Card>
+      </div>
 
       <div className="section-bar">
         <div className="section-title">
@@ -384,6 +450,14 @@ export function TodayPage() {
           </span>
         </div>
         <div className="filters">
+          {city ? (
+            <span className="city-chip">
+              {city}
+              <button type="button" aria-label="Clear city filter" onClick={() => setCity(null)}>
+                ×
+              </button>
+            </span>
+          ) : null}
           <input
             className="input"
             type="search"
@@ -404,7 +478,14 @@ export function TodayPage() {
       ) : visible.length ? (
         <div className="ladder-grid">
           {visible.map((event) => (
-            <EventCard key={event.event_id} event={event} threshold={threshold} gapThreshold={gapThreshold} />
+            <EventCard
+              key={event.event_id}
+              event={event}
+              threshold={threshold}
+              gapThreshold={gapThreshold}
+              extra={today.data?.events[event.event_id]}
+              focused={event.event_id === focusId}
+            />
           ))}
         </div>
       ) : (

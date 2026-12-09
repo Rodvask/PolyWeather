@@ -168,6 +168,18 @@ class RiseEstimate:
         threshold = OPEN_RISE[unit]
         return sum(count for rise, count in self.counts.items() if rise >= threshold) / self.n
 
+    def quantile(self, q: float) -> int:
+        """Smallest rise whose share of analogs at or below it reaches ``q``."""
+        if not 0.0 <= q <= 1.0:
+            raise ValueError("q must be within [0, 1]")
+        cumulative = 0
+        rises = sorted(self.counts)
+        for rise in rises:
+            cumulative += self.counts[rise]
+            if cumulative >= q * self.n - 1e-9:
+                return rise
+        return rises[-1]
+
 
 def estimate_rise(
     traces: Mapping[date, DayTrace],

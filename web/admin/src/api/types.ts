@@ -380,3 +380,57 @@ export interface SystemView {
   metar: MetarFreshness[];
   data_health: DataHealthRow[];
 }
+
+/** Quantiles of the final daily high, in the ladder unit. */
+export interface Outlook {
+  p10: number;
+  p50: number;
+  p90: number;
+}
+
+export interface TodayEventExtra {
+  timezone: string;
+  outlook: Outlook | null;
+  /** End of the local target day (never before Gamma's endDate). */
+  closes_at: string | null;
+}
+
+export interface TodayStation {
+  station_id: string;
+  icao: string;
+  city: string;
+  timezone: string;
+  unit: "F" | "C";
+  lat: number;
+  lon: number;
+}
+
+export interface TodayContext {
+  now: string;
+  stations: TodayStation[];
+  events: Record<string, TodayEventExtra>;
+}
+
+export interface ObservationPoint {
+  /** Local minute of the target day. */
+  minute: number;
+  /** Settlement value in the ladder unit. */
+  value: number;
+}
+
+export interface EventObservations {
+  event_id: string;
+  icao: string;
+  city: string;
+  target_date: string;
+  unit: "F" | "C";
+  timezone: string;
+  day_start: string;
+  /** Local minute now; null before the target day, 1440 after it. */
+  now_minute: number | null;
+  max_so_far: number | null;
+  outlook: Outlook | null;
+  /** Bracket edges, ascending. */
+  bounds: number[];
+  points: ObservationPoint[];
+}

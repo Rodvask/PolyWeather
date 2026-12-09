@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
+from psycopg.types.json import Jsonb
 
 from polyweather.data.gamma import GammaClient
 from polyweather.data.metar import MetarClient
@@ -28,6 +29,7 @@ from polyweather.engine.execution import Executor, LiveExecutor
 from polyweather.engine.market import Ladder, LadderBracket, fetch_books, ladders_from_events
 from polyweather.engine.model import (
     DayTrace,
+    RiseEstimate,
     bracket_probabilities,
     build_traces,
     estimate_rise,
@@ -43,6 +45,8 @@ HISTORY_YEARS = 3
 # A finished day is priced only once a report from its last half hour arrived.
 FINAL_REPORT_MINUTE = 23 * 60 + 30
 _EPS = 1e-9
+# Quantiles of the final daily high published with the event state.
+OUTLOOK_QUANTILES = (0.1, 0.5, 0.9)
 
 
 @dataclass(slots=True)
@@ -57,6 +61,7 @@ class EventView:
     last_obs_at: datetime | None = None
     analog_days: int = 0
     open_tail: float | None = None
+    estimate: RiseEstimate | None = None
     contracts: list[Contract] = field(default_factory=list)
     probabilities: dict[str, tuple[float, float]] = field(default_factory=dict)
 
@@ -215,6 +220,7 @@ class Engine:
             return view
         view.analog_days = estimate.n
         view.open_tail = estimate.open_tail(ladder.unit)
+        view.estimate = estimate
         probabilities = bracket_probabilities(
             estimate, view.max_so_far, (item.bracket for item in ladder.brackets)
         )
@@ -585,6 +591,17 @@ class Engine:
 
     def _write_state(self, view: EventView, books: dict[str, Book], now: datetime) -> None:
         ladder = view.ladder
+        outlook = None
+        if view.estimate is not None and view.max_so_far is not None:
+            outlook = {
+                f"p{round(q * 100)}": view.max_so_far + view.estimate.quantile(q)
+                for q in OUTLOOK_QUANTILES
+            }
+        # Gamma's endDate is a nominal noon UTC of the target date; the books keep
+        # trading until resolution, so the day's last observation bounds it too.
+        _, day_end = _local_day_bounds(ladder.target_date, ladder.station.timezone)
+        end_dates = [item.end_date for item in ladder.brackets if item.end_date is not None]
+        closes_at = max(min(end_dates), day_end) if end_dates else day_end
 
         def best(token: str) -> tuple[float | None, float | None]:
             book = books.get(token)
@@ -628,5 +645,7 @@ class Engine:
                 "open_tail": view.open_tail,
                 "status": view.status,
                 "brackets": brackets,
+                "outlook": Jsonb(outlook) if outlook is not None else None,
+                "closes_at": closes_at,
             }
         )

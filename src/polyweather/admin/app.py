@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote, urlparse
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Path as FastAPIPath
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -35,6 +36,7 @@ from polyweather.admin.store import (
     OrderAction,
     OrderStatus,
 )
+from polyweather.admin.today import TodayStore
 
 PACKAGE_VERSION = version("polyweather")
 WEB_DIST = Path(
@@ -335,6 +337,27 @@ def create_app(
         store: AdminStore = Depends(store_dependency),  # noqa: B008
     ) -> JSONResponse:
         return _send(store.system(mode, datetime.now(UTC)))
+
+    def today_dependency(
+        store: AdminStore = Depends(store_dependency),  # noqa: B008
+    ) -> TodayStore:
+        return TodayStore(store.conn)
+
+    @app.get("/api/v1/today", tags=["read"])
+    def today(
+        today_store: TodayStore = Depends(today_dependency),  # noqa: B008
+    ) -> JSONResponse:
+        return _send(today_store.context(datetime.now(UTC)))
+
+    @app.get("/api/v1/events/{event_id}/observations", tags=["read"])
+    def event_observations(
+        event_id: Annotated[str, FastAPIPath(min_length=1, max_length=120)],
+        today_store: TodayStore = Depends(today_dependency),  # noqa: B008
+    ) -> JSONResponse:
+        payload = today_store.observations(event_id, datetime.now(UTC))
+        if payload is None:
+            raise HTTPException(status_code=404, detail="Unknown event")
+        return _send(payload)
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str) -> Response:
