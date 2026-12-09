@@ -1,11 +1,273 @@
 import { useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
-import type { GroupStats } from "@/api/types";
-import { BarChart, curveSeries, LineChart, timeAxisFormat } from "@/components/charts";
-import { Card, EmptyRow, ErrorPanel, Kpi, KpiStrip, LoadingPage, PageHead, Pnl, SideTag } from "@/components/ui";
-import { day, duration, money, num, pct, pnlClass, signedMoney, signedPct } from "@/lib/format";
+import type { CalibrationBucket, CalibrationStats, GroupStats, Journal, JournalEntry, JournalOutcome, Mode } from "@/api/types";
+import { BarChart, curveSeries, GroupedBarChart, LineChart, timeAxisFormat } from "@/components/charts";
+import {
+  Card,
+  Empty,
+  EmptyRow,
+  ErrorPanel,
+  Kpi,
+  KpiStrip,
+  LoadingPage,
+  PageHead,
+  Pill,
+  Pnl,
+  Segmented,
+  SideTag,
+} from "@/components/ui";
+import { cents, day, duration, money, num, pct, pnlClass, prob, shares, shortDt, signedMoney, signedPct } from "@/lib/format";
 import { useMode } from "@/lib/mode";
+
+const WIN_RULE =
+  "A trade wins when it settled in the money or was sold at a profit; any other close is a loss. " +
+  "Open positions are excluded. Trades are bucketed by the model probability of the side bought at the first filled buy.";
+
+const OUTCOMES: JournalOutcome[] = ["win", "loss", "open"];
+
+function bucketLabel(bucket: CalibrationBucket): string {
+  return bucket.lo === 0 ? `< ${bucket.hi.toFixed(2)}` : `${bucket.lo.toFixed(2)}–${bucket.hi.toFixed(2)}`;
+}
+
+function CalibrationRow({ label, stats, total = false }: { label: string; stats: CalibrationStats; total?: boolean }) {
+  return (
+    <tr className={total ? "total-row" : undefined}>
+      <td className={total ? "strong" : "mono"}>{label}</td>
+      <td className="num">{stats.trades}</td>
+      <td className="num">{prob(stats.avg_p)}</td>
+      <td className="num">
+        {stats.trades ? (
+          <>
+            {pct(stats.win_rate, 0)} <span className="muted">({stats.wins}/{stats.trades})</span>
+          </>
+        ) : (
+          <span className="muted">—</span>
+        )}
+      </td>
+      <td className="num">{cents(stats.avg_entry_price)}</td>
+      <td className="num">
+        <Pnl value={stats.trades ? stats.realized_pnl : null} />
+      </td>
+    </tr>
+  );
+}
+
+function Calibration({ calibration }: { calibration: Journal["calibration"] }) {
+  const groups = useMemo(
+    () =>
+      calibration.buckets.map((bucket) => ({
+        key: String(bucket.lo),
+        label: bucketLabel(bucket),
+        values: [bucket.avg_p, bucket.win_rate, bucket.avg_entry_price],
+        detail: bucket.trades ? `${bucket.trades} trades · ${bucket.wins} won` : "no closed trades",
+      })),
+    [calibration],
+  );
+  const title = (
+    <span className="help" title={WIN_RULE}>
+      Own-trade calibration
+    </span>
+  );
+  if (calibration.totals.trades < 1) {
+    return (
+      <Card title={title} sub="Model probability at entry against realized outcomes">
+        <Empty title="No closed trades yet" copy="Calibration needs at least one closed or settled position." />
+      </Card>
+    );
+  }
+  return (
+    <div className="grid grid-2">
+      <Card title={title} sub="Model probability at entry against realized outcomes, per entry-p bucket" flush>
+        <GroupedBarChart
+          label="Own-trade calibration"
+          groups={groups}
+          series={[
+            { label: "Avg model p", tone: "accent" },
+            { label: "Win rate", tone: "up" },
+            { label: "Avg entry price", tone: "muted" },
+          ]}
+          height={210}
+          yFormat={(value) => pct(value, 0)}
+        />
+      </Card>
+      <Card title="Calibration by entry p" sub="Closed and settled positions" flush>
+        <div className="table-wrap">
+          <table className="data compact">
+            <thead>
+              <tr>
+                <th title="Model probability of the side bought, at the first filled buy">Entry p</th>
+                <th className="num">Trades</th>
+                <th className="num">Avg model p %</th>
+                <th className="num" title={WIN_RULE}>
+                  <span className="help">Win rate</span>
+                </th>
+                <th className="num" title="Average fill price of the buys, fees excluded">
+                  Avg entry
+                </th>
+                <th className="num">Realized</th>
+              </tr>
+            </thead>
+            <tbody>
+              {calibration.buckets.map((bucket) => (
+                <CalibrationRow key={bucket.lo} label={bucketLabel(bucket)} stats={bucket} />
+              ))}
+              <CalibrationRow label="All" stats={calibration.totals} total />
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function ExitPill({ entry }: { entry: JournalEntry }) {
+  if (entry.exit === "open") return <Pill tone="info">Open</Pill>;
+  if (entry.exit === "settled_won") return <Pill tone="ok">Settled · won</Pill>;
+  if (entry.exit === "settled_lost") return <Pill tone="critical">Settled · lost</Pill>;
+  return (
+    <Pill tone={entry.outcome === "win" ? "ok" : "neutral"} title={`Sold by the ${entry.exit_reason ?? "unknown"} rule at ${cents(entry.exit_price)}`}>
+      Sold · {entry.exit_reason ?? "—"}
+    </Pill>
+  );
+}
+
+function TradeJournal({ journal }: { journal: Journal }) {
+  const [params, setParams] = useSearchParams();
+  const city = params.get("city") ?? "";
+  const outcome = OUTCOMES.find((value) => value === params.get("outcome"));
+  const { facets } = journal;
+  const rows = journal.trades.filter(
+    (entry) => (!city || entry.city === city) && (!outcome || entry.outcome === outcome),
+  );
+  const setFilter = (key: string, value: string | undefined) =>
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    });
+
+  return (
+    <Card
+      title="Trade journal"
+      sub={`One row per position with fills, newest first · ${facets.total} in total. Times in UTC.`}
+      actions={
+        <div className="filters">
+          <select
+            className="input"
+            value={city}
+            onChange={(event) => setFilter("city", event.target.value || undefined)}
+            aria-label="City"
+          >
+            <option value="">All cities</option>
+            {Object.entries(facets.cities).map(([name, count]) => (
+              <option key={name} value={name}>
+                {name} ({count})
+              </option>
+            ))}
+          </select>
+          <Segmented
+            label="Outcome"
+            value={outcome ?? "all"}
+            onChange={(value) => setFilter("outcome", value === "all" ? undefined : value)}
+            options={[
+              { value: "all", label: "All" },
+              { value: "win", label: `Won (${facets.outcomes.win})` },
+              { value: "loss", label: `Lost (${facets.outcomes.loss})` },
+              { value: "open", label: `Open (${facets.outcomes.open})` },
+            ]}
+          />
+        </div>
+      }
+      flush
+    >
+      <div className="table-wrap table-scroll">
+        <table className="data compact">
+          <thead>
+            <tr>
+              <th>Opened</th>
+              <th>Closed</th>
+              <th>City</th>
+              <th>Date</th>
+              <th>Bracket</th>
+              <th>Side</th>
+              <th className="num" title="Model probability of the side bought, at the first filled buy (%)">
+                Model p
+              </th>
+              <th className="num" title="Average fill price of the buys, fees excluded">
+                Avg entry
+              </th>
+              <th className="num">Shares</th>
+              <th className="num" title="Cash paid for the buys, fees included">
+                Invested
+              </th>
+              <th>Exit</th>
+              <th className="num">Realized</th>
+              <th className="num">ROI</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length ? (
+              rows.map((entry) => (
+                <tr key={entry.token_id}>
+                  <td className="mono muted">{shortDt(entry.opened_at)}</td>
+                  <td className="mono muted">{shortDt(entry.closed_at)}</td>
+                  <td className="strong">{entry.city}</td>
+                  <td className="mono">{day(entry.target_date)}</td>
+                  <td className="mono">{entry.bracket_label}</td>
+                  <td>
+                    <SideTag side={entry.side} />
+                  </td>
+                  <td className="num">{prob(entry.entry_prob)}</td>
+                  <td className="num">{cents(entry.entry_price)}</td>
+                  <td className="num">{shares(entry.shares)}</td>
+                  <td className="num">{money(entry.invested)}</td>
+                  <td>
+                    <ExitPill entry={entry} />
+                  </td>
+                  <td className="num">
+                    <Pnl value={entry.outcome === "open" && !entry.realized_pnl ? null : entry.realized_pnl} />
+                  </td>
+                  <td className="num">
+                    <Pnl value={entry.roi} kind="pct" />
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <EmptyRow
+                colSpan={13}
+                title="No trades"
+                copy={facets.total ? "No trade matches the filters." : "No position in this mode has a fill yet."}
+              />
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function JournalSections({ mode }: { mode: Mode }) {
+  const query = useQuery({
+    queryKey: queryKeys.journal(mode),
+    queryFn: () => api.journal(mode),
+    refetchInterval: 60_000,
+  });
+  if (query.isPending) return <LoadingPage cards={1} />;
+  if (query.isError) return <ErrorPanel message={query.error.message} onRetry={() => void query.refetch()} />;
+  return (
+    <>
+      <div className="section-gap">
+        <Calibration calibration={query.data.calibration} />
+      </div>
+      <div className="section-gap">
+        <TradeJournal journal={query.data} />
+      </div>
+    </>
+  );
+}
 
 function GroupTable({ title, rows, label }: { title: string; rows: (GroupStats & { name: string })[]; label: string }) {
   return (
@@ -103,7 +365,10 @@ export function PerformancePage() {
 
   return (
     <>
-      <PageHead title="Performance" sub="Equity, drawdown and P&L by day, city and side. A trade is a closed or settled position." />
+      <PageHead
+        title="Performance"
+        sub="Equity, drawdown, P&L by day, city and side, own-trade calibration and the trade journal. A trade is a closed or settled position."
+      />
       <KpiStrip>
         <Kpi
           label="Equity (last cycle)"
@@ -199,6 +464,7 @@ export function PerformancePage() {
       <div className="section-gap">
         <GroupTable title="By city" label="City" rows={byCity.map((row) => ({ ...row, name: row.city }))} />
       </div>
+      <JournalSections mode={mode} />
     </>
   );
 }

@@ -3,12 +3,15 @@
 Only the engine tables (``engine_*``), ``metar_reports`` and ``data_health`` are
 read. Every view is scoped to one trading ``mode`` ('paper' or 'live'); the
 per-event model state is mode-agnostic and is joined with that mode's positions.
+Cycle rows count only once finished (``finished_at > started_at``): the engine
+inserts a zero placeholder at cycle start and fills it in at the end.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from typing import Any, Literal
 
 from psycopg import Connection
@@ -29,12 +32,19 @@ ORDER_LIMIT_MAX = 2000
 METAR_OK_S = 90 * 60
 METAR_WARNING_S = 3 * 3600
 DEFAULT_MAX_OPEN_TAIL = EngineConfig().max_open_tail
+# Model and market disagree when |p - market_p| reaches this many probability points.
+DISAGREEMENT_GAP = 0.25
+# Entry-probability bucket edges for own-trade calibration; entries below the first
+# edge share one extra bucket, and the last bucket includes 1.0.
+CALIBRATION_EDGES = (0.80, 0.85, 0.90, 0.95, 1.00)
+_EPS = 1e-9
+_QUOTE_KEYS = ("yes_bid", "yes_ask", "no_bid", "no_ask")
 
 _CURVE_SQL = """
 WITH c AS (
     SELECT finished_at, equity, max(equity) OVER (ORDER BY finished_at) AS peak
     FROM engine_cycles
-    WHERE mode = %(mode)s AND finished_at >= %(origin)s
+    WHERE mode = %(mode)s AND finished_at > started_at AND finished_at >= %(origin)s
 )
 SELECT max(finished_at) AS at,
        (array_agg(equity ORDER BY finished_at DESC))[1] AS equity,
@@ -52,6 +62,11 @@ WITH fills AS (
     SELECT token_id,
            sum(filled_shares) FILTER (WHERE action = 'BUY') AS bought_shares,
            sum(filled_shares * avg_price + fee) FILTER (WHERE action = 'BUY') AS bought_cost,
+           sum(filled_shares * avg_price) FILTER (WHERE action = 'BUY') AS bought_notional,
+           (array_agg(prob ORDER BY created_at, order_id)
+               FILTER (WHERE action = 'BUY'))[1] AS entry_prob,
+           (array_agg(reason ORDER BY created_at DESC, order_id DESC)
+               FILTER (WHERE action = 'SELL'))[1] AS exit_reason,
            sum(filled_shares) FILTER (WHERE action = 'SELL') AS sold_shares,
            sum(filled_shares * avg_price - fee) FILTER (WHERE action = 'SELL') AS sold_proceeds,
            sum(fee) AS fees
@@ -62,8 +77,8 @@ WITH fills AS (
 SELECT p.token_id, p.event_id, p.event_slug, p.station_id, p.city, p.target_date,
        p.market_id, p.bracket_label, p.side, p.shares, p.cost, p.realized_pnl,
        p.status, p.opened_at, p.updated_at, p.closed_at, p.mark_bid, p.mark_at,
-       p.settle_value, f.bought_shares, f.bought_cost, f.sold_shares,
-       f.sold_proceeds, f.fees
+       p.settle_value, f.bought_shares, f.bought_cost, f.bought_notional, f.entry_prob,
+       f.exit_reason, f.sold_shares, f.sold_proceeds, f.fees
 FROM engine_positions p
 LEFT JOIN fills f ON f.token_id = p.token_id
 WHERE p.mode = %(mode)s
@@ -135,6 +150,7 @@ def _position(row: dict[str, Any], now: datetime) -> dict[str, Any]:
         "cost": cost,
         "avg_cost": _ratio(cost, shares),
         "entry_price": _ratio(bought_cost, bought_shares) or _ratio(cost, shares),
+        "entry_prob": _f(row["entry_prob"]),
         "exit_price": exit_price,
         "invested": invested,
         "mark_bid": mark_bid,
@@ -190,6 +206,108 @@ def _bracket_sort_key(bracket: dict[str, Any]) -> tuple[float, str]:
     return (float("-inf") if lower is None else lower, str(bracket.get("label", "")))
 
 
+def _mid(bid: float | None, ask: float | None) -> float | None:
+    return (bid + ask) / 2 if bid is not None and ask is not None else None
+
+
+def _market_p(
+    yes_bid: float | None,
+    yes_ask: float | None,
+    no_bid: float | None,
+    no_ask: float | None,
+) -> float | None:
+    """Market-implied YES probability: the YES mid, else one minus the NO mid."""
+    yes = _mid(yes_bid, yes_ask)
+    if yes is not None:
+        return yes
+    no = _mid(no_bid, no_ask)
+    return None if no is None else 1.0 - no
+
+
+def _disagrees(gap: float | None) -> bool:
+    return gap is not None and abs(gap) >= DISAGREEMENT_GAP - _EPS
+
+
+def _exit_reason(reason: str | None) -> str | None:
+    """The rule that sold a position: ``fair_value: bid=...`` -> ``fair_value``."""
+    return reason.split(":", 1)[0].strip() or None if reason else None
+
+
+def _journal_entry(row: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """One position lifecycle (mode, token) that has at least one filled BUY."""
+    position = _position(row, now)
+    bought_shares = _f(row["bought_shares"])
+    realized = position["realized_pnl"]
+    if row["status"] == "open":
+        exit_route, outcome = "open", "open"
+    elif row["status"] == "settled":
+        won = (position["settle_value"] or 0.0) > 0
+        exit_route, outcome = ("settled_won", "win") if won else ("settled_lost", "loss")
+    else:
+        exit_route, outcome = "sold", "win" if realized > 0 else "loss"
+    return {
+        "token_id": row["token_id"],
+        "event_slug": row["event_slug"],
+        "city": row["city"],
+        "target_date": row["target_date"],
+        "bracket_label": row["bracket_label"],
+        "side": row["side"],
+        "status": row["status"],
+        "opened_at": position["opened_at"],
+        "closed_at": position["closed_at"],
+        "hold_s": position["hold_s"],
+        "entry_prob": position["entry_prob"],
+        "entry_price": _ratio(_f(row["bought_notional"]), bought_shares),
+        "shares": bought_shares,
+        "invested": position["invested"],
+        "fees": position["fees"],
+        "exit": exit_route,
+        "exit_reason": _exit_reason(row["exit_reason"]) if exit_route == "sold" else None,
+        "exit_price": position["exit_price"],
+        "outcome": outcome,
+        "realized_pnl": realized,
+        "unrealized_pnl": position["unrealized_pnl"],
+        "roi": position["roi"],
+    }
+
+
+def _calibration_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
+    count = len(trades)
+    wins = sum(1 for trade in trades if trade["outcome"] == "win")
+    prices = [trade["entry_price"] for trade in trades if trade["entry_price"] is not None]
+    return {
+        "trades": count,
+        "wins": wins,
+        "win_rate": wins / count if count else None,
+        "avg_p": sum(trade["entry_prob"] for trade in trades) / count if count else None,
+        "avg_entry_price": sum(prices) / len(prices) if prices else None,
+        "realized_pnl": sum(trade["realized_pnl"] for trade in trades),
+    }
+
+
+def _calibration(entries: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Closed and settled trades bucketed by the model probability at first entry.
+
+    A trade wins when it settled in the money or was sold at a profit.
+    """
+    closed = [
+        entry for entry in entries if entry["outcome"] != "open" and entry["entry_prob"] is not None
+    ]
+    top = CALIBRATION_EDGES[-1]
+    bounds = list(pairwise(CALIBRATION_EDGES))
+    if any(entry["entry_prob"] < CALIBRATION_EDGES[0] for entry in closed):
+        bounds.insert(0, (0.0, CALIBRATION_EDGES[0]))
+    buckets = []
+    for lo, hi in bounds:
+        members = [
+            entry
+            for entry in closed
+            if lo <= entry["entry_prob"] < hi or (hi == top and entry["entry_prob"] >= hi)
+        ]
+        buckets.append({"lo": lo, "hi": hi, **_calibration_stats(members)})
+    return {"buckets": buckets, "totals": _calibration_stats(closed)}
+
+
 class AdminStore:
     def __init__(self, conn: Connection[dict[str, Any]]) -> None:
         self.conn = conn
@@ -230,7 +348,7 @@ class AdminStore:
             """
             SELECT min(finished_at) AS first, max(finished_at) AS last
             FROM engine_cycles
-            WHERE mode = %(mode)s AND finished_at >= %(since)s
+            WHERE mode = %(mode)s AND finished_at > started_at AND finished_at >= %(since)s
             """,
             {"mode": mode, "since": now - timedelta(days=CURVE_MAX_DAYS)},
         )
@@ -253,7 +371,8 @@ class AdminStore:
 
     def last_cycle(self, mode: Mode, now: datetime) -> dict[str, Any] | None:
         row = self._one(
-            f"SELECT {_CYCLE_COLUMNS} FROM engine_cycles WHERE mode = %(mode)s "
+            f"SELECT {_CYCLE_COLUMNS} FROM engine_cycles "
+            "WHERE mode = %(mode)s AND finished_at > started_at "
             "ORDER BY started_at DESC LIMIT 1",
             {"mode": mode},
         )
@@ -314,7 +433,7 @@ class AdminStore:
         baseline_row = self._one(
             """
             SELECT equity FROM engine_cycles
-            WHERE mode = %(mode)s AND finished_at < %(midnight)s
+            WHERE mode = %(mode)s AND finished_at > started_at AND finished_at < %(midnight)s
             ORDER BY finished_at DESC LIMIT 1
             """,
             {"mode": mode, "midnight": midnight},
@@ -369,7 +488,7 @@ class AdminStore:
         row = self._one(
             """
             SELECT config->'max_open_tail' AS value FROM engine_cycles
-            WHERE mode = %(mode)s
+            WHERE mode = %(mode)s AND finished_at > started_at
             ORDER BY started_at DESC LIMIT 1
             """,
             {"mode": mode},
@@ -424,25 +543,32 @@ class AdminStore:
             max_so_far = _f(row["max_so_far"])
             brackets = []
             exposure = 0.0
+            disagreement = False
             for raw in sorted(row["brackets"] or [], key=_bracket_sort_key):
                 lower = _f(raw.get("lower"))
                 upper = _f(raw.get("upper"))
                 dead = max_so_far is not None and upper is not None and upper < max_so_far
                 holding = by_bracket.get((row["event_id"], str(raw.get("market_id"))), [])
                 exposure += sum(position["cost"] for position in holding)
+                p = _f(raw.get("p"))
+                quotes = {key: _f(raw.get(key)) for key in _QUOTE_KEYS}
+                market_p = _market_p(**quotes)
+                gap = p - market_p if p is not None and market_p is not None else None
+                resolved_yes = raw.get("resolved_yes")
+                if not dead and resolved_yes is None and _disagrees(gap):
+                    disagreement = True
                 brackets.append(
                     {
                         "label": raw.get("label"),
                         "market_id": raw.get("market_id"),
                         "lower": lower,
                         "upper": upper,
-                        "p": _f(raw.get("p")),
+                        "p": p,
                         "p_lcb": _f(raw.get("p_lcb")),
-                        "yes_bid": _f(raw.get("yes_bid")),
-                        "yes_ask": _f(raw.get("yes_ask")),
-                        "no_bid": _f(raw.get("no_bid")),
-                        "no_ask": _f(raw.get("no_ask")),
-                        "resolved_yes": raw.get("resolved_yes"),
+                        **quotes,
+                        "market_p": market_p,
+                        "gap": gap,
+                        "resolved_yes": resolved_yes,
                         "dead": dead,
                         "contains_max": max_so_far is not None
                         and not dead
@@ -450,6 +576,7 @@ class AdminStore:
                         "positions": holding,
                     },
                 )
+            anchored = row["open_tail"] is not None and float(row["open_tail"]) <= max_open_tail
             events.append(
                 {
                     "event_id": row["event_id"],
@@ -468,8 +595,9 @@ class AdminStore:
                     "updated_age_s": _age(now, row["updated_at"]),
                     "analog_days": row["analog_days"],
                     "open_tail": _f(row["open_tail"]),
-                    "anchored": row["open_tail"] is not None
-                    and float(row["open_tail"]) <= max_open_tail,
+                    "anchored": anchored,
+                    # An open bracket of a tradable (anchored) event is priced far from the model.
+                    "disagreement": anchored and row["status"] != "closed" and disagreement,
                     "status": row["status"],
                     "positions": sum(len(b["positions"]) for b in brackets),
                     "exposure": exposure,
@@ -484,6 +612,7 @@ class AdminStore:
             "now": now,
             "since": since,
             "max_open_tail": max_open_tail,
+            "disagreement_gap": DISAGREEMENT_GAP,
             "events": events,
             "cities": len({event["city"] for event in events}),
             "status_counts": status_counts,
@@ -514,6 +643,30 @@ class AdminStore:
                 "closed_count": len(history),
                 "realized_pnl": sum(row["realized_pnl"] for row in rows),
             },
+        }
+
+    def journal(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        """One row per position lifecycle with fills, newest first, and own-trade calibration."""
+        entries = [
+            _journal_entry(row, now)
+            for row in self._rows(_POSITIONS_SQL, {"mode": mode})
+            if row["bought_shares"]
+        ]
+        cities: dict[str, int] = {}
+        outcomes = {"open": 0, "win": 0, "loss": 0}
+        for entry in entries:
+            cities[entry["city"]] = cities.get(entry["city"], 0) + 1
+            outcomes[entry["outcome"]] += 1
+        return {
+            "mode": mode,
+            "now": now,
+            "trades": entries[:HISTORY_LIMIT],
+            "facets": {
+                "cities": dict(sorted(cities.items())),
+                "outcomes": outcomes,
+                "total": len(entries),
+            },
+            "calibration": _calibration(entries),
         }
 
     def orders(
@@ -612,7 +765,7 @@ class AdminStore:
                 SELECT DISTINCT ON ((finished_at AT TIME ZONE 'UTC')::date)
                        (finished_at AT TIME ZONE 'UTC')::date AS day, equity
                 FROM engine_cycles
-                WHERE mode = %(mode)s
+                WHERE mode = %(mode)s AND finished_at > started_at
                 ORDER BY (finished_at AT TIME ZONE 'UTC')::date, finished_at DESC
                 """,
                 {"mode": mode},
@@ -770,7 +923,8 @@ class AdminStore:
         cycles = [
             self._cycle(row, now)
             for row in self._rows(
-                f"SELECT {_CYCLE_COLUMNS} FROM engine_cycles WHERE mode = %(mode)s "
+                f"SELECT {_CYCLE_COLUMNS} FROM engine_cycles "
+                "WHERE mode = %(mode)s AND finished_at > started_at "
                 "ORDER BY started_at DESC LIMIT %(limit)s",
                 {"mode": mode, "limit": CYCLE_LIMIT},
             )
@@ -785,7 +939,7 @@ class AdminStore:
                    count(*) FILTER (WHERE halted) AS halted_cycles,
                    coalesce(sum(orders), 0) AS orders
             FROM engine_cycles
-            WHERE mode = %(mode)s AND started_at >= %(since)s
+            WHERE mode = %(mode)s AND finished_at > started_at AND started_at >= %(since)s
             """,
                 {"mode": mode, "since": now - timedelta(hours=24)},
             )
@@ -794,7 +948,7 @@ class AdminStore:
         config = self._one(
             """
             SELECT cycle_id, finished_at, config FROM engine_cycles
-            WHERE mode = %(mode)s
+            WHERE mode = %(mode)s AND finished_at > started_at
             ORDER BY started_at DESC LIMIT 1
             """,
             {"mode": mode},

@@ -24,6 +24,7 @@ import {
   centsValue,
   day,
   duration,
+  isNum,
   money,
   pct,
   pnlClass,
@@ -35,6 +36,8 @@ import {
 import { useMode } from "@/lib/mode";
 
 const STALE_CYCLE_S = 10 * 60;
+// Float slack so a gap of exactly the threshold is flagged, matching the API.
+const GAP_EPS = 1e-9;
 
 function SummaryStrip({ summary }: { summary: Summary }) {
   const { kpis, last_cycle: cycle } = summary;
@@ -104,7 +107,7 @@ function Quote({ bid, ask }: { bid: number | null; ask: number | null }) {
   );
 }
 
-function BracketRow({ bracket }: { bracket: Bracket }) {
+function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold: number }) {
   const classes = [
     bracket.dead || bracket.resolved_yes === false ? "dead" : "",
     bracket.contains_max ? "hit" : "",
@@ -115,6 +118,7 @@ function BracketRow({ bracket }: { bracket: Bracket }) {
     .join(" ");
   const p = bracket.p ?? 0;
   const resolved = bracket.resolved_yes !== null && bracket.resolved_yes !== undefined;
+  const disagrees = isNum(bracket.gap) && Math.abs(bracket.gap) >= gapThreshold - GAP_EPS;
   return (
     <tr className={classes}>
       <td className="ladder-label" title={bracket.label}>
@@ -125,11 +129,19 @@ function BracketRow({ bracket }: { bracket: Bracket }) {
         ) : null}
         {bracket.label}
       </td>
-      <td className="num prob-cell">
+      <td className="num prob-cell" title={`Model p ${prob(bracket.p)} · lcb ${prob(bracket.p_lcb)}`}>
         <span className="prob-bar" style={{ width: `${Math.min(100, Math.max(0, p * 100))}%` }} />
         <span className="prob-value">{prob(bracket.p)}</span>
       </td>
-      <td className="num muted">{prob(bracket.p_lcb)}</td>
+      <td
+        className={`num mkt-cell${disagrees ? " disagree" : ""}`}
+        title={
+          disagrees ? `Model and market disagree by ${Math.round(Math.abs(bracket.gap ?? 0) * 100)} points` : undefined
+        }
+      >
+        {prob(bracket.market_p)}
+      </td>
+      <td className="num muted lcb-cell">{prob(bracket.p_lcb)}</td>
       <td className="num quote">
         <Quote bid={bracket.yes_bid} ask={bracket.yes_ask} />
       </td>
@@ -179,7 +191,7 @@ function OpenTailPill({ event, threshold }: { event: EngineEvent; threshold: num
   );
 }
 
-function EventCard({ event, threshold }: { event: EngineEvent; threshold: number }) {
+function EventCard({ event, threshold, gapThreshold }: { event: EngineEvent; threshold: number; gapThreshold: number }) {
   const obsTone = event.obs_age_s === null ? "critical" : event.obs_age_s > 3 * 3600 ? "warning" : "neutral";
   return (
     <article className={`ladder-card status-${event.status} ${event.positions ? "has-position" : ""}`}>
@@ -192,6 +204,14 @@ function EventCard({ event, threshold }: { event: EngineEvent; threshold: number
         </div>
         <div className="ladder-pills">
           {event.positions ? <Pill tone="info">{event.positions} pos</Pill> : null}
+          {event.disagreement ? (
+            <Pill
+              tone="warning"
+              title={`An open bracket is priced at least ${Math.round(gapThreshold * 100)} points away from the model`}
+            >
+              Disagreement
+            </Pill>
+          ) : null}
           {event.status === "closed" ? null : <OpenTailPill event={event} threshold={threshold} />}
           <EventStatusPill status={event.status} />
         </div>
@@ -217,31 +237,33 @@ function EventCard({ event, threshold }: { event: EngineEvent; threshold: number
       </div>
       {event.brackets.length ? (
         <table className="ladder">
-          <colgroup>
-            <col />
-            <col className="col-p" />
-            <col className="col-lcb" />
-            <col className="col-quote" />
-            <col className="col-quote" />
-            <col className="col-position" />
-          </colgroup>
           <thead>
             <tr>
               <th>Bracket</th>
-              <th className="num">p %</th>
-              <th className="num">lcb</th>
-              <th className="num" title="YES best bid / best ask, in cents">
+              <th className="num col-p" title="Model probability (%)">
+                p %
+              </th>
+              <th
+                className="num col-mkt"
+                title={`Market-implied YES probability (%): mid of the YES bid/ask, else 1 − mid of the NO bid/ask. Amber when model and market disagree by ≥ ${Math.round(gapThreshold * 100)} points.`}
+              >
+                Mkt %
+              </th>
+              <th className="num col-lcb lcb-cell" title="Lower confidence bound of the model probability (%)">
+                lcb
+              </th>
+              <th className="num col-quote" title="YES best bid / best ask, in cents">
                 YES b/a
               </th>
-              <th className="num" title="NO best bid / best ask, in cents">
+              <th className="num col-quote" title="NO best bid / best ask, in cents">
                 NO b/a
               </th>
-              <th className="num">Position</th>
+              <th className="num col-position">Position</th>
             </tr>
           </thead>
           <tbody>
             {event.brackets.map((bracket) => (
-              <BracketRow key={bracket.market_id ?? bracket.label} bracket={bracket} />
+              <BracketRow key={bracket.market_id ?? bracket.label} bracket={bracket} gapThreshold={gapThreshold} />
             ))}
           </tbody>
         </table>
@@ -316,6 +338,7 @@ export function TodayPage() {
   const statusCounts = Object.entries(events.data?.status_counts ?? {}).sort((a, b) => b[1] - a[1]);
   const anchoredCount = events.data?.events.filter((event) => event.anchored && event.status !== "closed").length ?? 0;
   const threshold = events.data?.max_open_tail ?? 0.1;
+  const gapThreshold = events.data?.disagreement_gap ?? 0.25;
 
   return (
     <>
@@ -381,7 +404,7 @@ export function TodayPage() {
       ) : visible.length ? (
         <div className="ladder-grid">
           {visible.map((event) => (
-            <EventCard key={event.event_id} event={event} threshold={threshold} />
+            <EventCard key={event.event_id} event={event} threshold={threshold} gapThreshold={gapThreshold} />
           ))}
         </div>
       ) : (

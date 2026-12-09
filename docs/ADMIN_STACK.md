@@ -8,10 +8,10 @@ This is a read-only operations console for the trading engine. It is built with 
 
 | Page | Route | Shows |
 |---|---|---|
-| Today | `/` | One card per event: running max, model `p` / `p_lcb` per bracket, quotes, positions. Events with no prices and no positions sit behind *Show inactive* |
+| Today | `/` | One card per event: running max, model `p` / `p_lcb` and market-implied `Mkt %` per bracket, quotes, positions. A bracket whose model and market differ by 25 points or more is shaded amber; an anchored event with such an open bracket gets a *Disagreement* pill. Events with no prices and no positions sit behind *Show inactive* |
 | Positions | `/positions` | Open and settled positions with cost, mark and P&L |
 | Orders | `/orders` | Orders, including fills and exit reason |
-| Performance | `/performance` | Equity, realized P&L and performance over time |
+| Performance | `/performance` | Equity, realized P&L and performance over time; own-trade calibration (closed trades bucketed by entry model probability against their win rate and entry price); a trade journal with one row per position, filterable by city and outcome |
 | System | `/system` | Data freshness, engine cycles, halt state and configuration |
 
 ## API
@@ -22,10 +22,11 @@ All endpoints are `GET`, read-only and `Cache-Control: no-store`. Each takes
 | Endpoint | Content |
 |---|---|
 | `/api/v1/summary` | Equity, cash, exposure and today's P&L |
-| `/api/v1/events` | Per-event engine state (`engine_event_state`) |
+| `/api/v1/events` | Per-event engine state (`engine_event_state`). Each bracket adds `market_p` (YES mid, else 1 − NO mid, else null) and `gap = p − market_p`; each event adds `disagreement` |
 | `/api/v1/positions` | `engine_positions` |
 | `/api/v1/orders` | `engine_orders` |
 | `/api/v1/performance` | Equity curve and realized results |
+| `/api/v1/journal` | One row per position with fills: entry model probability (first filled buy), average entry price, invested, exit route (settled won/lost, sold with its rule, open), realized P&L and ROI; plus calibration buckets. A trade wins when it settled in the money or was sold at a profit |
 | `/api/v1/system` | Freshness, cycles and configuration |
 
 `/healthz` checks the process and `/readyz` checks Postgres.

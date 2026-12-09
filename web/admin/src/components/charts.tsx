@@ -355,3 +355,128 @@ export function BarChart({
     </div>
   );
 }
+
+export interface BarGroup {
+  key: string;
+  label: string;
+  /** One value per series; null leaves the slot empty. */
+  values: (number | null)[];
+  detail?: string;
+}
+
+/** Side-by-side bars per group on a fixed 0..yMax scale, with a legend. */
+export function GroupedBarChart({
+  groups,
+  series,
+  height = 200,
+  yMax = 1,
+  yFormat,
+  label,
+  empty = "No data yet",
+}: {
+  groups: BarGroup[];
+  series: { label: string; tone: ChartTone }[];
+  height?: number;
+  yMax?: number;
+  yFormat: (value: number) => string;
+  label: string;
+  empty?: string;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+
+  const geometry = useMemo(() => {
+    if (!groups.length || width <= 0) return null;
+    const innerW = Math.max(10, width - PAD.left - PAD.right);
+    const innerH = height - PAD.top - PAD.bottom;
+    const sy = (y: number) => PAD.top + (1 - Math.min(y, yMax) / yMax) * innerH;
+    const slot = innerW / groups.length;
+    const barW = Math.max(3, Math.min(22, (slot * 0.75) / Math.max(1, series.length)));
+    return { sy, slot, barW, ticks: yTicks(0, yMax) };
+  }, [groups, series.length, width, height, yMax]);
+
+  const hovered = hover !== null ? groups[hover] : null;
+
+  return (
+    <div className="chart-block">
+      <div className="chart" ref={ref} style={{ height }}>
+        {!groups.length ? (
+          <div className="chart-empty">{empty}</div>
+        ) : geometry ? (
+          <>
+            <svg width={width} height={height} role="img" aria-label={label} onPointerLeave={() => setHover(null)}>
+              {geometry.ticks.map((tick) => (
+                <g key={tick}>
+                  <line className="grid" x1={PAD.left} x2={width - PAD.right} y1={geometry.sy(tick)} y2={geometry.sy(tick)} />
+                  <text className="axis" x={PAD.left - 8} y={geometry.sy(tick) + 3} textAnchor="end">
+                    {yFormat(tick)}
+                  </text>
+                </g>
+              ))}
+              {groups.map((group, index) => {
+                const center = PAD.left + geometry.slot * (index + 0.5);
+                const start = center - (geometry.barW * series.length) / 2;
+                return (
+                  <g key={group.key} onPointerEnter={() => setHover(index)}>
+                    <rect
+                      className="hit"
+                      x={center - geometry.slot / 2}
+                      y={PAD.top}
+                      width={geometry.slot}
+                      height={height - PAD.top - PAD.bottom}
+                    />
+                    {group.values.map((value, item) => {
+                      if (value === null) return null;
+                      const top = geometry.sy(value);
+                      return (
+                        <rect
+                          key={item}
+                          className={`bar ${series[item]?.tone ?? "muted"} ${hover === index ? "active" : ""}`}
+                          x={start + geometry.barW * item + 1}
+                          y={top}
+                          width={geometry.barW - 2}
+                          height={Math.max(1, geometry.sy(0) - top)}
+                          rx={2}
+                        />
+                      );
+                    })}
+                    <text className="axis" x={center} y={height - 6} textAnchor="middle">
+                      {group.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+            {hovered && hover !== null ? (
+              <div
+                className="chart-tip"
+                style={{ left: Math.min(Math.max(PAD.left + geometry.slot * (hover + 0.5), 90), width - 90) }}
+              >
+                <div className="chart-tip-x">{hovered.label}</div>
+                {series.map((item, index) => {
+                  const value = hovered.values[index];
+                  return (
+                    <div key={item.label} className="chart-tip-row">
+                      <span className={`swatch ${item.tone}`} />
+                      <span>{item.label}</span>
+                      <strong>{value === null || value === undefined ? "—" : yFormat(value)}</strong>
+                    </div>
+                  );
+                })}
+                {hovered.detail ? <div className="chart-tip-detail">{hovered.detail}</div> : null}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+      <div className="chart-legend">
+        {series.map((item) => (
+          <span key={item.label}>
+            <span className={`swatch ${item.tone}`} />
+            {item.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}

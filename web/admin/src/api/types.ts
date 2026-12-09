@@ -93,6 +93,10 @@ export interface Bracket {
   yes_ask: number | null;
   no_bid: number | null;
   no_ask: number | null;
+  /** Market-implied YES probability: YES mid, else 1 − NO mid; null without a two-sided book. */
+  market_p: number | null;
+  /** Model p minus market_p. */
+  gap: number | null;
   dead: boolean;
   contains_max: boolean;
   resolved_yes: boolean | null;
@@ -117,6 +121,8 @@ export interface EngineEvent {
   analog_days: number;
   open_tail: number | null;
   anchored: boolean;
+  /** Anchored event with an open bracket whose |gap| reaches the disagreement threshold. */
+  disagreement: boolean;
   status: EventStatus;
   positions: number;
   exposure: number;
@@ -128,6 +134,7 @@ export interface Events {
   now: string;
   since: string;
   max_open_tail: number;
+  disagreement_gap: number;
   events: EngineEvent[];
   cities: number;
   status_counts: Record<string, number>;
@@ -148,6 +155,7 @@ export interface Position {
   cost: number;
   avg_cost: number | null;
   entry_price: number | null;
+  entry_prob: number | null;
   exit_price: number | null;
   invested: number | null;
   mark_bid: number | null;
@@ -272,6 +280,63 @@ export interface Performance {
   daily: DailyPnl[];
   by_city: (GroupStats & { city: string })[];
   by_side: (GroupStats & { side: Side })[];
+}
+
+export type JournalExit = "open" | "settled_won" | "settled_lost" | "sold";
+export type JournalOutcome = "open" | "win" | "loss";
+
+export interface JournalEntry {
+  token_id: string;
+  event_slug: string;
+  city: string;
+  target_date: string;
+  bracket_label: string;
+  side: Side;
+  status: PositionStatus;
+  opened_at: string;
+  closed_at: string | null;
+  hold_s: number | null;
+  entry_prob: number | null;
+  entry_price: number | null;
+  shares: number;
+  invested: number | null;
+  fees: number;
+  exit: JournalExit;
+  exit_reason: string | null;
+  exit_price: number | null;
+  outcome: JournalOutcome;
+  realized_pnl: number;
+  unrealized_pnl: number | null;
+  roi: number | null;
+}
+
+export interface CalibrationStats {
+  trades: number;
+  wins: number;
+  win_rate: number | null;
+  avg_p: number | null;
+  avg_entry_price: number | null;
+  realized_pnl: number;
+}
+
+export interface CalibrationBucket extends CalibrationStats {
+  lo: number;
+  hi: number;
+}
+
+export interface Journal {
+  mode: Mode;
+  now: string;
+  trades: JournalEntry[];
+  facets: {
+    cities: Record<string, number>;
+    outcomes: Record<JournalOutcome, number>;
+    total: number;
+  };
+  calibration: {
+    buckets: CalibrationBucket[];
+    totals: CalibrationStats;
+  };
 }
 
 export interface MetarFreshness {

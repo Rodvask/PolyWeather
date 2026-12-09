@@ -1,5 +1,6 @@
 import type {
   Events,
+  Journal,
   Me,
   Meta,
   Mode,
@@ -125,6 +126,7 @@ export const api = {
   orders: (mode: Mode, filters: OrderFilters) =>
     request<Orders>(`/api/v1/orders?${query({ mode, ...filters })}`),
   performance: (mode: Mode) => request<Performance>(`/api/v1/performance?${query({ mode })}`),
+  journal: (mode: Mode) => request<Journal>(`/api/v1/journal?${query({ mode })}`),
   system: (mode: Mode) => request<SystemView>(`/api/v1/system?${query({ mode })}`),
 };
 
@@ -136,5 +138,6 @@ export const queryKeys = {
   positions: (mode: Mode) => ["positions", mode] as const,
   orders: (mode: Mode, filters: OrderFilters) => ["orders", mode, filters] as const,
   performance: (mode: Mode) => ["performance", mode] as const,
+  journal: (mode: Mode) => ["journal", mode] as const,
   system: (mode: Mode) => ["system", mode] as const,
 };

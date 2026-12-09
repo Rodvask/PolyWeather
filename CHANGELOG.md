@@ -17,6 +17,11 @@ All notable changes to PolyWeather are documented here. The format follows
 - Trade notifications: every fill, settlement and daily-loss-limit pause is
   posted to `TRADE_WEBHOOK_URL` (Discord/Slack) and/or Telegram
   (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) without delaying the cycle.
+- Today shows the market-implied probability (`Mkt %`) next to the model's
+  and flags brackets and events where they disagree by 25 points or more.
+- Performance has a trade journal (entry probability, price, exit route,
+  P&L per position) and a calibration table of our own closed trades by
+  entry probability (`/api/v1/journal`).
 
 ### Changed
 

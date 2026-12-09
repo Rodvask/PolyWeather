@@ -322,6 +322,13 @@ def create_app(
     ) -> JSONResponse:
         return _send(store.performance(mode, datetime.now(UTC)))
 
+    @app.get("/api/v1/journal", tags=["read"])
+    def journal(
+        mode: Mode = "paper",
+        store: AdminStore = Depends(store_dependency),  # noqa: B008
+    ) -> JSONResponse:
+        return _send(store.journal(mode, datetime.now(UTC)))
+
     @app.get("/api/v1/system", tags=["read"])
     def system(
         mode: Mode = "paper",

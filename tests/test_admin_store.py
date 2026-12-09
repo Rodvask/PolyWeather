@@ -28,7 +28,7 @@ ENGINE_TABLES = (
     "engine_event_state",
     "engine_accounts",
 )
-VIEWS = ("summary", "events", "positions", "orders", "performance", "system")
+VIEWS = ("summary", "events", "positions", "orders", "performance", "journal", "system")
 
 
 @pytest.fixture(scope="module")
@@ -109,8 +109,8 @@ def _position(
     closed_at: datetime | None = None,
     mark_bid: float | None = None,
     settle_value: float | None = None,
+    opened_at: datetime = NOW - timedelta(hours=6),
 ) -> None:
-    opened = NOW - timedelta(hours=6)
     conn.execute(
         """
         INSERT INTO engine_positions (mode, token_id, event_id, event_slug, station_id,
@@ -134,7 +134,7 @@ def _position(
             cost,
             realized,
             status,
-            opened,
+            opened_at,
             NOW,
             closed_at,
             mark_bid,
@@ -157,16 +157,33 @@ def _order(
     fee: float = 0.0,
     status: str = "filled",
     created_at: datetime = NOW - timedelta(hours=1),
+    prob: float = 0.6,
+    reason: str = "edge",
 ) -> None:
     conn.execute(
         """
         INSERT INTO engine_orders (mode, created_at, event_id, event_slug, station_id, city,
             target_date, market_id, bracket_label, token_id, side, action, reason, prob,
             prob_lcb, limit_price, requested_shares, filled_shares, avg_price, fee, status)
-        VALUES (%s, %s, 'evt', 'evt', 'st', %s, %s, 'm', 'b', %s, %s, %s, 'edge', 0.6,
+        VALUES (%s, %s, 'evt', 'evt', 'st', %s, %s, 'm', 'b', %s, %s, %s, %s, %s,
                 0.5, 0.5, %s, %s, %s, %s, %s)
         """,
-        (mode, created_at, city, TODAY, token, side, action, filled, filled, price, fee, status),
+        (
+            mode,
+            created_at,
+            city,
+            TODAY,
+            token,
+            side,
+            action,
+            reason,
+            prob,
+            filled,
+            filled,
+            price,
+            fee,
+            status,
+        ),
     )
 
 
@@ -190,17 +207,43 @@ def book(conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
     _cycle(conn, "live", NOW - timedelta(minutes=1), 20)
 
     brackets = [
-        {"label": "66+", "market_id": "m66", "lower": 66, "upper": None, "p": 0.1},
+        # No YES quotes: the market price comes from the NO book (1 - 0.50).
+        {
+            "label": "66+",
+            "market_id": "m66",
+            "lower": 66,
+            "upper": None,
+            "p": 0.1,
+            "no_bid": 0.48,
+            "no_ask": 0.52,
+        },
         {
             "label": "<=61",
             "market_id": "m61",
             "lower": None,
             "upper": 61,
             "p": 0.0,
+            "yes_ask": 0.01,
             "resolved_yes": False,
         },
-        {"label": "64-65", "market_id": "m64", "lower": 64, "upper": 65, "p": 0.7},
-        {"label": "62-63", "market_id": "m62", "lower": 62, "upper": 63, "p": 0.0},
+        {
+            "label": "64-65",
+            "market_id": "m64",
+            "lower": 64,
+            "upper": 65,
+            "p": 0.7,
+            "yes_bid": 0.62,
+            "yes_ask": 0.66,
+        },
+        {
+            "label": "62-63",
+            "market_id": "m62",
+            "lower": 62,
+            "upper": 63,
+            "p": 0.0,
+            "yes_bid": 0.3,
+            "yes_ask": 0.4,
+        },
     ]
     conn.execute(
         """
@@ -258,6 +301,7 @@ def book(conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
         status="settled",
         closed_at=datetime(2031, 3, 9, 20, tzinfo=UTC),
         settle_value=0,
+        opened_at=datetime(2031, 3, 9, 15, tzinfo=UTC),
     )
     _position(
         conn,
@@ -271,10 +315,27 @@ def book(conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
         mark_bid=0.9,
     )
 
-    _order(conn, "tok-a", "BUY", filled=10, price=0.41, fee=0.1)
-    _order(conn, "tok-b", "BUY", side="NO", filled=5, price=0.6)
-    _order(conn, "tok-c", "BUY", filled=10, price=0.40, fee=0.1)
-    _order(conn, "tok-c", "SELL", filled=10, price=0.56)
+    _order(conn, "tok-a", "BUY", filled=10, price=0.41, fee=0.1, prob=0.82)
+    _order(conn, "tok-b", "BUY", side="NO", filled=5, price=0.6, prob=0.75)
+    _order(
+        conn,
+        "tok-c",
+        "BUY",
+        filled=10,
+        price=0.40,
+        fee=0.1,
+        prob=0.86,
+        created_at=NOW - timedelta(hours=2),
+    )
+    _order(
+        conn,
+        "tok-c",
+        "SELL",
+        filled=10,
+        price=0.56,
+        prob=0.3,
+        reason="take_profit: bid=0.560 p=0.300 avg=0.560",
+    )
     _order(
         conn,
         "tok-d",
@@ -283,9 +344,10 @@ def book(conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
         side="NO",
         filled=5,
         price=0.8,
+        prob=0.93,
         created_at=datetime(2031, 3, 9, 15, tzinfo=UTC),
     )
-    _order(conn, "tok-x", "BUY", filled=0, price=None, status="rejected")
+    _order(conn, "tok-x", "BUY", filled=0, price=None, status="rejected", prob=0.99)
     _order(conn, "tok-live", "BUY", mode="live", filled=3, price=0.33)
     return conn
 
@@ -315,6 +377,12 @@ def test_every_view_has_an_empty_state(conn: psycopg.Connection[Any]) -> None:
     assert performance["totals"]["win_rate"] is None
     assert performance["daily"] == []
     assert performance["by_city"] == []
+    journal = payloads["journal"]
+    assert journal["trades"] == []
+    assert journal["facets"]["total"] == 0
+    assert journal["calibration"]["totals"]["trades"] == 0
+    assert journal["calibration"]["totals"]["win_rate"] is None
+    assert [bucket["trades"] for bucket in journal["calibration"]["buckets"]] == [0, 0, 0, 0]
     system = payloads["system"]
     assert system["cycles"] == []
     assert system["config"] is None
@@ -340,6 +408,41 @@ def test_summary_derives_cash_equity_and_today_pnl(book: psycopg.Connection[Any]
     assert summary["last_cycle"]["errors"] == ["book timeout"]
     assert summary["last_cycle"]["age_s"] == pytest.approx(60)
     assert [point["equity"] for point in summary["curve"]] == [100, 104, 98, 101]
+
+
+def test_unfinished_cycle_placeholders_are_ignored(book: psycopg.Connection[Any]) -> None:
+    store = AdminStore(book)
+    before = {
+        "summary": store.summary("paper", NOW),
+        "performance": store.performance("paper", NOW),
+        "system": store.system("paper", NOW),
+        "max_open_tail": store.max_open_tail("paper"),
+    }
+    # The engine inserts each cycle with zero placeholders and finished_at = started_at,
+    # then fills it in: one placeholder just before midnight (the day-open baseline)
+    # and one as the newest row.
+    for started in (datetime(2031, 3, 9, 23, 59, tzinfo=UTC), NOW):
+        book.execute(
+            """
+            INSERT INTO engine_cycles (mode, started_at, finished_at, events, candidates,
+                orders, halted, cash, exposure, mark_value, equity, errors, config)
+            VALUES ('paper', %s, %s, 0, 0, 0, false, 0, 0, 0, 0, '[]', '{}')
+            """,
+            (started, started),
+        )
+    after = {
+        "summary": store.summary("paper", NOW),
+        "performance": store.performance("paper", NOW),
+        "system": store.system("paper", NOW),
+        "max_open_tail": store.max_open_tail("paper"),
+    }
+    assert after == before
+    assert after["summary"]["kpis"]["pnl_today"] == pytest.approx(98.8 - 104)
+    assert after["summary"]["last_cycle"]["equity"] == 101
+    assert after["performance"]["totals"]["equity"] == 101
+    assert after["performance"]["totals"]["max_drawdown"] == pytest.approx(-6)
+    assert len(after["system"]["cycles"]) == 4
+    assert after["max_open_tail"] == 0.04
 
 
 def test_events_mark_dead_brackets_and_join_positions(book: psycopg.Connection[Any]) -> None:
@@ -368,11 +471,28 @@ def test_events_mark_dead_brackets_and_join_positions(book: psycopg.Connection[A
     assert payload["max_open_tail"] == 0.04
     assert event["open_tail"] == pytest.approx(0.05)
     assert event["anchored"] is False
+    # Market-implied YES: none without a two-sided book, the YES mid, else 1 - NO mid.
+    assert [b["market_p"] for b in brackets] == [
+        None,
+        pytest.approx(0.35),
+        pytest.approx(0.64),
+        pytest.approx(0.5),
+    ]
+    assert [b["gap"] for b in brackets] == [
+        None,
+        pytest.approx(-0.35),
+        pytest.approx(0.06),
+        pytest.approx(-0.4),
+    ]
+    assert payload["disagreement_gap"] == 0.25
+    # The 66+ bracket disagrees, but paper does not trade this unanchored event.
+    assert event["disagreement"] is False
 
     live = AdminStore(book).events("live", NOW)
     # Live's cycle carries no gate: the engine default (10%) applies.
     assert live["events"][0]["anchored"] is True
     assert [len(b["positions"]) for b in live["events"][0]["brackets"]] == [0, 0, 1, 0]
+    assert live["events"][0]["disagreement"] is True
 
 
 def test_positions_split_open_and_history_with_roi(book: psycopg.Connection[Any]) -> None:
@@ -387,6 +507,66 @@ def test_positions_split_open_and_history_with_roi(book: psycopg.Connection[Any]
     held = payload["open"][0]
     assert held["unrealized_pct"] == pytest.approx(1.3 / 4.2)
     assert held["age_s"] == pytest.approx(6 * 3600)
+
+
+def test_journal_rows_and_own_trade_calibration(book: psycopg.Connection[Any]) -> None:
+    payload = AdminStore(book).journal("paper", NOW)
+    trades = {row["token_id"]: row for row in payload["trades"]}
+    # Newest lifecycle first; the rejected tok-x order never opened a position.
+    assert list(trades) == ["tok-a", "tok-b", "tok-c", "tok-d"]
+
+    held = trades["tok-a"]
+    assert (held["exit"], held["outcome"], held["roi"]) == ("open", "open", None)
+    assert held["entry_prob"] == pytest.approx(0.82)
+    # Entry price is the fill notional per share; invested also carries the fee.
+    assert held["entry_price"] == pytest.approx(0.41)
+    assert held["invested"] == pytest.approx(4.2)
+
+    sold = trades["tok-c"]
+    # The SELL's own prob does not replace the first BUY's.
+    assert sold["entry_prob"] == pytest.approx(0.86)
+    assert sold["entry_price"] == pytest.approx(0.40)
+    assert (sold["exit"], sold["exit_reason"], sold["outcome"]) == ("sold", "take_profit", "win")
+    assert sold["realized_pnl"] == pytest.approx(1.5)
+    assert sold["roi"] == pytest.approx(1.5 / 4.1)
+
+    settled = trades["tok-d"]
+    assert (settled["exit"], settled["exit_reason"], settled["outcome"]) == (
+        "settled_lost",
+        None,
+        "loss",
+    )
+    assert settled["roi"] == pytest.approx(-1.0)
+
+    assert payload["facets"] == {
+        "cities": {"Chicago": 3, "Denver": 1},
+        "outcomes": {"open": 2, "win": 1, "loss": 1},
+        "total": 4,
+    }
+    calibration = payload["calibration"]
+    assert [(b["lo"], b["hi"], b["trades"], b["wins"]) for b in calibration["buckets"]] == [
+        (0.8, 0.85, 0, 0),
+        (0.85, 0.9, 1, 1),
+        (0.9, 0.95, 1, 0),
+        (0.95, 1.0, 0, 0),
+    ]
+    assert calibration["buckets"][2]["avg_entry_price"] == pytest.approx(0.8)
+    totals = calibration["totals"]
+    assert totals["win_rate"] == 0.5
+    assert totals["avg_p"] == pytest.approx(0.895)
+    assert totals["avg_entry_price"] == pytest.approx(0.6)
+    assert totals["realized_pnl"] == pytest.approx(-2.5)
+
+    # A later top-up keeps the first fill's probability and averages the price.
+    _order(book, "tok-a", "BUY", filled=10, price=0.5, prob=0.99, created_at=NOW)
+    topped = AdminStore(book).journal("paper", NOW)["trades"][0]
+    assert topped["entry_prob"] == pytest.approx(0.82)
+    assert topped["entry_price"] == pytest.approx(0.455)
+    assert topped["shares"] == 20
+
+    live = AdminStore(book).journal("live", NOW)
+    assert [row["token_id"] for row in live["trades"]] == ["tok-live"]
+    assert live["calibration"]["totals"]["trades"] == 0
 
 
 def test_orders_filter_and_facets(book: psycopg.Connection[Any]) -> None:

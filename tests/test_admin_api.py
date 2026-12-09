@@ -33,6 +33,9 @@ class FakeStore:
     def performance(self, mode: str, now: Any) -> dict[str, Any]:
         return self._view("performance", mode)
 
+    def journal(self, mode: str, now: Any) -> dict[str, Any]:
+        return self._view("journal", mode)
+
     def system(self, mode: str, now: Any) -> dict[str, Any]:
         return self._view("system", mode)
 
@@ -89,7 +92,7 @@ def test_login_sets_cookie_and_unlocks_api(client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     "view",
-    ["summary", "events", "positions", "orders", "performance", "system"],
+    ["summary", "events", "positions", "orders", "performance", "journal", "system"],
 )
 @pytest.mark.parametrize("mode", ["paper", "live"])
 def test_views_are_scoped_to_the_requested_mode(client: TestClient, view: str, mode: str) -> None:
