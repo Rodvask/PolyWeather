@@ -25,3 +25,7 @@ WATCHDOG.yml
 *.pem
 *.key
 id_rsa*
+# Host-specific deployment: extra Caddy sites and Compose overlay.
+docker/sites/*.caddy
+docker/compose.local.yaml
+docker/*.bak*

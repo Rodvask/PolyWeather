@@ -28,6 +28,15 @@ docker compose --env-file .env -f docker/compose.yaml exec app rm .runtime/HALT 
 
 The image installs the `live` extra (`polymarket-client`). Paper mode never imports it.
 
+### HTTPS
+
+The `web` service (Caddy) serves the admin console on `POLYWEATHER_DOMAIN`
+(default `localhost`) and obtains a Let's Encrypt certificate when that name
+resolves to the host. To put other sites behind the same Caddy on a shared
+host, add untracked `docker/sites/*.caddy` files and, if their upstreams live
+on another Docker network, an untracked `docker/compose.local.yaml` overlay;
+`make docker-*` picks it up. See `docker/sites/README.md`.
+
 ## systemd (user)
 
 `polyweather.target` pulls in these units:

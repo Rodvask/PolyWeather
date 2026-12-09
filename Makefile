@@ -1,8 +1,9 @@
 SHELL := /bin/bash
 PY := .venv/bin/python
 COMPOSE_FILES := -f docker/compose.yaml
-ifneq (,$(wildcard docker/compose.btl.yaml))
-COMPOSE_FILES += -f docker/compose.btl.yaml
+# Host-specific overlay (extra networks, ports); untracked, see docker/sites/README.md.
+ifneq (,$(wildcard docker/compose.local.yaml))
+COMPOSE_FILES += -f docker/compose.local.yaml
 endif
 COMPOSE := docker compose --env-file .env $(COMPOSE_FILES)
 LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a;

@@ -2,7 +2,10 @@
 	admin off
 }
 
-5-189-164-189.sslip.io {
+# PolyWeather admin console. Set POLYWEATHER_DOMAIN in .env to a DNS name that
+# resolves to this host; Caddy obtains and renews its TLS certificate. The
+# default, localhost, serves a locally trusted certificate.
+{$POLYWEATHER_DOMAIN:localhost} {
 	encode zstd gzip
 
 	reverse_proxy app:8080 {
@@ -10,19 +13,6 @@
 		header_up X-Forwarded-For {remote_host}
 	}
 
-	log {
-		output stdout
-		format console
-	}
-}
-
-nfi.5-189-164-189.sslip.io {
-	encode zstd gzip
-
-	reverse_proxy nfi-x9-web:3000 {
-		header_up X-Forwarded-For {remote_host}
-	}
-
 	header {
 		Strict-Transport-Security "max-age=31536000"
 	}
@@ -33,20 +23,6 @@ nfi.5-189-164-189.sslip.io {
 	}
 }
 
-buber.5-189-164-189.sslip.io {
-	encode zstd gzip
-
-	reverse_proxy btl-dashboard:8081 {
-		# Overwrite the client chain; the dashboard trusts only Caddy's edge IP.
-		header_up X-Forwarded-For {remote_host}
-	}
-
-	header {
-		Strict-Transport-Security "max-age=31536000"
-	}
-
-	log {
-		output stdout
-		format console
-	}
-}
+# Other sites that share this edge proxy on the same host live in untracked
+# docker/sites/*.caddy files (see docker/sites/README.md).
+import /etc/caddy/sites/*.caddy

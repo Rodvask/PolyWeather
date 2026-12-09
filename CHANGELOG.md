@@ -4,441 +4,75 @@ All notable changes to PolyWeather are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Application releases are independent of model artifact versions such as
-`nowcast-gfs-15h-2026-11-09`; both are recorded in release notes when a release
-changes the forward lock.
+## [Unreleased]
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-09
+
+PolyWeather is now a trading engine instead of a research pipeline. The
+forecast-based daily model lost to the market; the engine trades only once a
+day's high is anchored by what airport observations have already shown.
+
+### Added
+
+- Observation-driven engine (`scripts/engine.py`, `src/polyweather/engine/`).
+  Every cycle it refreshes the daily-high catalog for every Polymarket.com city
+  that settles on routine METARs, records new METARs, and prices each bracket
+  from the station's own history: the empirical distribution of how much the
+  high still rises from the same time of day, season and gap to the running
+  maximum, with a 90% Wilson lower bound.
+- Entry rules: buy YES or NO when the model probability is at least
+  `ENGINE_MIN_PROB`, the conservative edge after the taker fee is at least
+  `ENGINE_MIN_EDGE`, and the day is anchored (`ENGINE_MAX_OPEN_TAIL`).
+  Quarter-Kelly sizing with per-order, per-event and total caps and a daily
+  loss limit.
+- Position management: fair-value exits when the bid pays more than the model
+  value, take-profit at `ENGINE_TAKE_PROFIT`, adds while the edge holds, a
+  re-entry cooldown after a sell, and settlement from Polymarket's resolution.
+- Paper executor (default) and a live executor through the official
+  `polymarket-client` SDK (`live` extra). Live requires `ENGINE_MODE=live`,
+  `ENGINE_LIVE_CONFIRM=I-UNDERSTAND-REAL-MONEY` and wallet credentials;
+  `make halt` / `make resume` stop and restart new orders.
+- Trading dashboard with Paper/Live modes: Today (per-event bracket ladders
+  with model probability, YES/NO books and positions), Positions, Orders,
+  Performance and System.
+- Engine tables `engine_accounts`, `engine_cycles`, `engine_event_state`,
+  `engine_orders` and `engine_positions` (migrations `0034`, `0036`).
+- The WSS collector records L2 book deltas (`wss_book_updates`) with 30 h
+  retention, alongside 8-day `quote_ticks`/`trade_ticks`.
+- Docker deployment terminates TLS with Caddy for `POLYWEATHER_DOMAIN`; extra
+  host-specific sites go in untracked `docker/sites/*.caddy`.
 
 ### Changed
 
-- Cut over from the research system to the observation-driven trading engine
-  (`scripts/engine.py`): empirical remaining-rise model with Wilson bounds,
-  ¼-Kelly sizing with per-order, per-event and total caps, a daily loss limit,
-  fair-value and take-profit exits, and settlement from the Polymarket
-  resolution. Paper is the default; live needs `ENGINE_MODE=live`,
-  `ENGINE_LIVE_CONFIRM` and wallet credentials (`live` extra:
-  `polymarket-client`). The halt file is `make halt` / `make resume`.
-- Deployment (Docker supervisord/crontab, systemd) now runs engine, WSS, admin,
-  health, IEM backfill, prune and backup only.
+- Deployment (Docker supervisord/crontab and systemd) runs engine, WSS
+  recorder, admin, health, IEM backfill, prune and backup only.
+- The WSS recorder tracks the current local day's highest ladder of every
+  trading station.
 - The healthcheck checks METAR freshness per tracked station, WSS quotes and
-  `engine_cycles` per mode.
+  the latest engine cycle per mode.
+- Backups dump the database only; Compose requires `POSTGRES_PASSWORD`.
 
 ### Removed
 
-- Forecast, nowcast, calibration, model registry, drift, challenger,
-  shadow/paper research pipeline, labels, Data API and REST book/price
-  collectors, together with their scripts, tests, docs and systemd units.
+- Forecast collectors, the ensemble/nowcast models, calibration, model
+  registry and promotion, drift, challenger, forward-lock epochs, evidence
+  gates, the shadow pipeline, settlement labels, Data API, REST book and price
+  history collectors, with their scripts, tests, docs and systemd units.
   Migration `0035_drop_research.sql` drops their tables.
 
-## [Unreleased]
+### Security
 
-### Added
+- The admin console uses a signed HttpOnly session, a login rate limit keyed
+  on the real client behind Caddy, and supports a read-only database role
+  (`ADMIN_DATABASE_URL`).
 
-- Forward evaluator run records now include `station_id`. The epoch 2
-  breakdown (2026-11-14→21, 194 market brackets) shows only KLAX (+0.4375) and
-  KMIA (+0.0442) beat the market; KHOU (−0.4688), KSEA (−0.5091) and KDEN
-  (−0.5909) do not, so G2 station stability fails. This is diagnostic and does
-  not justify selecting stations on the forward test.
-- The admin console can be served remotely over HTTPS through the Caddy `web`
-  service (`docker/Caddyfile`). Caddy obtains and renews a Let's Encrypt
-  certificate for `5-189-164-189.sslip.io`, while the admin host port remains
-  loopback-only; Compose sets `ADMIN_COOKIE_SECURE=1`.
-- The WSS collector now subscribes to L2 book deltas, persists append-only
-  `wss_book_updates` rows per token, and records a `wss_book` `data_health`
-  heartbeat from the latest delta. New rows carry `is_snapshot` (true for a
-  full book reset, false for a delta; legacy rows are NULL; migration `0025`)
-  and the normalized `levels` JSONB array (`action`, `side`, `price`, `size`,
-  `order_id`; legacy NULL; migration `0026`). Raw L2 retention is 30 h:
-  `scripts/prune_wss_book_updates.py` defaults to dry-run and deletes in
-  batches only with `--apply`; the host timer or the container scheduler runs
-  it every 6 h. Retention is by `received_at`, the same clock as G1 liveness,
-  with index `0027`.
-  Raw WSS rows are not a self-contained book: any
-  replay must require a WSS snapshot anchor and fail closed otherwise. No REST
-  seeding is used: REST is a separate polling path, while the WSS snapshot is
-  the authoritative anchor. `src/polyweather/ops/wss_book.py` and
-  `scripts/wss_l2_replay.py` replay only from a native WSS snapshot, treat
-  venue deltas as price-level updates (`order_id=0`), and fail closed when the
-  anchor is absent. The new read-only
-  `scripts/wss_book_gap_report.py` computes per-token event/reception gaps.
-  The report defaults to the full window; `--live-only` filters markets that
-  are currently closed or not accepting orders, but does not use scheduled
-  `end_date` as a proxy for market state. `--min-quote-updates` restricts the
-  gap to tokens with recent quote activity. 1 h all-market sample
-  (>=100 book updates): 305,251 rows / 220 tokens, p95 6.13 s, max 992 s.
-  Quote-active sample (>=100 quotes and book updates): 40 tokens,
-  p95 2.43 s, max 483 s. The gate now restricts `live_book_gap` to
-  quote-active tokens, requires coverage of every such token, and reports the
-  per-token max as informational; `wss_book_global_gap` is a separate
-  informational connection diagnostic. A 1 h probe on the new definitions:
-  quote-active p95 1.67 s, max 477.65 s (informational), coverage 35/35;
-  global p95 0.04 s / max 2.78 s. `live_book_gap` was still blocked pending the
-  full 24 h measurement; the 2026-11-18 audit later passed it.
-- Gate G1 now separates `quote_gap` (global `quote_ticks`) from
-  `live_book_gap` (per-token `wss_book_updates` over quote-active tokens with
-  full coverage) and reports `wss_book_global_gap` as an informational
-  diagnostic. `live_book_gap` is `blocked` until 24 h of WSS deltas exist.
-- The first active forward epoch was audited and scored for target 2026-11-14:
-  24 ladders, 0 invalid, no late/snapshot runs. The locked nowcast primary
-  scored Brier 0.00200 / ECE 0.0172 / top-1 1.000 on n=110, but its
-  near-separated slope 13.16 fails G2; the secondary ensemble scored Brier
-  0.07368 and market skill −0.0949. The headline Brier is not a market win:
-  the primary is 0.00361 vs 0.0341 on 22 market rows; the secondary is
-  0.10578 vs 0.09661 on 52 rows. Exploratory one-day result; no promotion.
-- The daily schedule now runs the calibration A/B at 09:25 and 13:25 UTC,
-  after the label backfills, and writes `artifacts/calibration_ab/<date>.json`
-  for the latest completed local target. The report is read-only and never
-  promotes calibration; the candidate remains subject to the explicit gate.
-- Shadow fills now report `no_fill_reasons` in both the summary and the JSON
-  artifact, separating `max_edge_below_min`, `ask_above_limit`,
-  `depth_below_min`, `no_asks`, `limit_nonpositive` and `fill_below_min`.
-  `plan_buy_order` exposes the first rejection reason through an optional
-  `rejection_reasons` list; fill decisions are unchanged. This makes clear that
-  most one-sided-book rows never reach the fill walk, while low-probability
-  brackets are rejected before it.
-- The daily shadow scheduler now persists an `ensemble+calibration` candidate
-  prediction run alongside the uncalibrated ensemble run. The pass uses the
-  latest pre-epoch calibration artifact, never creates shadow fills, and is
-  failure-isolated after primary fills/settlement. This provides a forward
-  sample for calibration A/B evaluation without promoting calibration into the
-  locked track.
-- A new read-only `scripts/calibration_ab.py` pairs the latest eligible
-  uncalibrated and calibrated predictions for the same target, lead, station,
-  statistic, event and bracket. It reports Brier/log-loss deltas with a
-  deterministic cluster bootstrap over complete ladders, so the candidate
-  track can be evaluated without promoting it.
+### Notes
 
-### Changed
-
-- New forward epoch 3 (`docs/forward-lock-2026-12-06.json`, SHA `4cf8bf5e514e…`)
-  freezing the 2026-12-04 nowcast@15 and ensemble artifacts. Epoch 2 lost its
-  2026-11-14→2026-12-01 predictions with the 2026-12-01 database volume, which
-  left 180 unrecoverable `MISSING_PAIR` rows in `forward_audit`. Scripts,
-  systemd units and docs now default to the new manifest; G2 evidence restarts
-  at 2026-12-06.
-- The systemd `polyweather-backup.timer` is the only backup producer. The
-  compose `backup` loop moved behind the `loop-backup` profile, so `up -d` no
-  longer starts a second producer that duplicated dumps and raced on
-  `data_health.db_backup`. Docker hosts enable the timer alone with
-  `systemctl --user enable --now polyweather-backup.timer`.
-- Compose no longer falls back to a built-in Postgres password. `POSTGRES_PASSWORD`
-  is required in `.env`; `docker compose` fails with a clear error when it is missing.
-  The app `DATABASE_URL` is built from `POSTGRES_*` unless `DOCKER_DATABASE_URL` is set.
-  Deployments must add `POSTGRES_PASSWORD` to `.env` before `make up`.
-- Dropped the redundant descending `(token_id, observed_at DESC)` indexes on
-  `quote_ticks` and `wss_book_updates` (migration `0029`). The unique
-  token/time keys cover the same ordered scans, and removing the duplicates
-  freed about 9 GB while reducing insert cost.
-- Bounded raw tick retention to **8 days** for `quote_ticks` and **30 h** for
-  `wss_book_updates` (down from 14 days and 36 h). The 30 h floor keeps the
-  24 h G1 window with margin; the 8-day quote floor keeps the 7-day markout
-  report complete. Predictions, labels, book snapshots,
-  `price_history` and aggregates are preserved; a BRIN index on
-  `quote_ticks.received_at` (migration `0028`) keeps the cutoff scan cheap.
-- Gate G1 now passes the documented evidence gate. The 2026-11-18 audit
-  covered 3,048/3,048 active markets, quote-gap p95 0.18 s, WSS book coverage
-  137/137 quote-active tokens, METAR p95 62.2 min, 4,924,847 price points with
-  no gaps > 1 day, 180/180 labels, zero leakage violations, and a deterministic
-  replay match. Redis/lake and broader historical event/price depth remain
-  phase-1 work, not G1 criteria. G1 does not prove V2 liquidity: current V2
-  markets have no quote ticks or two-sided top of book, so V1 remains the
-  execution fallback.
-- Recorded the 2026-11-14→21 forward G2 check: the locked primary nowcast
-  scores Brier 0.0186, log loss 0.0663, ECE 0.0075, slope 0.900 and top-1
-  0.875 over 880 brackets. On 194 fresh-book brackets it scores 0.06695 vs
-  market 0.05228 (skill −0.2807), so the market criterion still fails; G2
-  remains open. The 2026-11-22 target is not yet due and is excluded.
-
-### Fixed
-
-- `scripts/forward_score.py` now keeps the last successful
-  `artifacts/forward/latest.json` and writes a degraded run to
-  `artifacts/forward/latest.degraded.json`, while still recording degraded
-  `data_health`. A scheduler tick before new labels exist can no longer
-  overwrite the valid gate snapshot.
-- The WSS collector now loads Polymarket instruments by condition/token ID
-  instead of event slug. Gamma's v2 event and market slug endpoints currently
-  return empty, and the slug path emitted `No markets found in event slug`
-  warnings. Loading by ID removed those warnings and accepted all 264 selected
-  subscriptions; the same run flushed quotes and L2 updates for the active set.
-  Current v2 books are empty, so no v2 ticks were expected and none appeared.
-  This proves the subscription path, not v2 liquidity.
-- Gate G1's METAR freshness check now allows a 5-minute publication tolerance
-  on the 60-minute routine cadence (p95 < 65 min). The previous strict `< 60`
-  bound failed a healthy hourly feed (KLAX p95 60.5 min); the report records the
-  threshold and tolerance explicitly.
-- The admin login rate limit now keys on the real client behind Caddy. Uvicorn
-  trusts `X-Forwarded-For` only from Caddy's pinned `172.20.0.4`; Caddy overwrites
-  the header with the remote host. Five failures from one client no longer block
-  every remote login.
-- `daily_refresh` now resolves explicit calibration artifact paths through
-  `ARTIFACTS_DIR`, so a host-registered path such as
-  `/home/PolyWeather/artifacts/...` works inside the container instead of
-  failing before prediction.
-- Calibration candidate reruns now require coverage of the latest uncalibrated
-  run's station/statistic keys. The previous existence-only check let a partial
-  manual candidate run (for example, one station) suppress every later daily
-  candidate pass for the same target and lead.
-- An invalid or missing forward-lock manifest now records
-  `data_health.forward_audit=degraded` before the audit exits. Previously the
-  service failed before writing health, so the last `ok` state could mask a
-  broken active epoch until the freshness threshold expired.
-- `forward_score` no longer requires a target before the active epoch start.
-  Before the first new-epoch settlement it records `ok` with `required_target:
-  null`; previously it would have demanded 2026-11-13 labels and marked the new
-  epoch degraded. `daily_refresh --calibration-latest` now bounds calibration
-  selection by the active epoch start instead of a hard-coded date.
-- The Docker image now includes every `docs/forward-lock*.json` manifest. Without
-  it the container's scheduled `forward_score` and `audit_forward_predictions`
-  jobs exited with `FileNotFoundError`, so forward scoring was silently degraded
-  and the forward audit never recorded health. The lock remains excluded from
-  the rest of the image.
-- Login now verifies the session with `/auth/me` before navigating. If the browser
-  drops the session cookie, the form stays on the login page with an actionable
-  cookie error instead of silently looping back. API requests log method, path
-  and status (never bodies or query strings) to make the next attempt diagnosable.
-- Admin requests now abort after 15 seconds instead of waiting forever. A stalled
-  `/auth/me` shows a "Console unavailable" card with Retry; a stalled login
-  re-enables the form and reports the timeout. This covers dead keep-alive
-  connections after a container restart.
-- Admin now recovers from a stale post-deploy tab: a missing hashed route chunk
-  triggers one reload against the new index, guarded by a 30-second timestamp so
-  a persistent 404 falls through to the route error page instead of looping.
-
-### Added
-
-- `scripts/forward_epoch.py` registers a new pre-outcome holdout epoch from
-  registry-verified artifacts. It refuses to write if any settled label exists on
-  or after `--start`, if a `data_cutoff` is not before the start, or if an
-  artifact SHA does not match. The active 2026-11-14 epoch
-  (`docs/forward-lock-2026-11-14.json`) restores forward coverage after the
-  permanent 2026-11-13 gap in epoch 1; the old manifest is archived, not edited.
-  Its default output is `docs/forward-lock-<start>.json`, so a new registration
-  cannot silently overwrite the historical lock. Audit and coverage default
-  their start date to the active lock's `forward_start`, and the scheduler,
-  scorer, audit and microstructure tools point at the active epoch.
-- The intraday nowcast scheduler now persists two tracks per station cutoff:
-  the newest PIT artifact with shadow fills for paper trading, and the forward
-  lock's primary version without fills for the blind holdout. It verifies the
-  lock manifest hash, registry SHA, config and cutoff; `--no-forward-lock`
-  disables the evaluation track. This prevents live retraining from starving
-  `audit_forward_predictions`, which had been degraded since the 2026-11-13
-  switch to a newer nowcast version. The 2026-11-13 gap is permanent and
-  documented; the active 2026-11-14 epoch restores coverage.
-- `daily_refresh.py --calibration-latest` auto-selects the newest registered
-  calibration artifact for each forecast lead (`data_cutoff <` the active
-  epoch start and `< target date`), verifies its family/lead/version/SHA
-  scope, and leaves leads without an artifact uncalibrated with a warning. It is
-  mutually exclusive with explicit `--calibration-artifact` paths; the forward
-  holdout is never fitted.
-- Intraday nowcast shadow fills now apply the latest PIT drift snapshot by
-  default (`nowcast_intraday.py --no-drift` opts out). The 2026-11-13 snapshot
-  was regenerated with all 10 `nowcast@15` scopes, and a missing scope fails
-  the fill instead of silently persisting an un-sized decision.
-- Shadow fills now apply the persisted drift multiplier by default in
-  `shadow_cycle.py` (`shadow_fills.py --drift-latest`; `--drift-json` supports
-  replay). The multiplier scales only `max_shares` per
-  station/model/lead/statistic, pauses at ×0, and is recorded on
-  `shadow_decisions` (`drift_multiplier`, `drift_reason`, migration 0023) for
-  audit. `--no-drift` restores full size; missing or stale reports fail closed.
-  Calibrated run models resolve to their base drift scope, and a cycle whose
-  fills fail still settles and reports existing decisions; a report with no
-  matching scope for any executable row exits non-zero instead of silently
-  producing zero trades.
-- The daily refresh now retrains and registers one point-in-time METAR nowcast
-  residual artifact per cutoff (`nowcast-<hour>-<date>-<base>-lead<N>`) and
-  verifies its family, config and SHA before reuse. The intraday nowcast
-  scheduler therefore stops pinning the first registered artifact and picks up
-  the newest PIT model each day. `--build-only` warms it before market
-  collection; `--skip-nowcast` restores the previous manual-only behavior.
-  A nowcast build/verify failure is a warning by default so an observation gap
-  cannot abort book collection or prediction persistence; `--require-nowcast`
-  makes it fatal for CI/deploy checks. The last registered artifact stays in
-  service and the admin freshness check surfaces staleness.
-- The daily shadow cycle now writes `artifacts/shadow/report-<target>.json` after
-  settlement with `shadow_report.py --json-out`; `--skip-report` opts out. The
-  report remains read-only and is not yet compared with the backtest. It is
-  written atomically with `start`/`end` metadata. The scheduler now treats
-  decisions plus a readable report covering the expected horizon as the
-  completion marker, so a failed, partial or short report is retried instead of
-  being skipped.
-- Healthcheck admin liveness: when `ADMIN_PASSWORD` or
-  `ADMIN_ALLOW_ANONYMOUS` configures the console, the check probes the local
-  admin `/healthz` and reports a critical `admin` issue if the console is
-  unreachable or returns non-200. It is included in webhook alerts and
-  JSON (`admin: ok|critical|disabled`), with `ADMIN_HEALTH_URL`/`--admin-url` and
-  `--no-admin-check` overrides.
-- Admin console delivery: HTTP responses over 1 KiB are gzip-compressed, and the
-  five dashboard routes are lazy-loaded into separate chunks. The initial JS is
-  now 370 KB (115 KB gzip); Overview, Models, Paper, Data and Ops load on demand.
-  Verified at a 390 px viewport with no horizontal page overflow.
-- Admin integration tests now execute `AdminStore` against Postgres and hit every
-  read endpoint through FastAPI, so SQL and JSON contracts are covered in CI rather
-  than only the fake-store unit tests.
-- Admin ops hardening: `/readyz` checks Postgres, API responses are `Cache-Control:
-  no-store`, secure deployments emit HSTS, login throttling returns `Retry-After`,
-  and the SPA has a manual refresh action plus a route-level error boundary. CI now
-  typechecks and builds the frontend independently of the Docker job.
-- Admin security hardening: `ADMIN_DATABASE_URL` supports a read-only Postgres
-  role, `ADMIN_ALLOW_ANONYMOUS` and `ADMIN_PASSWORD` are now mutually exclusive,
-  and anonymous mode cannot bypass a configured password. SPA deep links and
-  immutable asset caching are covered by tests.
-- Read-only admin console at `127.0.0.1:8080`: FastAPI JSON API under `/api/v1`
-  backed by `SELECT`-only queries, plus a React 19/TypeScript 7/Vite 8 SPA. It
-  shows system health, prediction runs, the shadow ledger, source freshness and
-  autonomy readiness. Auth is a signed HttpOnly `SameSite=Lax` cookie with
-  per-IP login throttling; automation may use `ADMIN_API_TOKEN`. Docker builds
-  the SPA in a Node stage and removes Node from the runtime image; systemd gets
-  `polyweather-admin.service`. Without `ADMIN_PASSWORD` the admin process exits
-  cleanly and the data/paper jobs continue.
-- Dependency refresh to current releases: FastAPI 0.162.5, uvicorn 0.54,
-  psycopg 3.3.9, httpx 0.28.1, Pydantic 2.14.3, React 19.3, TypeScript 7.0.2,
-  Vite 8.3.8 and TanStack Query 5.107.1. TypeScript 7 required dropping
-  `baseUrl` from `tsconfig.json`.
-- Drift reporting now covers the production `nowcast@15` model. The report
-  reconstructs the anchor from the registered nowcast config and archived
-  observations before the local cutoff, emits scope `(station, nowcast@15,
-  lead=1, statistic)`, and matches the key written by `prediction_runs`.
-  `preflight_orders --drift-json` matched a real nowcast run with
-  `drift_paused=0`, while a same-lead ensemble run retained its drift
-  multipliers because non-member scopes are excluded from the ensemble
-  context. `--no-nowcast` disables the added scopes. No artifact file is
-  required at runtime because the config comes from `model_versions`.
-- Explicit market-blend inference. `predict_brackets.py --market-blend-weight W`
-  blends the calibrated ladder with a complete fresh normalized last-price ladder
-  (`latest_price`) in logit space and renormalizes; it requires every bracket price, respects
-  `--market-price-max-age-seconds`, and prints `market_blend=skip:<reason>` instead of
-  imputing when the ladder is incomplete, stale, or non-positive. Persisted runs
-  record `market_blend` (weight, source, max age, applied/skipped counts, skip
-  reasons) in the run config. Default off;
-  last-price OOS validation and executable costs are still missing. The
-  diagnostic `--calibration-blend-weights` applies a fixed market blend after
-  calibration/shrinkage; beta+0.5+0.5 on the same 176 signals as the raw-blend in-sample pooled run gives Brier 0.1892 vs raw blend
-  0.1907, log loss 0.3931 vs 0.3991, RPS 0.1214 vs 0.1211, ECE 0.0137 vs
-  0.0158, top-1 0.8864 vs 0.8807. A paired date-cluster bootstrap against the
-  raw blend gives Brier `[-0.0057,+0.0024]`, log loss `[-0.0145,+0.0027]`, and
-  RPS `[-0.0027,+0.0034]`; all include zero, so calibration is not shown to add
-  value. It is exploratory (weights selected on this sample), not promoted.
-  Decision rule: promote only if the paired vs-raw-blend CI excludes zero for
-  Brier and log loss and RPS is not clearly worse; otherwise stop tuning this
-  variant.
-- Probability-calibration artifacts for the ensemble route. `walk_forward_ensemble.py
-  --artifact-out PATH --model-version V` writes and registers the final
-  isotonic/beta calibrator with family `probability_calibration`; it refuses
-  `--end >= 2026-11-10`, so the forward holdout is never fitted.
-  `predict_brackets.py --calibration-artifact` verifies the registered SHA,
-  PIT cutoff, lead, base family and `base_models` against the loaded
-  components, then calibrates point probabilities while retaining/widening
-  `p_lcb`/`p_ucb`. `daily_refresh.py --calibration-artifact` accepts one layer
-  per lead and uses `model=ensemble+calibration` for idempotency. Real
-  3-model GFS+ECMWF+ICON lead-1 artifact: 80,560 pairs, cutoff 2026-11-08,
-  SHA `b53e109c973a…`; metrics 2025-03→2026-11-09 n=7,360: Brier **0.7449→0.7398**,
-  log loss **1.6084→1.5613**, ECE **0.0175→0.0023**, top-1 0.357→0.358.
-  Historical/inspected data, not a blind or promotion result. A 2-model
-  artifact is rejected against the 3-model bundle. Artifacts written by this path record
-  `bracket_source=synthetic_local_ladder`, `ladder_radius`, `ladder_width` and `kinds`;
-  it is fitted on 2 °F synthetic bands, so applying it to live market
-  `catalog.brackets` is unvalidated extrapolation.
-- Market-ladder calibration for the nowcast route. `benchmark_closed.py
-  --nowcast-cutoff 15 --calibration-artifact-out PATH
-  --calibration-model-version V` fits and registers an isotonic/beta calibrator
-  on the actual closed `catalog.brackets`, not synthetic bands; it refuses
-  `--end >= 2026-11-10` and requires `--nowcast-cutoff`. The artifact records
-  `bracket_source=market_catalog`, `base_model_family=metar_nowcast_empirical_residual`
-  and `base_models=[--model]`. Real artifact
-  `calibration-isotonic-nowcast-market-2026-11-08-highest`: 1,936 pairs, cutoff
-  2026-11-08, SHA `b726b6c69559…`, `kinds=["highest"]`; source sample Brier 0.2134 vs market
-  0.2740, ECE 0.0196, slope 1.4259. The source is in-sample for the fit, not
-  an OOS result. `predict_brackets --nowcast-artifact --calibration-artifact`
-  smoke on KLAX 2026-11-10 calibrated 11 highest brackets and skipped
-  lowest. Market-source artifacts without `kinds` are refused.
-  `benchmark_closed --nowcast-calibration-walk-forward` adds a PIT OOS
-  diagnostic (26 refits, min 500 pairs, n=176, method selectable via
-  `--calibration-method`). Isotonic: Brier 0.2134→0.2337, log loss
-  0.4949→0.8436, RPS 0.1482→0.1591, ECE 0.0196→0.0099, top-1 0.8580.
-  Beta: Brier 0.2134→0.2143, log loss 0.4949→0.4814, RPS 0.1482→0.1475,
-  ECE 0.0196→0.0087, slope 1.4259→1.0193, top-1 0.8580. Neither is
-  promoted: beta improves log loss/RPS/ECE/slope but every delta CI includes
-  zero and Brier does not improve; the beta artifact
-  `calibration-beta-nowcast-market-2026-11-08-highest` (SHA `ac8ade34…`) is a
-  forward-shadow candidate only. `--calibration-shrinkage` blends the
-  calibrated ladder toward raw before renormalization. A fixed 0.5 weight was
-  selected on the same 176-event sample, so its CI is selection-biased and
-  exploratory (Brier 0.2107, log loss 0.4754, RPS 0.1448, ECE 0.0136, slope
-  1.2434). Nested prior-only selection (`--calibration-shrinkage-select`,
-  Brier objective, min 30 prior events) gives Brier 0.2132, log loss 0.4877,
-  RPS 0.1467, ECE 0.0163, slope 1.2788; every delta CI includes zero, with
-  weights `0.00:11,0.25:16,0.50:8,1.00:1`. The artifact
-  `calibration-beta-nowcast-market-2026-11-08-highest-s050`
-  (SHA `6e4a8ddf…`, `shrinkage=0.50`) is registered and applied by
-  `predict_brackets`, but it remains an exploratory candidate, not promoted.
-  Ensemble calibration remains synthetic-ladder based.
-- Forward scoring now reports **probability calibration slope** and **10-bin
-  reliability** alongside Brier/log loss/ECE/top-1. `evaluate_predictions.py
-  --aggregate` includes the bins in `--json`; `--reliability` prints the table
-  (`mean_probability` vs `observed_rate`). A single outcome class yields
-  `null`, not a fake zero; a near-separated fit can return a very large finite
-  slope, so the bins are the companion diagnostic. First reserved target
-  (2026-11-10, primary nowcast, 110 brackets): slope **0.8838**, 98/110
-  brackets in `[0, 0.1)` with mean 0.0065 vs observed 0.0102. This is one
-  target and does not clear G2.
-- `scripts/execution_style_report.py` (`make execution`) adds a read-only
-  maker/taker ablation on stored books, quotes and trades. Taker entry walks the
-  ask ladder and charges the fee per level; maker entry rests at the best bid
-  with **fee 0**, no rebate credit, and fills on the first crossing quote or
-  accumulated SELL trades. Both mark out at the same absolute exit using the
-  executable bid, and books within `horizon + quote_gap` of market end are
-  excluded. Smoke 2026-11-10→11, 5 shares, 1/5/60 m: 5,011 selected books
-  (4,903 observable) / 81 tokens; at 60 m taker 2,887 markouts at **−3,619 bps**
-  mean; maker 657 fills (**13.1%**) at **−2,054 bps**; paired 596, maker −
-  taker **+1,520 bps**, positive delta rate 100% (mechanical: bid entry vs ask
-  entry, same exit). At 1 m/5 m taker marks **−3,158/−3,590 bps** and maker
-  fills 17/82 (**0.3%/1.6%**) at **−2,289/−2,007 bps**. The report now groups
-  every horizon under `by_horizon` and keeps the selected-book denominator
-  constant across them. Maker fills ignore queue position, so the fill rate is
-  an upper bound; the numbers are descriptive, not a P&L claim.
-- One-command Docker Compose deployment: a single supervised `app` container
-  (collector, WSS, shadow scheduler and an in-container `supercronic` timer)
-  plus Postgres. The entrypoint applies migrations before starting supervisord,
-  so `docker compose --env-file .env -f docker/compose.yaml up -d --build` is
-  the only startup command. The runtime image contains no Rust or build toolchain; `supervisor`
-  is a `docker` extra in `pyproject.toml`. Compose is invoked with
-  `--env-file .env`, so the root `POSTGRES_*` and `DOCKER_DATABASE_URL` values
-  are honored during interpolation. Registry artifact paths are resolved
-  under `ARTIFACTS_DIR`, so a host database can be migrated by copying
-  `artifacts/` into the container volume without rewriting `model_versions`.
-- `scripts/markout_report.py` and `src/polyweather/ops/markouts.py` add
-  read-only 1/5/60-minute post-fill markouts for shadow BUYs. The report uses
-  the latest quote near each horizon and separates the gross mid move from the
-  net executable-bid move after the recorded entry fee (exit fee not modeled);
-  missing quotes are counted, not imputed. It now also reports **entry
-  slippage** (`fill_average_price - best_ask`) and a `swept_entry` flag above
-  one tick, so ask-ladder sweeps are not misread as post-fill adverse
-  selection. KSEA decision 142 (2026-11-10): best ask 0.44, 100-share fill
-  average 0.65935, entry slippage 0.21935; the 1 m net markout −0.3309 is
-  mostly the sweep, not a stale quote. `make markouts` wraps the report.
-- Capital-path cost sensitivity for Gate G3: `--economic-stress` now includes
-  `fee_plus_50` and `fill_minus_30`. The fee scenario increases each selected
-  trade's fee by 50% and reduces P&L by the extra fee; the fill scenario
-  deploys only 70% of each daily allocation and leaves the rest in cash.
-  `walk_forward_bankroll` exposes the same `fill_fraction` input. 2026-11-02→08,
-  +5¢ spread, 5% fee, 900 s price lag: nowcast base 1,255.1221; `fee_plus_50`
-  1,243.7585; `fill_minus_30` 1,176.3635. The baseline stays at 478.2969
-  because its 28 selected trades lose: a losing trade's P&L is `-cost`, so a
-  higher fee reduces shares but not the allocated loss. These are sensitivities,
-  not venue fill simulations.
-- `benchmark_closed.py --report-json PATH` writes a versioned Gate G3 JSON
-  report (`schema_version=1`) with window/config, model Brier/log-loss/top-1,
-  G2 RPS/ECE/calibration, economic hit/selection rates and P&L CI, capital-path
-  walk-forward, stress scenarios, stale-quote results, explicit caveats, and an
-  optional Nautilus replay section. A baseline-only run writes `nowcast: null`;
-  a missing nowcast after `--nowcast-cutoff` still writes the baseline report
-  before returning. Verified 2026-11-02→08 with `--nowcast-cutoff 15 --economic
-  --economic-walk-forward --economic-stress --max-price-age-min 30
-  --spread-cents 5 --fee-rate 0.05 --price-lag-sec 900`: baseline 28 trades,
-  final 478.2969; nowcast 10 trades / 8 wins, final 1,255.1221. Baseline-only
-  2026-11-08 writes `nowcast: null`.
+- Research changes merged after 0.2.0 (forward epochs, calibration A/B, drift
+  multipliers, Gate G1/G2 audits) were never released and were removed by the
+  cutover; they remain in the git history before
+  `bfdfdb5`.
+- No live order has been sent yet; paper results decide when live starts.
 
 ## [0.2.0] - 2026-11-12
 
@@ -839,7 +473,8 @@ changes the forward lock.
 - The pre-registered forward test starts on 2026-11-10; its manifest is
   `docs/forward-lock.json`.
 
-[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Rodvask/PolyWeather/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.1.0

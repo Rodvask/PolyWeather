@@ -109,8 +109,11 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+    environment:
+      POLYWEATHER_DOMAIN: ${POLYWEATHER_DOMAIN:-localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/etc/caddy/sites:ro
       - polyweather_caddy_data:/data
       - polyweather_caddy_config:/config
     depends_on:

@@ -56,10 +56,19 @@ docker compose -f docker/compose.yaml exec db \
 - **Tests:** add focused tests for behavior, boundaries, and error paths. Do not
   pin incidental wording or duplicate existing coverage.
 
-## Commits
+## Branches and commits
 
-Treat the commit as part of the change, not an afterthought. Before handing
-off:
+- Work on a branch (`feat/short-name`, `fix/short-name`) and open a pull
+  request against `main`. Maintainers may push small, CI-verified changes to
+  `main` directly.
+- Use Conventional Commits (`feat(scope): ...`, `fix(scope): ...`,
+  `docs: ...`, `chore: ...`; `!` for breaking changes). Pull requests are
+  squash-merged, so the title must follow the same format.
+- Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for every
+  user-visible change.
+- Write everything in English: code, comments, UI copy and docs.
+
+Before pushing:
 
 ```bash
 make check
@@ -67,20 +76,21 @@ git diff --check
 git status --short
 ```
 
-Stage only files that belong to the change, use Conventional Commits
-(`feat(scope): ...`, `fix(scope): ...`, `docs: ...`), and leave the tree clean.
-If unrelated files were already dirty, do not include them; report them
-separately.
+Stage only files that belong to the change and leave the tree clean. CI must
+be green before a change is considered done.
 
-## Secrets
+## Secrets and host-specific files
 
-Never commit `.env`, API keys, private keys, `artifacts/`, or `.runtime/`.
-Public data collection needs no credentials. Alert webhooks are optional and
-must stay local.
+Never commit `.env`, API keys, wallet keys or `.runtime/`. Public data
+collection needs no credentials; alert webhooks and wallets stay in `.env`.
+Deployment details that belong to one host (its domain, other sites behind the
+same Caddy, extra Docker networks) go in untracked `docker/sites/*.caddy` and
+`docker/compose.local.yaml` files; see [docker/sites/README.md](docker/sites/README.md).
 
 ## Pull requests
 
-Keep changes scoped, explain the behavioral change and verification command,
-and update the relevant Markdown document when a contract or operational
-workflow changes. Releases follow [docs/RELEASING.md](docs/RELEASING.md). By
-contributing you agree that your contribution is licensed under the MIT License.
+Keep changes scoped, explain the behavioral change and the verification
+command, and update the relevant Markdown document when a contract or
+operational workflow changes. Releases follow
+[docs/RELEASING.md](docs/RELEASING.md). By contributing you agree that your
+contribution is licensed under the MIT License.

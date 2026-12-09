@@ -16,9 +16,9 @@ reproduction you can provide.
 Do not commit:
 
 - `.env` or any file containing API keys, private keys, or webhook URLs
-- `.runtime/` (alert state)
-- `artifacts/` (local model/report outputs)
-- database dumps or exported prediction data
+- `.runtime/` (alert state and halt file)
+- host-specific deployment files (`docker/sites/*.caddy`, `docker/compose.local.yaml`)
+- database dumps
 
 The data collectors use unauthenticated Polymarket, AWC and IEM endpoints. The
 secrets are `ALERT_WEBHOOK_URL` and, for live mode only, `POLYMARKET_PRIVATE_KEY`.

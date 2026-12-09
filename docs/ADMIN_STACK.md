@@ -41,6 +41,6 @@ All endpoints are `GET`, read-only and `Cache-Control: no-store`. Each takes
 - Set `ADMIN_DATABASE_URL` to use a read-only Postgres role. Otherwise the
   console falls back to `DATABASE_URL`.
 - Docker binds the app to `127.0.0.1:8080`. Caddy (`docker/Caddyfile`)
-  terminates TLS for remote access and is the only proxy trusted through
+  terminates TLS on `POLYWEATHER_DOMAIN` and is the only proxy trusted through
   `FORWARDED_ALLOW_IPS`.
 - Local: `make web` builds the SPA and `make admin` serves it.
