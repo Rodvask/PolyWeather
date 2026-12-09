@@ -21,25 +21,25 @@ class _Response:
 
 
 class _Conn:
-    def execute(self, query: str) -> _Conn:
-        return self
-
-    def fetchall(self) -> list[tuple[str, str, datetime]]:
-        now = datetime.now(UTC)
-        return [(source, "ok", now) for source in healthcheck.DEFAULT_THRESHOLDS]
-
-
-class _Store:
-    conn = _Conn()
-
-    def __init__(self, dsn: str) -> None:
-        self.dsn = dsn
-
-    def __enter__(self) -> _Store:
+    def __enter__(self) -> _Conn:
         return self
 
     def __exit__(self, *exc: object) -> None:
         return None
+
+    def rollback(self) -> None:
+        return None
+
+
+def _fresh_rows(conn: object) -> tuple[list[healthcheck.HealthRow], dict[str, object]]:
+    now = datetime.now(UTC)
+    rows = [healthcheck.HealthRow(source, "ok", now) for source in healthcheck.DEFAULT_THRESHOLDS]
+    return rows, {}
+
+
+def _patch_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(healthcheck, "connect", lambda dsn: _Conn())
+    monkeypatch.setattr(healthcheck, "_read_rows", _fresh_rows)
 
 
 def test_admin_probe_accepts_200(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -91,7 +91,7 @@ def test_main_marks_admin_failure_as_critical(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(healthcheck, "PostgresStore", _Store)
+    _patch_db(monkeypatch)
     monkeypatch.setattr(
         healthcheck,
         "_check_admin",
@@ -119,7 +119,7 @@ def test_main_can_skip_admin_probe(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(healthcheck, "PostgresStore", _Store)
+    _patch_db(monkeypatch)
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
     monkeypatch.delenv("ADMIN_ALLOW_ANONYMOUS", raising=False)
     monkeypatch.setattr(

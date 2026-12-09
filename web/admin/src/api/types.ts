@@ -1,313 +1,10 @@
-export type Tone = "ok" | "warning" | "critical" | "neutral" | "info";
-
-export interface HealthCounts {
-  critical: number;
-  warning: number;
-  ok: number;
-}
-
-export interface HealthItem {
-  source: string;
-  status: string;
-  last_ts: string | null;
-  age_s: number | null;
-  max_age_s: number | null;
-  optional: boolean;
-  description: string;
-  issue: string | null;
-  severity: string;
-  tone: Tone;
-}
-
-export interface Health {
-  items: HealthItem[];
-  counts: HealthCounts;
-  healthy: boolean;
-}
-
-export interface LatestWrites {
-  quote?: string | null;
-  book?: string | null;
-  label?: string | null;
-  prediction?: string | null;
-  forecast?: string | null;
-  decision?: string | null;
-  model?: string | null;
-}
-
-export interface LineLabel {
-  x: number;
-  label: string;
-}
-
-export interface LineChartData {
-  empty: boolean;
-  width: number;
-  height: number;
-  padding?: number;
-  line?: string;
-  area?: string;
-  labels: LineLabel[];
-  maximum?: number;
-  last?: number;
-  last_x?: number;
-  last_y?: number;
-}
-
-export interface Bar {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  tone: "positive" | "negative";
-  label: string;
-  value: number;
-}
-
-export interface BarChartData {
-  empty: boolean;
-  width: number;
-  height: number;
-  padding?: number;
-  zero_y: number;
-  bars: Bar[];
-  maximum?: number;
-}
-
-export interface Activity {
-  points: [string, number, number][];
-  quote_chart: LineChartData;
-  book_chart: LineChartData;
-  quote_total: number;
-  book_total: number;
-}
-
-export interface PaperSummary {
-  total: number;
-  buys: number;
-  open_buys: number;
-  settled_buys: number;
-  wins: number;
-  losses: number;
-  cost: number;
-  fees: number;
-  pnl: number;
-  open_notional: number;
-  win_rate: number | null;
-}
-
-export interface PredictionRun {
-  run_id: number;
-  as_of: string;
-  target_date: string;
-  model: string;
-  model_version: string;
-  lead_days: number | null;
-  data_cutoff: string | null;
-  brackets: number;
-  stations: number;
-  best_edge: number | null;
-}
-
-export type DecisionKind = "BUY" | "NO_EDGE" | "DUPLICATE_EVENT";
-
-/** Contract the paper fill bought: YES pays when the bracket settles. */
-export type DecisionSide = "YES" | "NO";
-
-export interface Decision {
-  decision_id: number;
-  decision: DecisionKind;
-  side: DecisionSide;
-  station_id: string;
-  statistic: string;
-  bracket_label: string;
-  probability_lcb: number;
-  best_ask: number | null;
-  net_edge: number;
-  fill_shares: number;
-  fill_average_price: number;
-  fill_notional: number;
-  fill_fee: number;
-  pnl: number | null;
-  outcome: boolean | null;
-  created_at: string;
-  settled_at: string | null;
-  target_date: string;
-  model: string;
-  model_version: string;
-}
-
-export interface OpenPosition {
-  decision_id: number;
-  side: DecisionSide;
-  station_id: string;
-  statistic: string;
-  bracket_label: string;
-  fill_shares: number;
-  fill_average_price: number;
-  fill_notional: number;
-  net_edge: number;
-  book_observed_at: string;
-  target_date: string;
-  model_version: string;
-}
-
-export interface Overview {
-  health: Health;
-  activity: Activity;
-  paper: PaperSummary;
-  counts: Record<string, number>;
-  latest: LatestWrites;
-  recent_runs: PredictionRun[];
-  recent_decisions: Decision[];
-  champions: ModelVersion[];
-  nowcasts: ModelVersion[];
-  predictions_24h: number;
-  decisions_24h: number;
-}
-
-export interface ModelVersion {
-  model_version: string;
-  model_family: string;
-  created_at: string;
-  data_cutoff: string;
-  config: Record<string, unknown>;
-  artifact_path?: string;
-  artifact_sha256: string;
-  status: string;
-}
-
-export interface ModelMix {
-  model: string;
-  model_version: string;
-  runs: number;
-  last_run: string;
-  first_target: string;
-  last_target: string;
-}
-
-export interface VersionRow {
-  model_version: string;
-  model_family: string;
-  created_at: string;
-  data_cutoff: string;
-  status: string;
-  artifact_sha256: string;
-  lead_days: number | null;
-}
-
-export interface Evaluation {
-  evaluation_id: number;
-  model_version: string;
-  window_start: string;
-  window_end: string;
-  n_ladders: number;
-  n_brackets: number;
-  brier: number;
-  logloss: number;
-  top1: number;
-  is_best: boolean;
-  promote: boolean;
-  current_champion: boolean;
-  reason: string;
-  evaluated_at: string;
-}
-
-export interface Promotion {
-  promotion_id: number;
-  action: string;
-  model_version: string;
-  previous_version: string | null;
-  reason: string | null;
-  scores: Record<string, unknown> | null;
-  created_at: string;
-}
-
-export interface Models {
-  champions: ModelVersion[];
-  nowcasts: ModelVersion[];
-  nowcast_age: number | null;
-  mix: ModelMix[];
-  versions: VersionRow[];
-  evaluations: Evaluation[];
-  promotions: Promotion[];
-}
-
-export interface StationPnl {
-  station_id: string;
-  buys: number;
-  settled: number;
-  wins: number;
-  pnl: number;
-}
-
-export interface Paper {
-  summary: PaperSummary;
-  decisions: Decision[];
-  open_positions: OpenPosition[];
-  by_station: StationPnl[];
-  pnl: { points: [string, number][]; chart: BarChartData };
-}
-
-export interface LabelCoverage {
-  station_id: string;
-  statistic: string;
-  labels: number;
-  first_target: string;
-  last_target: string;
-  latest_resolve: string;
-}
-
-export interface DataHealth {
-  health: Health;
-  counts: Record<string, number>;
-  latest: LatestWrites;
-  labels: LabelCoverage[];
-}
-
-export interface DriftSummary {
-  scopes?: number;
-  ok?: number;
-  warning?: number;
-  drift?: number;
-  insufficient?: number;
-  min_risk_multiplier?: number;
-  skipped_unit?: number;
-}
-
-export interface DriftReport {
-  report_id: number;
-  generated_at: string;
-  start_date: string;
-  end_date: string;
-  complete: boolean;
-  summary: DriftSummary;
-}
-
-export interface SchedulerRow {
-  source: string;
-  status: string;
-  last_ts: string | null;
-  updated_at: string | null;
-}
-
-export interface ReadinessCheck {
-  label: string;
-  state: "ok" | "warning";
-  detail: string;
-}
-
-export interface Ops {
-  health: Health;
-  champions: ModelVersion[];
-  nowcasts: ModelVersion[];
-  latest: LatestWrites;
-  drift: DriftReport | null;
-  schedulers: Record<string, SchedulerRow>;
-  nowcast_age: number | null;
-  refresh_age: number | null;
-  checks: ReadinessCheck[];
-}
+export type Mode = "paper" | "live";
+export type Side = "YES" | "NO";
+export type Tone = "ok" | "warning" | "critical" | "info" | "neutral";
+export type EventStatus = "ok" | "no_obs" | "stale_obs" | "few_analogs" | "closed" | "not_started";
+export type OrderAction = "BUY" | "SELL";
+export type OrderStatus = "filled" | "partial" | "unfilled" | "rejected" | "error";
+export type PositionStatus = "open" | "closed" | "settled";
 
 export interface Meta {
   version: string;
@@ -318,4 +15,303 @@ export interface Meta {
 
 export interface Me extends Meta {
   authenticated: boolean;
+}
+
+export interface Account {
+  mode: Mode;
+  bankroll: number | null;
+  started_at: string;
+}
+
+export interface CurvePoint {
+  at: string;
+  equity: number | null;
+  drawdown: number | null;
+  drawdown_pct: number | null;
+}
+
+export interface Cycle {
+  cycle_id: number;
+  started_at: string;
+  finished_at: string;
+  duration_s: number | null;
+  age_s: number | null;
+  events: number;
+  candidates: number;
+  orders: number;
+  halted: boolean;
+  cash: number | null;
+  exposure: number | null;
+  mark_value: number | null;
+  equity: number | null;
+  errors: string[];
+}
+
+export interface Summary {
+  mode: Mode;
+  now: string;
+  account: Account | null;
+  kpis: {
+    bankroll: number | null;
+    equity: number | null;
+    cash: number | null;
+    exposure: number;
+    mark_value: number;
+    unrealized_pnl: number;
+    unmarked_positions: number;
+    realized_pnl: number;
+    realized_today: number;
+    pnl_today: number | null;
+    total_pnl: number | null;
+    total_return: number | null;
+    open_positions: number;
+    orders_today: number;
+    fills_today: number;
+  };
+  last_cycle: Cycle | null;
+  curve: CurvePoint[];
+  event_status: Record<string, number>;
+}
+
+export interface BracketPosition {
+  side: Side;
+  shares: number;
+  cost: number;
+  avg_cost: number | null;
+  mark_bid: number | null;
+  unrealized_pnl: number | null;
+}
+
+export interface Bracket {
+  label: string;
+  market_id: string;
+  lower: number | null;
+  upper: number | null;
+  p: number | null;
+  p_lcb: number | null;
+  yes_bid: number | null;
+  yes_ask: number | null;
+  no_bid: number | null;
+  no_ask: number | null;
+  dead: boolean;
+  contains_max: boolean;
+  resolved_yes: boolean | null;
+  positions: BracketPosition[];
+}
+
+export interface EngineEvent {
+  event_id: string;
+  event_slug: string;
+  station_id: string;
+  icao: string;
+  city: string;
+  target_date: string;
+  unit: "F" | "C";
+  local_time: string;
+  max_so_far: number | null;
+  current_temp: number | null;
+  last_obs_at: string | null;
+  obs_age_s: number | null;
+  updated_at: string;
+  updated_age_s: number | null;
+  analog_days: number;
+  open_tail: number | null;
+  anchored: boolean;
+  status: EventStatus;
+  positions: number;
+  exposure: number;
+  brackets: Bracket[];
+}
+
+export interface Events {
+  mode: Mode;
+  now: string;
+  since: string;
+  max_open_tail: number;
+  events: EngineEvent[];
+  cities: number;
+  status_counts: Record<string, number>;
+}
+
+export interface Position {
+  token_id: string;
+  event_id: string;
+  event_slug: string;
+  station_id: string;
+  city: string;
+  target_date: string;
+  market_id: string;
+  bracket_label: string;
+  side: Side;
+  status: PositionStatus;
+  shares: number;
+  cost: number;
+  avg_cost: number | null;
+  entry_price: number | null;
+  exit_price: number | null;
+  invested: number | null;
+  mark_bid: number | null;
+  mark_at: string | null;
+  mark_value: number | null;
+  unrealized_pnl: number | null;
+  unrealized_pct: number | null;
+  realized_pnl: number;
+  roi: number | null;
+  fees: number;
+  settle_value: number | null;
+  opened_at: string;
+  closed_at: string | null;
+  age_s: number | null;
+  hold_s: number | null;
+}
+
+export interface Positions {
+  mode: Mode;
+  now: string;
+  open: Position[];
+  history: Position[];
+  totals: {
+    open_count: number;
+    open_cost: number;
+    mark_value: number;
+    unrealized_pnl: number;
+    closed_count: number;
+    realized_pnl: number;
+  };
+}
+
+export interface Order {
+  order_id: number;
+  cycle_id: number | null;
+  created_at: string;
+  event_slug: string;
+  city: string;
+  target_date: string;
+  market_id: string;
+  bracket_label: string;
+  token_id: string;
+  side: Side;
+  action: OrderAction;
+  reason: string;
+  prob: number | null;
+  prob_lcb: number | null;
+  limit_price: number | null;
+  requested_shares: number | null;
+  filled_shares: number;
+  avg_price: number | null;
+  notional: number | null;
+  fee: number;
+  status: OrderStatus;
+  exchange_order_id: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface OrderFilters {
+  city?: string;
+  action?: OrderAction;
+  status?: OrderStatus;
+  limit?: number;
+}
+
+export interface Orders {
+  mode: Mode;
+  now: string;
+  filters: { city: string | null; action: OrderAction | null; status: OrderStatus | null; limit: number };
+  orders: Order[];
+  facets: {
+    cities: Record<string, number>;
+    actions: Record<string, number>;
+    statuses: Record<string, number>;
+    total: number;
+  };
+}
+
+export interface TradeStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  realized_pnl: number;
+  invested: number;
+  roi: number | null;
+  avg_roi: number | null;
+  profit_factor: number | null;
+}
+
+export interface GroupStats extends TradeStats {
+  open: number;
+  unrealized_pnl: number;
+  fees: number;
+}
+
+export interface DailyPnl {
+  day: string;
+  equity: number | null;
+  pnl: number | null;
+  realized_pnl: number;
+  trades: number;
+}
+
+export interface Performance {
+  mode: Mode;
+  now: string;
+  account: Account | null;
+  totals: TradeStats & {
+    open: number;
+    unrealized_pnl: number;
+    fees: number;
+    best: number | null;
+    worst: number | null;
+    avg_hold_s: number | null;
+    max_drawdown: number | null;
+    max_drawdown_pct: number | null;
+    equity: number | null;
+    total_return: number | null;
+  };
+  curve: CurvePoint[];
+  daily: DailyPnl[];
+  by_city: (GroupStats & { city: string })[];
+  by_side: (GroupStats & { side: Side })[];
+}
+
+export interface MetarFreshness {
+  icao: string;
+  station_id: string;
+  cities: string;
+  observed_at: string | null;
+  fetched_at: string | null;
+  temp_c: number | null;
+  engine_obs_at: string | null;
+  age_s: number | null;
+  tone: Tone;
+}
+
+export interface DataHealthRow {
+  source: string;
+  status: string;
+  last_ts: string | null;
+  lag_s: number | null;
+  updated_at: string;
+  age_s: number | null;
+}
+
+export interface SystemView {
+  mode: Mode;
+  now: string;
+  account: Account | null;
+  cycles: Cycle[];
+  stats_24h: {
+    cycles: number;
+    avg_duration_s: number | null;
+    max_duration_s: number | null;
+    error_cycles: number;
+    halted_cycles: number;
+    orders: number;
+  };
+  config: Record<string, unknown> | null;
+  config_cycle_id: number | null;
+  config_at: string | null;
+  event_status: Record<string, number>;
+  metar: MetarFreshness[];
+  data_health: DataHealthRow[];
 }

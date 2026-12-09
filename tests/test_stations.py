@@ -1,25 +1,24 @@
 from __future__ import annotations
 
-from decimal import Decimal
-
 from polyweather.domain.models import SettlementSource, Unit, Venue
 from polyweather.domain.stations import (
     all_stations,
     get_station,
     get_station_by_slug_city,
-    initial_stations,
     require_station,
+    trading_stations,
 )
 
 
-def test_registry_contains_initial_stations() -> None:
-    stations = initial_stations()
-    assert [station.icao for station in stations] == ["KLAX", "KHOU", "KDEN", "KSEA", "KMIA"]
-    assert all(station.unit is Unit.F for station in stations)
-    assert all(station.bracket_width == Decimal(2) for station in stations)
-    assert all(
-        station.latitude is not None and station.longitude is not None for station in stations
-    )
+def test_trading_stations_are_active_global_routine_metar_stations() -> None:
+    stations = trading_stations()
+    icaos = {station.icao for station in stations}
+    assert {"KLAX", "KDEN", "EGLC"} <= icaos
+    assert "HKO" not in icaos
+    assert all(station.venue is Venue.POLYMARKET_GLOBAL for station in stations)
+    assert all(station.active for station in stations)
+    assert all(station.source is SettlementSource.METAR_ROUTINE for station in stations)
+    assert len({station.station_id for station in stations}) == len(stations)
 
 
 def test_denver_has_distinct_settlement_station() -> None:

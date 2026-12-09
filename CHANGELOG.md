@@ -8,6 +8,29 @@ Application releases are independent of model artifact versions such as
 `nowcast-gfs-15h-2026-11-09`; both are recorded in release notes when a release
 changes the forward lock.
 
+## [0.3.0] - Unreleased
+
+### Changed
+
+- Cut over from the research system to the observation-driven trading engine
+  (`scripts/engine.py`): empirical remaining-rise model with Wilson bounds,
+  ¼-Kelly sizing with per-order, per-event and total caps, a daily loss limit,
+  fair-value and take-profit exits, and settlement from the Polymarket
+  resolution. Paper is the default; live needs `ENGINE_MODE=live`,
+  `ENGINE_LIVE_CONFIRM` and wallet credentials (`live` extra:
+  `polymarket-client`). The halt file is `make halt` / `make resume`.
+- Deployment (Docker supervisord/crontab, systemd) now runs engine, WSS, admin,
+  health, IEM backfill, prune and backup only.
+- The healthcheck checks METAR freshness per tracked station, WSS quotes and
+  `engine_cycles` per mode.
+
+### Removed
+
+- Forecast, nowcast, calibration, model registry, drift, challenger,
+  shadow/paper research pipeline, labels, Data API and REST book/price
+  collectors, together with their scripts, tests, docs and systemd units.
+  Migration `0035_drop_research.sql` drops their tables.
+
 ## [Unreleased]
 
 ### Added

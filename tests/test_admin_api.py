@@ -13,35 +13,28 @@ from polyweather.admin.config import AdminConfig, AdminConfigError
 
 
 class FakeStore:
-    def overview(self, now: Any) -> dict[str, Any]:
-        return {
-            "health": {
-                "items": [],
-                "counts": {"critical": 0, "warning": 0, "ok": 0},
-                "healthy": True,
-            },
-            "paper": {"pnl": 0, "open_buys": 0, "settled_buys": 0},
-            "activity": {"quote_total": 0, "book_total": 0},
-            "latest": {},
-            "recent_runs": [],
-            "recent_decisions": [],
-            "champions": [],
-            "nowcasts": [],
-            "predictions_24h": 0,
-            "decisions_24h": 0,
-        }
+    """Echoes each view's arguments so routing can be asserted."""
 
-    def models(self, now: Any) -> dict[str, Any]:
-        return {"champions": [], "nowcasts": [], "mix": [], "versions": []}
+    def _view(self, name: str, mode: str, **kwargs: Any) -> dict[str, Any]:
+        return {"view": name, "mode": mode, **kwargs}
 
-    def paper(self, now: Any) -> dict[str, Any]:
-        return {"summary": {}, "decisions": [], "open_positions": [], "by_station": [], "pnl": {}}
+    def summary(self, mode: str, now: Any) -> dict[str, Any]:
+        return self._view("summary", mode)
 
-    def data(self, now: Any) -> dict[str, Any]:
-        return {"health": {}, "counts": {}, "latest": {}, "labels": []}
+    def events(self, mode: str, now: Any) -> dict[str, Any]:
+        return self._view("events", mode)
 
-    def ops(self, now: Any) -> dict[str, Any]:
-        return {"checks": [], "schedulers": {}, "drift": None}
+    def positions(self, mode: str, now: Any) -> dict[str, Any]:
+        return self._view("positions", mode)
+
+    def orders(self, mode: str, now: Any, **filters: Any) -> dict[str, Any]:
+        return self._view("orders", mode, **filters)
+
+    def performance(self, mode: str, now: Any) -> dict[str, Any]:
+        return self._view("performance", mode)
+
+    def system(self, mode: str, now: Any) -> dict[str, Any]:
+        return self._view("system", mode)
 
     def close(self) -> None:
         pass
@@ -78,7 +71,7 @@ def test_meta_is_public(client: TestClient) -> None:
 
 
 def test_api_requires_session(client: TestClient) -> None:
-    response = client.get("/api/v1/overview")
+    response = client.get("/api/v1/summary")
     assert response.status_code == 401
     assert response.json() == {"detail": "Unauthorized"}
 
@@ -89,9 +82,52 @@ def test_login_sets_cookie_and_unlocks_api(client: TestClient) -> None:
     assert login.json() == {"next": "/paper"}
     assert "polyweather_admin" in login.cookies
 
-    response = client.get("/api/v1/overview")
+    response = client.get("/api/v1/summary")
     assert response.status_code == 200
-    assert response.json()["paper"]["pnl"] == 0
+    assert response.json() == {"view": "summary", "mode": "paper"}
+
+
+@pytest.mark.parametrize(
+    "view",
+    ["summary", "events", "positions", "orders", "performance", "system"],
+)
+@pytest.mark.parametrize("mode", ["paper", "live"])
+def test_views_are_scoped_to_the_requested_mode(client: TestClient, view: str, mode: str) -> None:
+    client.post("/api/v1/auth/login", json={"password": "test-password"})
+    response = client.get(f"/api/v1/{view}", params={"mode": mode})
+    assert response.status_code == 200
+    assert response.json()["view"] == view
+    assert response.json()["mode"] == mode
+
+
+def test_unknown_mode_is_rejected(client: TestClient) -> None:
+    client.post("/api/v1/auth/login", json={"password": "test-password"})
+    assert client.get("/api/v1/summary", params={"mode": "real"}).status_code == 422
+
+
+def test_order_filters_reach_the_store(client: TestClient) -> None:
+    client.post("/api/v1/auth/login", json={"password": "test-password"})
+    response = client.get(
+        "/api/v1/orders",
+        params={
+            "mode": "live",
+            "city": "Chicago",
+            "action": "SELL",
+            "status": "error",
+            "limit": 25,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "view": "orders",
+        "mode": "live",
+        "city": "Chicago",
+        "action": "SELL",
+        "status": "error",
+        "limit": 25,
+    }
+    assert client.get("/api/v1/orders", params={"action": "HOLD"}).status_code == 422
+    assert client.get("/api/v1/orders", params={"limit": 0}).status_code == 422
 
 
 def test_bad_password_is_rejected(client: TestClient) -> None:
@@ -112,7 +148,7 @@ def test_logout_clears_session(client: TestClient) -> None:
     client.post("/api/v1/auth/login", json={"password": "test-password"})
     logout = client.post("/api/v1/auth/logout")
     assert logout.status_code == 200
-    assert client.get("/api/v1/overview").status_code == 401
+    assert client.get("/api/v1/summary").status_code == 401
 
 
 def test_cross_origin_login_is_rejected(client: TestClient) -> None:
@@ -138,7 +174,7 @@ def test_anonymous_mode_skips_login() -> None:
     )
     app = create_app(config, store_factory=FakeStore)
     with TestClient(app) as client:
-        assert client.get("/api/v1/overview").status_code == 200
+        assert client.get("/api/v1/summary").status_code == 200
 
 
 def test_anonymous_and_password_are_mutually_exclusive() -> None:

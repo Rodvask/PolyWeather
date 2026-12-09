@@ -1,40 +1,15 @@
-"""Retention windows for the append-only tables of the point-in-time store.
+"""Retention windows for the append-only tables of the store.
 
-Every table that only grows has one :class:`RetentionSpec` here. Each product
-script in ``scripts/prune_*.py`` is a thin wrapper, so a window is defined once
-and the deployment, the docs and the tests read the same number. The two older
-pruners (``prune_quote_ticks.py``, ``prune_wss_book_updates.py``) keep their own
-SQL and take the same :func:`prune_lock`.
+Every table that only grows has one :class:`RetentionSpec` here (or, for the
+two older pruners ``prune_quote_ticks.py`` and ``prune_wss_book_updates.py``,
+its own SQL that takes the same :func:`prune_lock`). Each product script in
+``scripts/prune_*.py`` is a thin wrapper, so a window is defined once.
 
-Windows are derived from the readers, never from a round number:
-
-* ``trade_ticks`` keeps 8 days, the same window as ``quote_ticks``: the only
-  report that reads trades (``scripts/execution_style_report.py``) reads the
-  matching top-of-book quotes in the same query window, so retaining trades
-  longer than quotes would not be usable by anything. Older trades are not
-  referenced by predictions, labels, paper or shadow rows.
-* ``book_snapshots`` keeps 30 days. Fills, markouts and the forward review read
-  books at a stored point in time; rows a prediction or a paper/shadow decision
-  actually used are kept regardless of age by the guard below, and so is the
-  newest book per token (``latest_book`` without ``as_of``). The window itself
-  covers the operational report range (liquidity, capacity, execution style,
-  forward coverage) that joins books to the catalog.
-* ``market_snapshots``/``event_snapshots`` keep 30 days, so the catalog stays
-  available for the whole book window. Guards keep the newest vintage per
-  market/event (every ``latest`` reader) and every market/event a prediction or
-  paper/shadow row references (point-in-time and the forward lock).
-* ``data_api_trades``/``data_api_activity`` have no window on purpose. The
-  historical market corpus documented in ``docs/RESEARCH.md`` starts in January
-  2025, so a rolling window would already be deleting its oldest months
-  (2026-12 minus 730 days is 2024-12) and would fight every per-condition
-  backfill. Only ``scripts/backfill_data_api.py`` writes them and no scheduler
-  runs it, so their growth is not material; they are a permanent research
-  corpus, like ``price_history`` and the labels.
+* ``trade_ticks`` keeps 8 days, the same window as ``quote_ticks``.
 
 Retention is a deletion of the oldest rows only: a row is never rewritten.
-Every window is a floor as well (``min_keep``), and the floor is the documented
-window itself: a shorter run is rejected instead of silently dropping data a
-reader needs.
+Every window is a floor as well (``min_keep``): a shorter run is rejected
+instead of silently dropping data a reader needs.
 
 Overlapping cron/systemd runs must not delete the same table twice. Every
 pruner wraps its work in :func:`prune_lock`, a session-level
@@ -43,8 +18,7 @@ with exit code 0 instead of waiting or racing.
 
 A run that actually applied deletion records one ``data_health`` row per
 table, source ``prune_<table>`` (see :func:`prune_health_source`), through
-:func:`record_prune_health`, so the healthcheck can tell a scheduled job that
-stopped running from a table that merely has little to prune.
+:func:`record_prune_health`.
 """
 
 from __future__ import annotations
@@ -64,65 +38,6 @@ from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = default_dsn()
-
-# Guards run inside both the count and the delete, so the reported candidates
-# and the deleted rows are the same set. They reference the table by its full
-# name and read only the reader tables and the same table's newest row.
-_BOOK_SNAPSHOTS_GUARD = """
-    NOT EXISTS (
-        SELECT 1
-        FROM shadow_decisions d
-        WHERE d.yes_token = book_snapshots.token_id
-          AND d.book_observed_at = book_snapshots.observed_at
-    )
-    AND NOT EXISTS (
-        SELECT 1
-        FROM bracket_predictions p
-        WHERE p.yes_token = book_snapshots.token_id
-          AND p.market_price_observed_at = book_snapshots.observed_at
-    )
-    AND book_snapshots.observed_at < (
-        SELECT max(newest.observed_at)
-        FROM book_snapshots newest
-        WHERE newest.token_id = book_snapshots.token_id
-    )
-"""
-
-_MARKET_SNAPSHOTS_GUARD = """
-    market_snapshots.snapshot_id < (
-        SELECT max(newest.snapshot_id)
-        FROM market_snapshots newest
-        WHERE newest.market_id = market_snapshots.market_id
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM bracket_predictions p
-        WHERE p.market_id = market_snapshots.market_id
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM shadow_decisions d
-        WHERE d.market_id = market_snapshots.market_id
-    )
-"""
-
-_EVENT_SNAPSHOTS_GUARD = """
-    event_snapshots.snapshot_id < (
-        SELECT max(newest.snapshot_id)
-        FROM event_snapshots newest
-        WHERE newest.event_id = event_snapshots.event_id
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM market_snapshots ms
-        WHERE ms.event_snapshot_id = event_snapshots.snapshot_id
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM bracket_predictions p
-        WHERE p.event_id = event_snapshots.event_id
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM shadow_decisions d
-        WHERE d.event_id = event_snapshots.event_id
-    )
-"""
 
 
 @dataclass(frozen=True)
@@ -157,59 +72,8 @@ RETENTION_SPECS: tuple[RetentionSpec, ...] = (
         batch_size=100_000,
         guard=None,
         reason=(
-            "Forward WSS trades are only read by the execution-style report, which "
-            "pairs them with quote_ticks; 8 days is the quote_ticks window, so the "
-            "joint report keeps working and nothing older is referenced."
-        ),
-    ),
-    RetentionSpec(
-        name="book_snapshots",
-        table="book_snapshots",
-        age_column="observed_at",
-        keep=timedelta(days=30),
-        min_keep=timedelta(days=30),
-        batch_size=50_000,
-        guard=_BOOK_SNAPSHOTS_GUARD,
-        reason=(
-            "REST books are read at a stored point in time by paper/shadow fills, "
-            "reconcile and markouts, and by the liquidity/capacity/execution/forward "
-            "reports; 30 days covers the operational report range, the 8-day "
-            "quote/markout window and the current forward epoch, and the guard keeps "
-            "every book a prediction or paper/shadow row used plus the newest book "
-            "per token, so latest_book and replays never lose their row."
-        ),
-    ),
-    RetentionSpec(
-        name="market_snapshots",
-        table="market_snapshots",
-        age_column="created_at",
-        keep=timedelta(days=30),
-        min_keep=timedelta(days=30),
-        batch_size=5_000,
-        guard=_MARKET_SNAPSHOTS_GUARD,
-        reason=(
-            "Market vintages are read point-in-time by latest_book, shadow fills and "
-            "the catalog reports; 30 days matches the book window, and the guard keeps "
-            "the newest vintage per market (every latest reader) and every market a "
-            "prediction or paper/shadow row references, so no decision loses metadata. "
-            "The window is reception age (created_at), so a historical backfill keeps "
-            "its full window instead of being pruned on arrival."
-        ),
-    ),
-    RetentionSpec(
-        name="event_snapshots",
-        table="event_snapshots",
-        age_column="created_at",
-        keep=timedelta(days=30),
-        min_keep=timedelta(days=30),
-        batch_size=5_000,
-        guard=_EVENT_SNAPSHOTS_GUARD,
-        reason=(
-            "Event vintages are read by latest_events, gate G1 and shadow fills; 30 "
-            "days matches the market window, and the guard keeps the newest vintage "
-            "per event, every event that still has market rows, and every event a "
-            "prediction or paper/shadow row references. The window is reception age "
-            "(created_at), like market_snapshots."
+            "Forward WSS trades are recorded next to quote_ticks; 8 days is the "
+            "quote_ticks window, so both tick tables cover the same period."
         ),
     ),
 )

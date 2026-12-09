@@ -56,31 +56,34 @@ def _event(slug: str, *, version: str = "v1") -> GammaEvent:
     )
 
 
-def test_discovery_uses_city_local_date_after_utc_midnight() -> None:
+def test_discovery_tracks_only_the_city_local_date() -> None:
     events = (
         _event("highest-temperature-in-los-angeles-on-november-9-2026"),
         _event("highest-temperature-in-los-angeles-on-november-10-2026"),
         _event("highest-temperature-in-los-angeles-on-november-11-2026"),
+        _event("highest-temperature-in-london-on-november-11-2026"),
+        _event("lowest-temperature-in-los-angeles-on-november-10-2026"),
     )
 
-    # 00:30 UTC is still 16:30 on November 10 in Los Angeles (PST).
-    # Subscribe both the still-active event and the next one.
+    # 00:30 UTC is still 16:30 on November 10 in Los Angeles (PST) but already
+    # November 11 in London: each city keeps its own local date, highest only.
     selected = _tracked_events(
         events,
         now=datetime(2026, 11, 11, 0, 30, tzinfo=UTC),
     )
-    assert [event.slug for event in selected] == [
+    assert sorted(event.slug for event in selected) == [
+        "highest-temperature-in-london-on-november-11-2026",
         "highest-temperature-in-los-angeles-on-november-10-2026",
-        "highest-temperature-in-los-angeles-on-november-11-2026",
     ]
 
-    # At local midnight the previous event is no longer eligible.
+    # After local midnight only the new day's ladder is tracked.
     selected = _tracked_events(
         events,
         now=datetime(2026, 11, 11, 8, 30, tzinfo=UTC),
     )
-    assert [event.slug for event in selected] == [
-        "highest-temperature-in-los-angeles-on-november-11-2026"
+    assert sorted(event.slug for event in selected) == [
+        "highest-temperature-in-london-on-november-11-2026",
+        "highest-temperature-in-los-angeles-on-november-11-2026",
     ]
 
 

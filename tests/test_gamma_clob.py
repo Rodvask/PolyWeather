@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from polyweather.data.clob import parse_order_book
 from polyweather.data.gamma import is_weather_event, parse_gamma_event, parse_gamma_market
 
 
@@ -51,9 +50,7 @@ def test_parse_gamma_market_v2_uses_position_ids_and_fee_schedule() -> None:
             marketProtocol="polygon",
             positionIds='["position-yes", "position-no"]',
             clobTokenIds='["clob-yes", "clob-no"]',
-            feeSchedule=(
-                '{"rate": 0.05, "exponent": 1, "takerOnly": true, "rebateRate": 0.15}'
-            ),
+            feeSchedule=('{"rate": 0.05, "exponent": 1, "takerOnly": true, "rebateRate": 0.15}'),
             resolutionStatus="resolved",
         )
     )
@@ -86,30 +83,3 @@ def test_parse_gamma_event_filters_weather() -> None:
     assert is_weather_event(event)
     assert len(event.markets) == 1
     assert event.markets[0].event_id == "event-1"
-
-
-def test_parse_order_book_levels() -> None:
-    book = parse_order_book(
-        "yes-token",
-        {
-            "market": "0xabc",
-            "bids": [
-                {"price": "0.40", "size": "100"},
-                {"price": "0.41", "size": "50"},
-            ],
-            "asks": [
-                {"price": "0.45", "size": "80"},
-                {"price": "0.44", "size": "20"},
-            ],
-            "tick_size": "0.001",
-            "min_order_size": "5",
-            "neg_risk": True,
-            "timestamp": "123",
-        },
-    )
-    assert book.best_bid is not None
-    assert book.best_bid.price == Decimal("0.41")
-    assert book.best_ask is not None
-    assert book.best_ask.price == Decimal("0.44")
-    assert book.mid == Decimal("0.425")
-    assert book.spread == Decimal("0.03")

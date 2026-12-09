@@ -1,7 +1,9 @@
 """Pure freshness evaluation for operational health checks.
 
-The database stores the timestamp of the last observed record for each source;
-this module turns those rows into actionable issues without assuming that
+Rows come from ``data_health`` (sources written by the WSS recorder, the IEM
+backfill, the backup and the pruners) plus freshness rows the healthcheck
+derives directly from ``metar_reports``, ``quote_ticks`` and ``engine_cycles``.
+This module turns those rows into actionable issues without assuming that
 ``lag_s`` (the lag at write time) is current freshness.
 """
 
@@ -39,62 +41,27 @@ PRUNED_TABLES = (
     "quote_ticks",
     "wss_book_updates",
     "trade_ticks",
-    "book_snapshots",
-    "market_snapshots",
-    "event_snapshots",
 )
-"""Every table with a scheduled retention run.
+"""Every table with a scheduled retention run, one health source per table."""
 
-One source per table, so one failing pruner cannot hide behind another's
-success. The list is the ``RETENTION_SPECS`` names plus the two legacy
-pruners (``prune_quote_ticks``, ``prune_wss_book_updates``), which are exactly
-the callers of :func:`polyweather.storage.retention.record_prune_health`;
-``tests/test_ops_health.py`` pins that. ``data_api_trades``/``data_api_activity``
-are absent because they are a permanent research corpus and have no pruner.
-"""
+METAR_MAX_AGE_S = 7_200
+"""Routine METARs are hourly; two missed reports page."""
+QUOTES_MAX_AGE_S = 900
+"""Quotes across the tracked ladders rarely stall 15 minutes."""
+ENGINE_MAX_AGE_S = 600
+"""The engine cycles every minute; ten minutes without a cycle pages."""
+
 DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
-    "clob": HealthThreshold(600, "critical", "CLOB book/market"),
-    # Rows are change-gated (no heartbeat), so a quiet market writes nothing.
-    # Quotes across ~220 tokens rarely stall 15 min, so that pages; book
-    # snapshots can legitimately pause longer and only warn.
-    "wss": HealthThreshold(900, "critical", "WebSocket ticks"),
+    "wss_quotes": HealthThreshold(QUOTES_MAX_AGE_S, "critical", "WebSocket quotes"),
+    # L2 snapshots are change-gated and can legitimately pause longer.
     "wss_book": HealthThreshold(900, "warning", "WebSocket L2 book snapshots"),
-    "gamma": HealthThreshold(3_600, "critical", "Gamma catalog"),
-    "metar": HealthThreshold(7_200, "critical", "METAR live"),
-    "forecasts": HealthThreshold(43_200, "warning", "ensemble forecasts"),
-    "prices": HealthThreshold(86_400, "warning", "historical prices"),
-    "metar_iem": HealthThreshold(129_600, "warning", "IEM METAR archive"),
-    "nws_cli": HealthThreshold(129_600, "warning", "official NWS CLI report"),
-    "labels_iem": HealthThreshold(172_800, "warning", "daily labels"),
-    "shadow_scheduler": HealthThreshold(93_600, "critical", "shadow scheduler"),
-    "nowcast_scheduler": HealthThreshold(93_600, "critical", "nowcast scheduler"),
+    "engine_paper": HealthThreshold(ENGINE_MAX_AGE_S, "critical", "paper engine cycle"),
+    "engine_live": HealthThreshold(
+        ENGINE_MAX_AGE_S, "critical", "live engine cycle", optional=True
+    ),
+    "metar_iem": HealthThreshold(129_600, "warning", "IEM METAR archive", optional=True),
     "db_backup": HealthThreshold(93_600, "critical", "daily database backup"),
-    "forward_audit": HealthThreshold(
-        7_200,
-        "warning",
-        "forward audit",
-        optional=True,
-    ),
-    "forward_score": HealthThreshold(
-        93_600,
-        "warning",
-        "forward score",
-        optional=True,
-    ),
-    "challenger_weekly": HealthThreshold(
-        691_200,
-        "warning",
-        "weekly challenger evaluation",
-        optional=True,
-    ),
-    "drift_snapshot": HealthThreshold(
-        129_600,
-        "warning",
-        "daily drift snapshot",
-        optional=True,
-    ),
-    # One source per pruned table so one failing pruner cannot hide behind
-    # another's success; 13 h covers two missed 6 h timer runs.
+    # 13 h covers two missed 6 h timer runs.
     **{
         f"prune_{table}": HealthThreshold(
             46_800, "warning", f"{table} retention run", optional=True

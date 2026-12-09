@@ -1,5 +1,5 @@
 #!/bin/sh
-# PolyWeather Postgres + artifacts backup, run by the `backup` compose service
+# PolyWeather Postgres backup, run by the `backup` compose service
 # (postgres:16-alpine, so pg_dump/pg_restore match the server version).
 #
 #   backup.sh                loop: back up now if the newest dump is over a day
@@ -14,7 +14,6 @@
 set -eu
 
 BACKUP_DIR=${BACKUP_DIR:-/backups}
-ARTIFACTS_DIR=${ARTIFACTS_DIR:-/artifacts}
 BACKUP_KEEP=${BACKUP_KEEP:-7}
 BACKUP_HOUR_UTC=${BACKUP_HOUR_UTC:-3}
 VERIFY_DB=polyweather_restore_check
@@ -62,15 +61,7 @@ rotate() {
 backup_once() {
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     dump="$BACKUP_DIR/polyweather-$stamp.dump"
-    tarball="$BACKUP_DIR/artifacts-$stamp.tar.gz"
     started=$(date -u +%s)
-    # An empty source is a failed backup: a missing volume or wrong bind mount
-    # must not yield a snapshot that looks complete.
-    if [ -z "$(find "$ARTIFACTS_DIR" -type f -print -quit 2>/dev/null)" ]; then
-        echo "backup: no artifact files under $ARTIFACTS_DIR" >&2
-        record_health error
-        return 1
-    fi
     # Work under .partial names: rotation and restores only ever see complete,
     # listable dumps.
     if ! pg_dump -Fc -f "$dump.partial"; then
@@ -86,15 +77,7 @@ backup_once() {
         return 1
     fi
     mv -- "$dump.partial" "$dump"
-    if ! tar -czf "$tarball.partial" -C "$ARTIFACTS_DIR" .; then
-        rm -f -- "$tarball.partial"
-        echo "backup: artifacts tar failed" >&2
-        record_health error
-        return 1
-    fi
-    mv -- "$tarball.partial" "$tarball"
     rotate polyweather .dump
-    rotate artifacts .tar.gz
     record_health ok
     echo "backup: ok dump=$dump bytes=$(wc -c <"$dump") seconds=$(($(date -u +%s) - started)) keep=$BACKUP_KEEP"
 }

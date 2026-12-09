@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from polyweather.domain.brackets import parse_bracket_label
+from polyweather.domain.models import Unit
+from polyweather.engine.model import (
+    DayTrace,
+    ObservationRow,
+    bracket_probabilities,
+    build_traces,
+    estimate_rise,
+    wilson_bounds,
+)
+
+TZ = "America/Los_Angeles"
+
+
+def _row(at: datetime, raw: str, kind: str = "routine") -> ObservationRow:
+    return ObservationRow(observed_at_utc=at, report_type=kind, raw=raw, temp_c=None)
+
+
+def test_build_traces_uses_t_group_rounds_half_up_and_drops_speci() -> None:
+    base = datetime(2026, 7, 1, 19, 53, tzinfo=UTC)  # 12:53 local
+    rows = [
+        # 21.4 C = 70.52 F -> 71
+        _row(base, "KLAX 011953Z 25010KT 10SM CLR 21/12 A2992 RMK AO2 T02140117"),
+        # SPECI at a higher temperature never counts for settlement.
+        _row(base + timedelta(minutes=10), "KLAX 012003Z 26/12 RMK T02600117", kind="speci"),
+        # Body-only report: 20 C = 68 F.
+        _row(base + timedelta(hours=1), "KLAX 012053Z 25010KT 10SM CLR 20/12 A2992"),
+    ]
+    trace = build_traces(rows, TZ, Unit.F)[date(2026, 7, 1)]
+    assert trace.values == (71, 68)
+    assert trace.minutes == (12 * 60 + 53, 13 * 60 + 53)
+    assert build_traces(rows, TZ, Unit.C)[date(2026, 7, 1)].values == (21, 20)
+
+
+def _day(day: date, values: list[int]) -> DayTrace:
+    # Hourly reports at hh:53, 24 per day, so every analog is complete.
+    return DayTrace(day=day, minutes=tuple(h * 60 + 53 for h in range(24)), values=tuple(values))
+
+
+def _peak_day(day: date, before: int, peak: int) -> DayTrace:
+    values = [before] * 14 + [peak] * 2 + [before - 3] * 8
+    return _day(day, values)
+
+
+def test_estimate_rise_uses_only_complete_analog_days_before_target() -> None:
+    target = date(2026, 7, 15)
+    traces = {}
+    for offset in range(1, 61):
+        day = target - timedelta(days=offset)
+        # Before 14:00 the running max is 70; the final high is 72 on even days.
+        traces[day] = _peak_day(day, 70, 72 if offset % 2 == 0 else 70)
+    # The target day itself and later days must not leak into the estimate.
+    traces[target] = _peak_day(target, 70, 90)
+    traces[target + timedelta(days=1)] = _peak_day(target, 70, 90)
+    estimate = estimate_rise(
+        traces,
+        target=target,
+        minute=14 * 60,
+        max_so_far=70,
+        latest=70,
+        unit=Unit.F,
+        window_days=60,
+        min_analogs=30,
+    )
+    assert estimate is not None
+    assert estimate.n == 60
+    assert dict(estimate.counts) == {0: 30, 2: 30}
+
+
+def test_estimate_rise_falls_back_from_gap_bucket_then_gives_up() -> None:
+    target = date(2026, 7, 15)
+    traces = {
+        target - timedelta(days=offset): _peak_day(target - timedelta(days=offset), 70, 70)
+        for offset in range(1, 41)
+    }
+    # Every analog is at its high at 14:00 (gap 0); asking about a 6 F gap
+    # cannot be conditioned, so all 40 analogs are used.
+    kwargs = dict(
+        target=target, minute=14 * 60, max_so_far=76, latest=70, unit=Unit.F, window_days=60
+    )
+    estimate = estimate_rise(traces, min_analogs=40, **kwargs)
+    assert estimate is not None and not estimate.conditioned_on_gap and estimate.n == 40
+    assert estimate_rise(traces, min_analogs=41, **kwargs) is None
+
+
+def test_bracket_probabilities_kill_brackets_below_the_running_max() -> None:
+    target = date(2026, 7, 15)
+    traces = {}
+    for offset in range(1, 101):
+        day = target - timedelta(days=offset)
+        traces[day] = _peak_day(day, 70, 70 if offset <= 80 else 72)
+    estimate = estimate_rise(
+        traces,
+        target=target,
+        minute=14 * 60,
+        max_so_far=70,
+        latest=70,
+        unit=Unit.F,
+        window_days=120,
+        min_analogs=50,
+    )
+    assert estimate is not None
+    labels = ["67°F or below", "68-69°F", "70-71°F", "72-73°F", "74°F or higher"]
+    brackets = [parse_bracket_label(label) for label in labels]
+    probs = bracket_probabilities(estimate, 70, brackets)
+    assert [round(p.p, 2) for p in probs] == [0.0, 0.0, 0.8, 0.2, 0.0]
+    assert sum(p.p for p in probs) == pytest.approx(1.0)
+    # Dead brackets keep a small upper bound so NO is never treated as certain.
+    assert 0.0 < probs[0].p_ucb < 0.03
+    assert probs[2].p_lcb < 0.8 < probs[2].p_ucb
+    # 20% of analogs climbed 2 F: below the 3 F open threshold, above 2 C's.
+    assert estimate.open_tail(Unit.F) == 0.0
+    assert estimate.open_tail(Unit.C) == pytest.approx(0.2)
+
+
+def test_wilson_bounds_are_ordered_and_clipped() -> None:
+    low, high = wilson_bounds(150, 150)
+    assert 0.98 < low < 1.0 and high == pytest.approx(1.0)
+    assert wilson_bounds(0, 150)[0] == 0.0
+    with pytest.raises(ValueError):
+        wilson_bounds(0, 0)
+
+
+def test_trace_requires_late_reports_to_count_as_complete() -> None:
+    early = DayTrace(
+        day=date(2026, 1, 1), minutes=tuple(range(0, 20 * 60, 30)), values=tuple([1] * 40)
+    )
+    assert not early.complete

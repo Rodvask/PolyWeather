@@ -1,6 +1,6 @@
 [Unit]
 PartOf=polyweather.target
-Description=Prune raw WSS ticks, books and unreferenced catalog vintages outside retention
+Description=Prune raw WSS ticks and L2 book updates outside retention
 OnFailure=polyweather-alert@%N.service
 After=network-online.target polyweather-db.service
 Wants=network-online.target polyweather-db.service
@@ -15,9 +15,7 @@ EnvironmentFile=-@PROJECT_DIR@/.env
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_wss_book_updates.py --apply --keep-hours 30 --batch-size 100000
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_quote_ticks.py --apply --keep-days 8 --batch-size 100000
 ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_trade_ticks.py --apply --keep-days 8 --batch-size 100000
-ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_book_snapshots.py --apply --keep-days 30 --batch-size 50000
-ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/prune_catalog_snapshots.py --apply --keep-days 30 --batch-size 5000
-# Five pruners run in one oneshot unit, so the stop timeout has to cover a
+# Three pruners run in one oneshot unit, so the stop timeout has to cover a
 # first-run backlog of every table, not one normal 6 h cycle: a killed prune
 # leaves the table unchanged and records no health row.
 TimeoutStartSec=4h

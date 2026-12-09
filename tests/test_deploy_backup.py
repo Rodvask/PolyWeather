@@ -4,8 +4,6 @@ import os
 import subprocess
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "docker" / "backup.sh"
 
@@ -17,14 +15,15 @@ while [ $# -gt 0 ]; do
     shift
 done
 """
+FAILING_STUB = '#!/bin/sh\necho "$(basename "$0") $*" >> "$STUB_LOG"\nexit 1\n'
 RECORD_STUB = '#!/bin/sh\necho "$(basename "$0") $*" >> "$STUB_LOG"\n'
 
 
-def _run_backup(tmp_path: Path, artifacts: Path, keep: int = 7):
+def _run_backup(tmp_path: Path, keep: int = 7, pg_dump: str = PG_DUMP_STUB):
     tools = tmp_path / "bin"
     tools.mkdir()
     for name, body in {
-        "pg_dump": PG_DUMP_STUB,
+        "pg_dump": pg_dump,
         "pg_restore": RECORD_STUB,
         "psql": RECORD_STUB,
     }.items():
@@ -35,7 +34,6 @@ def _run_backup(tmp_path: Path, artifacts: Path, keep: int = 7):
         "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(log),
         "BACKUP_DIR": str(tmp_path / "backups"),
-        "ARTIFACTS_DIR": str(artifacts),
         "BACKUP_KEEP": str(keep),
     }
     result = subprocess.run(
@@ -49,32 +47,26 @@ def _run_backup(tmp_path: Path, artifacts: Path, keep: int = 7):
     return result, calls
 
 
-@pytest.mark.parametrize("make_source", [lambda p: p.mkdir(), lambda p: None])
-def test_missing_or_empty_artifacts_fail_without_a_dump(tmp_path, make_source):
-    artifacts = tmp_path / "artifacts"
-    make_source(artifacts)
-    result, calls = _run_backup(tmp_path, artifacts)
+def test_failed_dump_records_error_and_leaves_no_partial(tmp_path):
+    result, calls = _run_backup(tmp_path, pg_dump=FAILING_STUB)
     assert result.returncode != 0
-    assert "no artifact files" in result.stderr
-    assert not any(call.startswith("pg_dump") for call in calls)
+    assert "pg_dump failed" in result.stderr
+    assert not list((tmp_path / "backups").glob("*.partial"))
     assert any("'error'" in call for call in calls)
     assert not any("'ok'" in call for call in calls)
 
 
-def test_backup_archives_artifacts_and_keeps_newest_dumps(tmp_path):
-    artifacts = tmp_path / "artifacts"
-    (artifacts / "shadow").mkdir(parents=True)
-    (artifacts / "shadow" / "report.json").write_text("{}")
+def test_backup_dumps_database_and_keeps_newest_dumps(tmp_path):
     backups = tmp_path / "backups"
     backups.mkdir()
     for stamp in ("20260101T000000Z", "20260102T000000Z", "20260103T000000Z"):
         (backups / f"polyweather-{stamp}.dump").write_text("old")
 
-    result, calls = _run_backup(tmp_path, artifacts, keep=2)
+    result, calls = _run_backup(tmp_path, keep=2)
 
     assert result.returncode == 0, result.stderr
     dumps = sorted(p.name for p in backups.glob("polyweather-*.dump"))
     assert len(dumps) == 2
     assert "polyweather-20260103T000000Z.dump" in dumps
-    assert len(list(backups.glob("artifacts-*.tar.gz"))) == 1
+    assert not list(backups.glob("artifacts-*"))
     assert any("'ok'" in call for call in calls)

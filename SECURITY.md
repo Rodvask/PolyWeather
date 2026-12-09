@@ -1,7 +1,7 @@
 # Security
 
-PolyWeather is a research and paper-trading project by default. It must never
-have live Polymarket credentials committed to the repository.
+PolyWeather trades on paper by default. Live mode reads `POLYMARKET_PRIVATE_KEY`
+from the environment only; it must never be committed to the repository.
 
 ## Reporting a vulnerability
 
@@ -20,5 +20,5 @@ Do not commit:
 - `artifacts/` (local model/report outputs)
 - database dumps or exported prediction data
 
-The public collectors use unauthenticated Polymarket, NWS, Open-Meteo, and IEM
-endpoints. The only optional secret is `ALERT_WEBHOOK_URL` for health alerts.
+The data collectors use unauthenticated Polymarket, AWC and IEM endpoints. The
+secrets are `ALERT_WEBHOOK_URL` and, for live mode only, `POLYMARKET_PRIVATE_KEY`.

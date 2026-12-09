@@ -1,8 +1,9 @@
 # Contributing
 
-Thanks for helping PolyWeather. The project is research-first and default-safe:
-it collects public data and runs paper/shadow evaluations. Do not add live-order
-paths without an explicit design discussion.
+Thanks for helping PolyWeather. The project is an observation-driven trading
+engine that is paper by default. Live trading exists only behind
+`ENGINE_MODE=live` plus `ENGINE_LIVE_CONFIRM=I-UNDERSTAND-REAL-MONEY`. Do not
+weaken that gate or make live the default.
 
 ## Setup
 
@@ -50,8 +51,8 @@ docker compose -f docker/compose.yaml exec db \
   inference.
 - **No silent fallbacks:** missing data stays missing or is explicitly marked
   stale; it is never replaced by a plausible value.
-- **No live trading by default:** keep paper/shadow as the default and require a
-  separate explicit configuration for any execution path.
+- **Paper by default:** keep paper as the default mode. Live execution requires
+  `ENGINE_MODE=live`, the explicit confirmation and wallet credentials.
 - **Tests:** add focused tests for behavior, boundaries, and error paths. Do not
   pin incidental wording or duplicate existing coverage.
 

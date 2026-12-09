@@ -1,21 +1,13 @@
 [Unit]
-Description=PolyWeather paper/shadow automation
+Description=PolyWeather trading engine and data recorders
 Documentation=file://@PROJECT_DIR@/README.md
 Wants=network-online.target \
       polyweather-db.service \
-      polyweather-collector.service \
-      polyweather-admin.service \
+      polyweather-engine.service \
       polyweather-wss.service \
-      polyweather-shadow-scheduler.service \
-      polyweather-nowcast.timer \
-      polyweather-challenger.timer \
-      polyweather-drift.timer \
-      polyweather-forward-audit.timer \
-      polyweather-forward-score.timer \
-      polyweather-dashboard.timer \
+      polyweather-admin.service \
       polyweather-health.timer \
-      polyweather-labels.timer \
-      polyweather-prices.timer \
+      polyweather-backfill.timer \
       polyweather-prune.timer \
       polyweather-backup.timer
 After=network-online.target

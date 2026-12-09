@@ -99,12 +99,7 @@ class _Store:
 
 def test_every_append_only_table_has_a_window_and_a_reason() -> None:
     names = {spec.name for spec in RETENTION_SPECS}
-    assert names == {
-        "trade_ticks",
-        "book_snapshots",
-        "market_snapshots",
-        "event_snapshots",
-    }
+    assert names == {"trade_ticks"}
     for spec in RETENTION_SPECS:
         assert spec.age_column, spec.name
         assert spec.keep >= spec.min_keep, spec.name
@@ -112,21 +107,11 @@ def test_every_append_only_table_has_a_window_and_a_reason() -> None:
         assert len(spec.reason) > 40, spec.name
 
 
-def test_data_api_feeds_are_a_permanent_research_corpus() -> None:
-    # docs/RESEARCH.md: the corpus starts in January 2025, so a rolling window
-    # would start deleting it and fight the per-condition backfills. Only the
-    # unscheduled backfill script writes these tables, so growth is not material.
-    for name in ("data_api_trades", "data_api_activity"):
-        assert name not in {spec.name for spec in RETENTION_SPECS}
-        with pytest.raises(KeyError):
-            get_spec(name)
-
-
 def test_windows_are_the_same_as_the_documented_defaults() -> None:
     assert get_spec("trade_ticks").keep == timedelta(days=8)
-    assert get_spec("book_snapshots").keep == timedelta(days=30)
-    assert get_spec("market_snapshots").keep == timedelta(days=30)
-    assert get_spec("event_snapshots").keep == timedelta(days=30)
+    for name in ("book_snapshots", "market_snapshots", "event_snapshots"):
+        with pytest.raises(KeyError):
+            get_spec(name)
 
 
 def test_every_floor_equals_the_documented_window() -> None:
@@ -134,37 +119,6 @@ def test_every_floor_equals_the_documented_window() -> None:
     # the documented window itself rather than a narrower reader minimum.
     for spec in RETENTION_SPECS:
         assert spec.min_keep == spec.keep, spec.name
-
-
-def test_rejects_a_book_window_below_the_documented_thirty_days() -> None:
-    with pytest.raises(ValueError, match="at least 30"):
-        prune(_Store(_Connection()), get_spec("book_snapshots"), keep=timedelta(days=20))
-
-    result = prune(
-        _Store(_Connection(count=1)),
-        get_spec("book_snapshots"),
-        keep=timedelta(days=30),
-    )
-    assert result["keep_days"] == 30
-
-def test_book_guard_never_deletes_a_referenced_or_newest_row() -> None:
-    guard = get_spec("book_snapshots").guard or ""
-    assert "shadow_decisions" in guard
-    assert "book_observed_at" in guard
-    assert "bracket_predictions" in guard
-    assert "market_price_observed_at" in guard
-    assert "max(" in guard
-
-
-def test_catalog_guard_never_deletes_a_referenced_or_newest_row() -> None:
-    market_guard = get_spec("market_snapshots").guard or ""
-    assert "bracket_predictions" in market_guard
-    assert "shadow_decisions" in market_guard
-    assert "max(" in market_guard
-    event_guard = get_spec("event_snapshots").guard or ""
-    assert "market_snapshots" in event_guard
-    assert "bracket_predictions" in event_guard
-    assert "shadow_decisions" in event_guard
 
 
 def test_dry_run_counts_without_deleting() -> None:
@@ -180,18 +134,6 @@ def test_dry_run_counts_without_deleting() -> None:
     count_params = conn.statements[0][1]
     assert isinstance(count_params, dict)
     assert count_params["cutoff"].tzinfo is not None
-
-
-def test_count_sql_applies_the_guard() -> None:
-    conn = _Connection(count=0)
-    spec = get_spec("book_snapshots")
-    prune(_Store(conn), spec, apply=False)
-
-    sql, params = conn.statements[0]
-    assert isinstance(params, dict)
-    assert "NOT EXISTS" in sql
-    assert "shadow_decisions" in sql
-    assert "observed_at <" in sql
 
 
 def test_apply_batches_until_a_short_batch() -> None:
@@ -229,10 +171,10 @@ def test_delete_sql_batches_by_ctid_and_limit() -> None:
 def test_cutoff_is_relative_to_the_given_clock() -> None:
     now = datetime(2026, 12, 1, 12, tzinfo=UTC)
     conn = _Connection(count=1)
-    result = prune(_Store(conn), get_spec("book_snapshots"), now=now)
+    result = prune(_Store(conn), get_spec("trade_ticks"), now=now)
 
-    assert result["cutoff"] == (now - timedelta(days=30)).isoformat()
-    assert result["keep_days"] == 30
+    assert result["cutoff"] == (now - timedelta(days=8)).isoformat()
+    assert result["keep_days"] == 8
 
 
 def test_rejects_a_window_below_the_reader_floor() -> None:
@@ -334,16 +276,14 @@ def test_cli_skips_cleanly_when_the_lock_is_taken(monkeypatch, capsys) -> None:
         lambda dsn: store,
     )
     code = run_retention_cli(
-        [get_spec("book_snapshots")],
+        [get_spec("trade_ticks")],
         description="test",
         argv=["--dsn", "postgresql://test", "--apply"],
     )
 
     assert code == 0
     output = capsys.readouterr().out
-    assert output == (
-        "skipped book_snapshots: advisory lock held by another retention run\n"
-    )
+    assert output == ("skipped trade_ticks: advisory lock held by another retention run\n")
     assert conn.deletes == 0
     # A run that pruned nothing is not evidence that the job works.
     assert store.health == []

@@ -4,11 +4,10 @@
 ``trade_ticks`` is append-only and has no natural end. Retention uses
 ``received_at`` like the quote and L2 pruners, so a delayed trade with an old
 venue timestamp is kept for the full window after it was received. The 8-day
-default is the ``quote_ticks`` window: the execution-style report reads both
-tables in the same time range, so retaining trades longer than quotes would not
-serve any reader. Predictions, labels, paper/shadow rows and aggregates are
-separate tables and are not affected. The default is a dry run; rows are
-deleted only with ``--apply``, inside the shared retention advisory lock.
+default matches the ``quote_ticks`` window so both tick tables cover the same
+period. The engine's ``engine_*`` tables are not affected. The default is a dry
+run; rows are deleted only with ``--apply``, inside the shared retention
+advisory lock.
 
 Example:
     .venv/bin/python scripts/prune_trade_ticks.py --keep-days 8

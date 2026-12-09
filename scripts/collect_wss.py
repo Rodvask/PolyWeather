@@ -76,16 +76,16 @@ from polyweather.domain.models import (
     WssBookUpdateRecord,
 )
 from polyweather.domain.slugs import parse_weather_event_slug
-from polyweather.domain.stations import initial_stations
+from polyweather.domain.stations import trading_stations
 from polyweather.ops.wss_book import ReplayedBook
 from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
 DEFAULT_DSN = default_dsn()
-SHORTLIST_TIMEZONES = {
-    station.slug_city: ZoneInfo(station.timezone) for station in initial_stations()
+TRACKED_TIMEZONES = {
+    station.slug_city: ZoneInfo(station.timezone) for station in trading_stations()
 }
-SHORTLIST = set(SHORTLIST_TIMEZONES)
+TRACKED = set(TRACKED_TIMEZONES)
 LOG = logging.getLogger("polyweather.wss")
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 MAX_BACKOFF_S = 60.0
@@ -149,24 +149,26 @@ def _tracked_events(
     *,
     now: datetime | None = None,
 ) -> tuple[GammaEvent, ...]:
-    """Select the current and next open event by each city's local date.
+    """Select each traded city's daily-high event for its current local date.
 
-    During the v1→v2 migration a city/date can exist in both protocols. Keep
-    both tradable versions for the current and next date of each city/kind;
-    they have distinct outcome tokens and books.
+    The engine trades same-day highest ladders only, so that is what the
+    collector records. During the v1→v2 migration a city/date can exist in
+    both protocols; both tradable versions are kept, they have distinct
+    outcome tokens and books.
     """
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     local_today = {
-        city: now.astimezone(timezone).date() for city, timezone in SHORTLIST_TIMEZONES.items()
+        city: now.astimezone(timezone).date() for city, timezone in TRACKED_TIMEZONES.items()
     }
     by_date: dict[tuple[str, str, date], list[GammaEvent]] = defaultdict(list)
     for event in events:
         ref = parse_weather_event_slug(event.slug)
         if (
             ref is None
-            or ref.city_slug not in SHORTLIST
+            or ref.kind != "highest"
+            or ref.city_slug not in TRACKED
             or ref.date < local_today[ref.city_slug]
             or not _has_tradable_market(event)
         ):
@@ -181,9 +183,7 @@ def _tracked_events(
 
     selected: list[GammaEvent] = []
     for rows_by_date in candidates.values():
-        # Both protocol versions can trade on the same date; keep both for the
-        # current and next dates rather than silently dropping v1 liquidity.
-        for target_date in sorted(rows_by_date)[:2]:
+        for target_date in sorted(rows_by_date)[:1]:
             rows = sorted(
                 rows_by_date[target_date],
                 key=lambda event: (

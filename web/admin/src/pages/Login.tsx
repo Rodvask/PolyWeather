@@ -50,7 +50,7 @@ export function LoginPage() {
       const authenticated = await api.me();
       if (!authenticated?.authenticated) {
         setError(
-          "Signed in, but the browser did not retain the session cookie. Allow cookies and open the console in a top-level tab.",
+          "Sesión iniciada, pero el navegador no guardó la cookie. Permite cookies y abre el panel en una pestaña normal.",
         );
         return;
       }
@@ -58,11 +58,11 @@ export function LoginPage() {
       navigate(safeNext(result.next), { replace: true });
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) {
-        setError("Invalid password.");
+        setError("Contraseña incorrecta.");
       } else if (requestError instanceof ApiError && requestError.status === 429) {
-        setError("Too many attempts. Wait a few minutes and try again.");
+        setError("Demasiados intentos. Espera unos minutos y vuelve a probar.");
       } else {
-        setError(requestError instanceof Error ? requestError.message : "Sign in failed.");
+        setError(requestError instanceof Error ? requestError.message : "No se pudo iniciar sesión.");
       }
     } finally {
       setPending(false);
@@ -76,36 +76,36 @@ export function LoginPage() {
           <span className="brand-mark">PW</span>
           <span>
             <strong>PolyWeather</strong>
-            <small>Admin console</small>
+            <small>Motor de trading</small>
           </span>
         </a>
         <div className="login-copy">
-          <p className="eyebrow">Paper trading operations</p>
+          <p className="eyebrow">Mercados de temperatura máxima</p>
           <h1>
-            Weather markets,
+            Observación,
             <br />
-            under control.
+            no predicción.
           </h1>
           <p>
-            One console for data health, model versions, paper decisions and the path to autonomous execution.
+            Panel de solo lectura del motor: equity, escaleras de brackets por ciudad, posiciones, órdenes y salud de los datos.
           </p>
           <div className="login-points">
             <div className="login-point">
               <span className="dot" />
-              Point-in-time market and weather data
+              Máximo observado y libro en cada ciclo
             </div>
             <div className="login-point">
               <span className="dot" />
-              Model registry, champions and drift signals
+              Paper y live separados por modo
             </div>
             <div className="login-point">
               <span className="dot" />
-              Shadow P&amp;L with no live order path
+              P&amp;L marcado al mejor bid
             </div>
           </div>
         </div>
         <div className="login-footer">
-          PolyWeather v{meta.data?.version ?? "—"} · read-only admin · paper only
+          PolyWeather v{meta.data?.version ?? "—"} · panel de solo lectura
         </div>
       </section>
       <section className="login-panel">
@@ -114,11 +114,11 @@ export function LoginPage() {
             <span className="brand-mark">PW</span>
             <span>
               <strong>PolyWeather</strong>
-              <small>Admin console</small>
+              <small>Motor de trading</small>
             </span>
           </div>
-          <h2>Welcome back</h2>
-          <p>Sign in to inspect the paper trading system.</p>
+          <h2>Bienvenido</h2>
+          <p>Inicia sesión para ver el motor de trading.</p>
           {error ? (
             <div className="form-error" role="alert">
               {error}
@@ -126,7 +126,7 @@ export function LoginPage() {
           ) : null}
           <form onSubmit={submit} autoComplete="on">
             <div className="field">
-              <label htmlFor="password">Admin password</label>
+              <label htmlFor="password">Contraseña</label>
               <input
                 id="password"
                 name="password"
@@ -137,12 +137,12 @@ export function LoginPage() {
               />
             </div>
             <button className="button primary login-submit" type="submit" disabled={pending}>
-              {pending ? "Signing in…" : "Sign in"}
+              {pending ? "Entrando…" : "Entrar"}
             </button>
           </form>
           <div className="login-note">
-            <strong>Read-only by design.</strong> This console does not place orders, promote models or change
-            risk limits. All trading is paper/shadow.
+            <strong>Solo lectura.</strong> Este panel no envía órdenes ni cambia
+            la configuración del motor.
           </div>
         </div>
       </section>

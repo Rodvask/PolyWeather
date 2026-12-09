@@ -63,9 +63,11 @@ def _ladder_labels() -> list[str]:
 
 
 def _denver_event(resolution_source: str) -> Any:
-    labels = ["65°F or below"] + [
-        f"{value}-{value + 1}°F" for value in range(66, 76, 2)
-    ] + ["76°F or above"]
+    labels = (
+        ["65°F or below"]
+        + [f"{value}-{value + 1}°F" for value in range(66, 76, 2)]
+        + ["76°F or above"]
+    )
     raw: dict[str, Any] = {
         "id": "event-denver",
         "slug": "highest-temperature-in-denver-on-november-10-2026",
@@ -99,9 +101,11 @@ def test_build_event_catalog_maps_station_and_spec() -> None:
 
 
 def test_build_event_catalog_keeps_cross_unit_market_ladder() -> None:
-    labels = ["55°F or below"] + [
-        f"{value}-{value + 1}°F" for value in range(56, 66, 2)
-    ] + ["66°F or higher"]
+    labels = (
+        ["55°F or below"]
+        + [f"{value}-{value + 1}°F" for value in range(56, 66, 2)]
+        + ["66°F or higher"]
+    )
     catalog = build_event_catalog(_event(labels))
     assert catalog is not None
     assert catalog.station.unit is Unit.C
@@ -147,9 +151,7 @@ def test_catalog_flags_resolution_station_mismatch() -> None:
 
 
 def test_catalog_resolves_kbkf_for_denver() -> None:
-    catalog = build_event_catalog(
-        _denver_event("https://www.weather.gov/wrh/timeseries?site=kbkf")
-    )
+    catalog = build_event_catalog(_denver_event("https://www.weather.gov/wrh/timeseries?site=kbkf"))
     assert catalog is not None
     assert catalog.station.icao == "KBKF"
     assert catalog.station.station_id == "polymarket_global:KBKF"

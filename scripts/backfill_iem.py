@@ -17,7 +17,7 @@ from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 
 from polyweather.data.iem import IemAsosClient
-from polyweather.domain.stations import initial_stations
+from polyweather.domain.stations import trading_stations
 from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
 
@@ -76,7 +76,7 @@ async def main() -> int:
     )
     parser.add_argument(
         "--stations",
-        default=",".join(station.icao for station in initial_stations()),
+        default=",".join(station.icao for station in trading_stations()),
     )
     parser.add_argument("--report-types", default="3,4")
     parser.add_argument("--delay", type=float, default=1.1)

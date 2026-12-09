@@ -7,9 +7,8 @@ reason as the L2 pruner: a delayed event with an old venue timestamp is kept
 for the full window after it was received. The default is a dry run; rows are
 deleted only with ``--apply``.
 
-The 8-day default keeps the 7-day markout report complete, including its
-oldest day, while stopping the raw quote table from growing without bound.
-Bracket predictions, labels and aggregates are separate tables and are not
+The 8-day default bounds the raw quote table while keeping a week of recent
+microstructure. The engine's ``engine_*`` tables and ``metar_reports`` are not
 affected. Overlapping cron/systemd runs take a per-table advisory lock: the
 second run skips cleanly instead of deleting the same rows twice.
 

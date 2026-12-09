@@ -9,9 +9,9 @@ ALERT_TEMPLATE = "polyweather-alert@.service"
 ON_FAILURE = "polyweather-alert@%N.service"
 LONG_RUNNING_SERVICES = {
     "polyweather-db.service",
-    "polyweather-collector.service",
+    "polyweather-engine.service",
     "polyweather-wss.service",
-    "polyweather-shadow-scheduler.service",
+    "polyweather-admin.service",
 }
 
 
@@ -37,9 +37,7 @@ def test_target_covers_long_running_services_and_every_timer() -> None:
 
 
 def test_every_service_is_started_directly_or_by_a_timer() -> None:
-    target_wants = set(
-        " ".join(_fields(UNIT_DIR / TARGET).get("Wants", [])).split()
-    )
+    target_wants = set(" ".join(_fields(UNIT_DIR / TARGET).get("Wants", [])).split())
     timer_units = {
         fields["Unit"][0]
         for path in UNIT_DIR.glob("*.timer")

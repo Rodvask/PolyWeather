@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # Build the Python environment separately so the runtime image never contains
-# uv, compilers, or the Rust toolchain used by NautilusTrader wheels.
+# uv or build tools.
 FROM python:3.14-slim AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
@@ -18,10 +18,10 @@ COPY src ./src
 COPY migrations ./migrations
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra docker --no-install-project
+    uv sync --frozen --no-dev --extra docker --extra live --no-install-project
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra docker
+    uv sync --frozen --no-dev --extra docker --extra live
 
 # Build the React admin console. The output is served by FastAPI in the
 # runtime image; it has no separate Node process.
@@ -78,20 +78,19 @@ COPY --from=builder --chown=polyweather:polyweather /app/.venv /app/.venv
 COPY --chown=polyweather:polyweather src ./src
 COPY --chown=polyweather:polyweather migrations ./migrations
 COPY --chown=polyweather:polyweather scripts ./scripts
-COPY --chown=polyweather:polyweather docs/forward-lock*.json ./docs/
 COPY --from=admin --chown=polyweather:polyweather /app/web/admin/dist /app/web/admin/dist
 COPY --chown=polyweather:polyweather docker/supervisord.conf /etc/polyweather/supervisord.conf
 COPY --chown=polyweather:polyweather docker/crontab /etc/polyweather/crontab
 COPY --chown=polyweather:polyweather scripts/docker_entrypoint.sh /usr/local/bin/polyweather-entrypoint
 
 RUN chmod 0755 /usr/local/bin/polyweather-entrypoint \
-    && mkdir -p /app/artifacts /app/.runtime \
-    && chown -R polyweather:polyweather /app/artifacts /app/.runtime \
+    && mkdir -p /app/.runtime \
+    && chown -R polyweather:polyweather /app/.runtime \
     && ln -s /etc/polyweather/supervisord.conf /etc/supervisord.conf
 
 USER polyweather
 
-VOLUME ["/app/artifacts", "/app/.runtime"]
+VOLUME ["/app/.runtime"]
 
 HEALTHCHECK --interval=30s --timeout=20s --start-period=5m --retries=3 \
     CMD ["python", "scripts/healthcheck.py", "--no-alert", "--json"]

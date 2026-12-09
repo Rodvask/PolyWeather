@@ -1,118 +1,156 @@
 import type { ReactNode } from "react";
-import type { BarChartData, LatestWrites as LatestWritesType, LineChartData, Tone } from "@/api/types";
-import { dt, num } from "@/lib/format";
+import type { EventStatus, OrderStatus, PositionStatus, Side, Tone } from "@/api/types";
+import { isNum, pnlClass, signedMoney, signedPct } from "@/lib/format";
 
-const toneClass = (tone: Tone | string): string => {
-  if (tone === "ok" || tone === "warning" || tone === "critical") return tone;
-  if (tone === "info") return "info";
-  return "neutral";
-};
-
-export function Pill({ tone, label }: { tone: Tone | string; label: ReactNode }) {
+export function Pill({ tone = "neutral", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return (
-    <span className={`pill ${toneClass(tone)}`}>
-      <span className="dot" />
-      {label}
+    <span className={`pill ${tone}`} title={title}>
+      {children}
     </span>
   );
 }
 
-export function DecisionPill({ value }: { value: string }) {
-  if (value === "BUY") return <Pill tone="ok" label="buy" />;
-  if (value === "DUPLICATE_EVENT") return <Pill tone="warning" label="duplicate" />;
-  return <Pill tone="neutral" label="no edge" />;
+const EVENT_STATUS: Record<EventStatus, [Tone, string]> = {
+  ok: ["ok", "Activo"],
+  no_obs: ["critical", "Sin obs."],
+  stale_obs: ["warning", "Obs. antigua"],
+  few_analogs: ["warning", "Pocos análogos"],
+  closed: ["neutral", "Cerrado"],
+  not_started: ["info", "Sin empezar"],
+};
+
+export function eventStatusLabel(status: string): string {
+  return EVENT_STATUS[status as EventStatus]?.[1] ?? status;
 }
 
-export function OutcomePill({ value }: { value: boolean | null }) {
-  if (value === null) return <Pill tone="neutral" label="open" />;
-  return value ? <Pill tone="ok" label="won" /> : <Pill tone="critical" label="lost" />;
+export function EventStatusPill({ status }: { status: string }) {
+  const [tone, label] = EVENT_STATUS[status as EventStatus] ?? ["neutral", status];
+  return <Pill tone={tone}>{label}</Pill>;
 }
 
-export function StatusIcon({ tone }: { tone: string }) {
-  if (tone === "ok") {
-    return (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m5 12 4 4L19 6" />
-      </svg>
-    );
-  }
-  if (tone === "critical") {
-    return (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 8v5" />
-        <path d="M12 17h.01" />
-        <path d="M10.3 3.8 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 8v5" />
-      <path d="M12 17h.01" />
-      <circle cx="12" cy="12" r="9" />
-    </svg>
-  );
+const ORDER_STATUS: Record<OrderStatus, [Tone, string]> = {
+  filled: ["ok", "Ejecutada"],
+  partial: ["info", "Parcial"],
+  unfilled: ["neutral", "Sin ejecutar"],
+  rejected: ["warning", "Rechazada"],
+  error: ["critical", "Error"],
+};
+
+export function orderStatusLabel(status: string): string {
+  return ORDER_STATUS[status as OrderStatus]?.[1] ?? status;
 }
 
-export function Metric({
+export function OrderStatusPill({ status }: { status: string }) {
+  const [tone, label] = ORDER_STATUS[status as OrderStatus] ?? ["neutral", status];
+  return <Pill tone={tone}>{label}</Pill>;
+}
+
+const POSITION_STATUS: Record<PositionStatus, [Tone, string]> = {
+  open: ["info", "Abierta"],
+  closed: ["neutral", "Cerrada"],
+  settled: ["neutral", "Liquidada"],
+};
+
+export function PositionStatusPill({ status }: { status: string }) {
+  const [tone, label] = POSITION_STATUS[status as PositionStatus] ?? ["neutral", status];
+  return <Pill tone={tone}>{label}</Pill>;
+}
+
+export function SideTag({ side }: { side: Side | string }) {
+  return <span className={`side side-${side === "YES" ? "yes" : "no"}`}>{side}</span>;
+}
+
+export function ActionTag({ action }: { action: string }) {
+  return <span className={`action action-${action === "BUY" ? "buy" : "sell"}`}>{action === "BUY" ? "COMPRA" : "VENTA"}</span>;
+}
+
+/** Signed P&L coloured green/red. */
+export function Pnl({ value, kind = "money" }: { value: number | null | undefined; kind?: "money" | "pct" }) {
+  if (!isNum(value)) return <span className="muted">—</span>;
+  return <span className={`pnl ${pnlClass(value)}`}>{kind === "pct" ? signedPct(value) : signedMoney(value)}</span>;
+}
+
+export function Kpi({
   label,
   value,
-  hint,
-  tone = "",
+  sub,
+  tone,
 }: {
   label: string;
   value: ReactNode;
-  hint?: ReactNode;
+  sub?: ReactNode;
   tone?: string;
 }) {
   return (
-    <article className={`metric ${tone}`}>
-      <div className="metric-label">{label}</div>
-      <div className="metric-value">{value}</div>
-      {hint ? <div className="metric-hint">{hint}</div> : null}
-    </article>
-  );
-}
-
-export function PageHead({
-  eyebrow,
-  title,
-  description,
-  right,
-}: {
-  eyebrow: string;
-  title: string;
-  description: string;
-  right?: ReactNode;
-}) {
-  return (
-    <div className="page-head">
-      <div>
-        <p className="eyebrow">{eyebrow}</p>
-        <h1>{title}</h1>
-        <p className="sub">{description}</p>
-      </div>
-      {right ? <div className="page-meta">{right}</div> : null}
+    <div className={`kpi ${tone ?? ""}`}>
+      <div className="kpi-label">{label}</div>
+      <div className="kpi-value">{value}</div>
+      <div className="kpi-sub">{sub ?? "\u00a0"}</div>
     </div>
   );
 }
 
-export function EmptyRow({
-  colSpan,
+export function KpiStrip({ children }: { children: ReactNode }) {
+  return <section className="kpi-strip">{children}</section>;
+}
+
+export function PageHead({ title, sub, right }: { title: string; sub?: ReactNode; right?: ReactNode }) {
+  return (
+    <div className="page-head">
+      <div>
+        <h1>{title}</h1>
+        {sub ? <p className="page-sub">{sub}</p> : null}
+      </div>
+      {right ? <div className="page-right">{right}</div> : null}
+    </div>
+  );
+}
+
+export function Card({
   title,
-  copy,
+  sub,
+  actions,
+  children,
+  flush = false,
+  className = "",
 }: {
-  colSpan: number;
-  title: string;
-  copy?: string;
+  title?: ReactNode;
+  sub?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  flush?: boolean;
+  className?: string;
 }) {
   return (
-    <tr>
+    <section className={`card ${className}`}>
+      {title || actions ? (
+        <header className="card-head">
+          <div>
+            {title ? <h2 className="card-title">{title}</h2> : null}
+            {sub ? <p className="card-sub">{sub}</p> : null}
+          </div>
+          {actions ? <div className="card-actions">{actions}</div> : null}
+        </header>
+      ) : null}
+      <div className={flush ? "card-body flush" : "card-body"}>{children}</div>
+    </section>
+  );
+}
+
+export function Empty({ title, copy }: { title: string; copy?: ReactNode }) {
+  return (
+    <div className="empty">
+      <strong>{title}</strong>
+      {copy ? <span>{copy}</span> : null}
+    </div>
+  );
+}
+
+export function EmptyRow({ colSpan, title, copy }: { colSpan: number; title: string; copy?: ReactNode }) {
+  return (
+    <tr className="empty-row">
       <td colSpan={colSpan}>
-        <div className="empty">
-          <strong>{title}</strong>
-          {copy ? <span>{copy}</span> : null}
-        </div>
+        <Empty title={title} copy={copy} />
       </td>
     </tr>
   );
@@ -122,13 +160,10 @@ export function ErrorPanel({ message, onRetry }: { message: string; onRetry: () 
   return (
     <div className="card">
       <div className="card-body">
-        <div className="empty" style={{ padding: "34px 18px" }}>
-          <strong>Could not load this view</strong>
-          <span>{message}</span>
-        </div>
-        <div style={{ marginTop: 18 }}>
+        <Empty title="No se pudo cargar esta vista" copy={message} />
+        <div className="center" style={{ paddingBottom: 16 }}>
           <button className="button" type="button" onClick={onRetry}>
-            Retry
+            Reintentar
           </button>
         </div>
       </div>
@@ -139,7 +174,7 @@ export function ErrorPanel({ message, onRetry }: { message: string; onRetry: () 
 export function LoadingPage({ cards = 3 }: { cards?: number }) {
   return (
     <div className="page-loading" aria-busy="true">
-      <div className="skeleton" style={{ minHeight: 120 }} />
+      <div className="skeleton" style={{ minHeight: 72 }} />
       {Array.from({ length: cards }).map((_, index) => (
         <div className="skeleton" key={index} style={index === cards - 1 ? { minHeight: 260 } : undefined} />
       ))}
@@ -147,119 +182,39 @@ export function LoadingPage({ cards = 3 }: { cards?: number }) {
   );
 }
 
-export function LineChart({
-  chart,
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
   label,
-  fillId,
 }: {
-  chart: LineChartData;
+  options: { value: T; label: ReactNode }[];
+  value: T;
+  onChange: (value: T) => void;
   label: string;
-  fillId: string;
 }) {
-  if (chart.empty) {
-    return (
-      <div className="empty">
-        <strong>No activity in this window</strong>
-        <span>The collector may not have written data yet.</span>
-      </div>
-    );
-  }
-  const width = chart.width;
-  const height = chart.height;
   return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
-        <defs>
-          <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <line className="chart-grid" x1="18" x2="802" y1="18" y2="18" />
-        <line className="chart-grid" x1="18" x2="802" y1="75" y2="75" />
-        <line className="chart-grid" x1="18" x2="802" y1="132" y2="132" />
-        <line className="chart-grid" x1="18" x2="802" y1="192" y2="192" />
-        <path className="chart-area" d={chart.area ?? ""} fill={`url(#${fillId})`} />
-        <path className="chart-line" d={chart.line ?? ""} />
-        {chart.last_x !== undefined && chart.last_y !== undefined ? (
-          <circle className="chart-dot" cx={chart.last_x} cy={chart.last_y} r="3.5" />
-        ) : null}
-      </svg>
-      <div className="chart-axis">
-        {chart.labels.map((item) => (
-          <span key={`${item.label}-${item.x}`} style={{ left: `${(item.x / width) * 100}%` }}>
-            {item.label}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function BarChart({ chart }: { chart: BarChartData }) {
-  if (chart.empty) {
-    return (
-      <div className="empty">
-        <strong>No settled paper trades yet</strong>
-        <span>P&amp;L arrives after target dates resolve against official observations.</span>
-      </div>
-    );
-  }
-  return (
-    <div className="chart chart-tall">
-      <svg viewBox={`0 0 ${chart.width} ${chart.height}`} role="img" aria-label="Daily paper profit and loss">
-        <line className="chart-grid" x1="18" x2="802" y1="18" y2="18" />
-        <line className="chart-grid" x1="18" x2="802" y1={chart.zero_y} y2={chart.zero_y} />
-        {chart.bars.map((bar) => (
-          <rect
-            className={`bar ${bar.tone}`}
-            x={bar.x}
-            y={bar.y}
-            width={bar.w}
-            height={bar.h}
-            rx="3"
-            key={`${bar.label}-${bar.x}`}
-          >
-            <title>{`${bar.label} · ${bar.value.toFixed(2)}`}</title>
-          </rect>
-        ))}
-      </svg>
-    </div>
-  );
-}
-
-export function LatestWrites({ latest }: { latest: LatestWritesType }) {
-  return (
-    <div className="fact-grid">
-      {Object.entries(latest).map(([name, value]) => (
-        <div className="fact" key={name}>
-          <span>{name.replaceAll("_", " ")}</span>
-          <strong className="mono">{dt(value)}</strong>
-        </div>
+    <div className="segmented" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className={option.value === value ? "active" : ""}
+          aria-pressed={option.value === value}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
       ))}
     </div>
   );
 }
 
-export function CountPills({
-  counts,
-}: {
-  counts: { ok: number; warning: number; critical: number };
-}) {
+export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return (
-    <div className="chart-summary">
-      <div>
-        <strong className="positive">{num(counts.ok)}</strong>
-        <span>healthy</span>
-      </div>
-      <div>
-        <strong className="warning-text">{num(counts.warning)}</strong>
-        <span>warning</span>
-      </div>
-      <div>
-        <strong className="error-text">{num(counts.critical)}</strong>
-        <span>critical</span>
-      </div>
-    </div>
+    <label className="toggle">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>{label}</span>
+    </label>
   );
 }

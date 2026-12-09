@@ -1,11 +1,14 @@
 import type {
-  DataHealth,
+  Events,
   Me,
   Meta,
-  Models,
-  Ops,
-  Overview,
-  Paper,
+  Mode,
+  OrderFilters,
+  Orders,
+  Performance,
+  Positions,
+  Summary,
+  SystemView,
 } from "./types";
 
 export class ApiError extends Error {
@@ -38,7 +41,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const timeoutMessage = "The admin API did not respond. Check the console process and retry.";
+  const timeoutMessage = "La API del panel no respondió. Revisa el proceso y reintenta.";
   try {
     let response: Response;
     try {
@@ -53,15 +56,15 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         0,
         controller.signal.aborted
           ? timeoutMessage
-          : "Cannot reach the admin API. Check the connection and retry.",
+          : "No se puede conectar con la API del panel. Revisa la conexión y reintenta.",
       );
     }
     if (response.status === 401) {
       if (redirectOn401) redirectToLogin();
-      throw new ApiError(401, "Unauthorized");
+      throw new ApiError(401, "No autorizado");
     }
     if (!response.ok) {
-      let message = `Request failed (${response.status})`;
+      let message = `Error en la petición (${response.status})`;
       try {
         const body = (await response.json()) as { detail?: string; error?: string };
         message = body.detail ?? body.error ?? message;
@@ -83,6 +86,14 @@ const json = (body: unknown): RequestInit => ({
   method: "POST",
   body: JSON.stringify(body),
 });
+
+function query(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") search.set(key, String(value));
+  }
+  return search.toString();
+}
 
 export const api = {
   meta: () => request<Meta>("/api/v1/meta", { redirectOn401: false }),
@@ -108,19 +119,22 @@ export const api = {
       redirectOn401: false,
     }),
 
-  overview: () => request<Overview>("/api/v1/overview"),
-  models: () => request<Models>("/api/v1/models"),
-  paper: () => request<Paper>("/api/v1/paper"),
-  data: () => request<DataHealth>("/api/v1/data"),
-  ops: () => request<Ops>("/api/v1/ops"),
+  summary: (mode: Mode) => request<Summary>(`/api/v1/summary?${query({ mode })}`),
+  events: (mode: Mode) => request<Events>(`/api/v1/events?${query({ mode })}`),
+  positions: (mode: Mode) => request<Positions>(`/api/v1/positions?${query({ mode })}`),
+  orders: (mode: Mode, filters: OrderFilters) =>
+    request<Orders>(`/api/v1/orders?${query({ mode, ...filters })}`),
+  performance: (mode: Mode) => request<Performance>(`/api/v1/performance?${query({ mode })}`),
+  system: (mode: Mode) => request<SystemView>(`/api/v1/system?${query({ mode })}`),
 };
 
 export const queryKeys = {
   meta: ["meta"] as const,
   me: ["me"] as const,
-  overview: ["overview"] as const,
-  models: ["models"] as const,
-  paper: ["paper"] as const,
-  data: ["data"] as const,
-  ops: ["ops"] as const,
+  summary: (mode: Mode) => ["summary", mode] as const,
+  events: (mode: Mode) => ["events", mode] as const,
+  positions: (mode: Mode) => ["positions", mode] as const,
+  orders: (mode: Mode, filters: OrderFilters) => ["orders", mode, filters] as const,
+  performance: (mode: Mode) => ["performance", mode] as const,
+  system: (mode: Mode) => ["system", mode] as const,
 };

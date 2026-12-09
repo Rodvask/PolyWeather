@@ -1,0 +1,13 @@
+[Unit]
+PartOf=polyweather.target
+Description=Backfill PolyWeather METAR history twice daily
+
+[Timer]
+OnCalendar=*-*-* 06:15:00 UTC
+OnCalendar=*-*-* 18:15:00 UTC
+AccuracySec=1min
+Persistent=true
+Unit=polyweather-backfill.service
+
+[Install]
+WantedBy=timers.target

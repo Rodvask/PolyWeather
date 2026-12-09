@@ -13,11 +13,11 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote, unquote, urlparse
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -27,7 +27,14 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from polyweather.admin.config import AdminConfig
 from polyweather.admin.security import AdminAuth
-from polyweather.admin.store import AdminStore
+from polyweather.admin.store import (
+    HISTORY_LIMIT,
+    ORDER_LIMIT_MAX,
+    AdminStore,
+    Mode,
+    OrderAction,
+    OrderStatus,
+)
 
 PACKAGE_VERSION = version("polyweather")
 WEB_DIST = Path(
@@ -264,35 +271,63 @@ def create_app(
         auth.clear_session_cookie(response)
         return response
 
-    @app.get("/api/v1/overview", tags=["read"])
-    def overview(
-        store: AdminStore = Depends(store_dependency),  # noqa: B008
-    ) -> JSONResponse:
-        return JSONResponse(jsonable_encoder(store.overview(datetime.now(UTC))))
+    def _send(payload: dict[str, Any]) -> JSONResponse:
+        return JSONResponse(jsonable_encoder(payload))
 
-    @app.get("/api/v1/models", tags=["read"])
-    def models(
+    @app.get("/api/v1/summary", tags=["read"])
+    def summary(
+        mode: Mode = "paper",
         store: AdminStore = Depends(store_dependency),  # noqa: B008
     ) -> JSONResponse:
-        return JSONResponse(jsonable_encoder(store.models(datetime.now(UTC))))
+        return _send(store.summary(mode, datetime.now(UTC)))
 
-    @app.get("/api/v1/paper", tags=["read"])
-    def paper(
+    @app.get("/api/v1/events", tags=["read"])
+    def events(
+        mode: Mode = "paper",
         store: AdminStore = Depends(store_dependency),  # noqa: B008
     ) -> JSONResponse:
-        return JSONResponse(jsonable_encoder(store.paper(datetime.now(UTC))))
+        return _send(store.events(mode, datetime.now(UTC)))
 
-    @app.get("/api/v1/data", tags=["read"])
-    def data(
+    @app.get("/api/v1/positions", tags=["read"])
+    def positions(
+        mode: Mode = "paper",
         store: AdminStore = Depends(store_dependency),  # noqa: B008
     ) -> JSONResponse:
-        return JSONResponse(jsonable_encoder(store.data(datetime.now(UTC))))
+        return _send(store.positions(mode, datetime.now(UTC)))
 
-    @app.get("/api/v1/ops", tags=["read"])
-    def ops(
+    @app.get("/api/v1/orders", tags=["read"])
+    def orders(
+        mode: Mode = "paper",
+        city: Annotated[str | None, Query(min_length=1, max_length=80)] = None,
+        action: OrderAction | None = None,
+        status: OrderStatus | None = None,
+        limit: Annotated[int, Query(ge=1, le=ORDER_LIMIT_MAX)] = HISTORY_LIMIT,
         store: AdminStore = Depends(store_dependency),  # noqa: B008
     ) -> JSONResponse:
-        return JSONResponse(jsonable_encoder(store.ops(datetime.now(UTC))))
+        return _send(
+            store.orders(
+                mode,
+                datetime.now(UTC),
+                city=city,
+                action=action,
+                status=status,
+                limit=limit,
+            ),
+        )
+
+    @app.get("/api/v1/performance", tags=["read"])
+    def performance(
+        mode: Mode = "paper",
+        store: AdminStore = Depends(store_dependency),  # noqa: B008
+    ) -> JSONResponse:
+        return _send(store.performance(mode, datetime.now(UTC)))
+
+    @app.get("/api/v1/system", tags=["read"])
+    def system(
+        mode: Mode = "paper",
+        store: AdminStore = Depends(store_dependency),  # noqa: B008
+    ) -> JSONResponse:
+        return _send(store.system(mode, datetime.now(UTC)))
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str) -> Response:

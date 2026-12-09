@@ -221,11 +221,8 @@ def get_station_by_slug_city(
     venue: Venue = Venue.POLYMARKET_GLOBAL,
 ) -> StationSpec | None:
     normalized = city_slug.lower()
-    # Prefer the Phase 0/1 shortlist when a city has more than one station
-    # (Denver has KDEN and KBKF); resolutionSource overrides this default.
-    for station in initial_stations():
-        if station.venue is venue and station.slug_city == normalized:
-            return station
+    # Registry order is the default when a city has several stations (Denver:
+    # KDEN before KBKF); an event's resolutionSource overrides it.
     for station in _BY_ID.values():
         if station.venue is venue and station.slug_city == normalized:
             return station
@@ -236,9 +233,12 @@ def all_stations() -> tuple[StationSpec, ...]:
     return tuple(_BY_ID.values())
 
 
-def initial_stations() -> tuple[StationSpec, ...]:
-    """Five US stations selected for the Phase 0/1 shortlist."""
+def trading_stations() -> tuple[StationSpec, ...]:
+    """Active Polymarket.com stations that settle on routine METARs."""
     return tuple(
-        require_station(Venue.POLYMARKET_GLOBAL, icao)
-        for icao in ("KLAX", "KHOU", "KDEN", "KSEA", "KMIA")
+        station
+        for station in _BY_ID.values()
+        if station.venue is Venue.POLYMARKET_GLOBAL
+        and station.active
+        and station.source is SettlementSource.METAR_ROUTINE
     )

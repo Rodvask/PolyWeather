@@ -1,0 +1,19 @@
+[Unit]
+PartOf=polyweather.target
+Description=Backfill PolyWeather METAR history from the IEM archive
+OnFailure=polyweather-alert@%N.service
+After=network-online.target polyweather-db.service
+Wants=network-online.target polyweather-db.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+TimeoutStartSec=1800
+WorkingDirectory=@PROJECT_DIR@
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-@PROJECT_DIR@/.env
+ExecStart=@PROJECT_DIR@/.venv/bin/python @PROJECT_DIR@/scripts/backfill_iem.py --recent-days 3
+
+[Install]
+WantedBy=default.target

@@ -6,23 +6,18 @@ import {
   useRouteError,
 } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
+import { Empty } from "@/components/ui";
 import { LoginPage } from "@/pages/Login";
 
-const OverviewPage = lazy(() =>
-  import("@/pages/Overview").then((module) => ({ default: module.OverviewPage })),
+const TodayPage = lazy(() => import("@/pages/Today").then((module) => ({ default: module.TodayPage })));
+const PositionsPage = lazy(() =>
+  import("@/pages/Positions").then((module) => ({ default: module.PositionsPage })),
 );
-const ModelsPage = lazy(() =>
-  import("@/pages/Models").then((module) => ({ default: module.ModelsPage })),
+const OrdersPage = lazy(() => import("@/pages/Orders").then((module) => ({ default: module.OrdersPage })));
+const PerformancePage = lazy(() =>
+  import("@/pages/Performance").then((module) => ({ default: module.PerformancePage })),
 );
-const PaperPage = lazy(() =>
-  import("@/pages/Paper").then((module) => ({ default: module.PaperPage })),
-);
-const DataPage = lazy(() =>
-  import("@/pages/DataPage").then((module) => ({ default: module.DataPage })),
-);
-const OpsPage = lazy(() =>
-  import("@/pages/Ops").then((module) => ({ default: module.OpsPage })),
-);
+const SystemPage = lazy(() => import("@/pages/System").then((module) => ({ default: module.SystemPage })));
 
 function RouteErrorPage() {
   const error = useRouteError();
@@ -30,15 +25,15 @@ function RouteErrorPage() {
     ? `${error.status} ${error.statusText}`
     : error instanceof Error
       ? error.message
-      : "Unexpected application error.";
+      : "Error inesperado de la aplicación.";
   return (
-    <div className="login-shell" style={{ gridTemplateColumns: "1fr" }}>
+    <div className="login-shell single">
       <div className="login-panel">
         <div className="login-card">
-          <h1>Console error</h1>
+          <h2>Error del panel</h2>
           <p className="muted">{message}</p>
           <a className="button primary" href="/">
-            Back to overview
+            Volver a Hoy
           </a>
         </div>
       </div>
@@ -50,13 +45,12 @@ function NotFoundPage() {
   return (
     <div className="card">
       <div className="card-body">
-        <div className="empty" style={{ padding: "40px 18px" }}>
-          <strong>Page not found</strong>
-          <span>This route is not part of the admin console.</span>
+        <Empty title="Página no encontrada" copy="Esta ruta no forma parte del panel." />
+        <div className="center" style={{ paddingBottom: 16 }}>
+          <a className="button" href="/">
+            Volver a Hoy
+          </a>
         </div>
-        <a className="button" href="/">
-          Back to overview
-        </a>
       </div>
     </div>
   );
@@ -68,11 +62,11 @@ export const router = createBrowserRouter([
     element: <AppShell />,
     errorElement: <RouteErrorPage />,
     children: [
-      { index: true, element: <OverviewPage /> },
-      { path: "models", element: <ModelsPage /> },
-      { path: "paper", element: <PaperPage /> },
-      { path: "data", element: <DataPage /> },
-      { path: "ops", element: <OpsPage /> },
+      { index: true, element: <TodayPage /> },
+      { path: "posiciones", element: <PositionsPage /> },
+      { path: "operaciones", element: <OrdersPage /> },
+      { path: "rendimiento", element: <PerformancePage /> },
+      { path: "sistema", element: <SystemPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

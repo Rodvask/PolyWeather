@@ -25,13 +25,16 @@ services:
       dockerfile: Dockerfile
     image: polyweather:local
     container_name: polyweather-app
+    # ENGINE_* (mode, bankroll, policy) and POLYMARKET_* (live wallet) come
+    # from ../.env; nothing secret lives in this file. The halt file
+    # (.runtime/HALT) is on the polyweather_runtime volume:
+    #   docker compose exec app touch .runtime/HALT
     env_file:
       - ../.env
     environment:
       # The app always talks to the compose database unless DOCKER_DATABASE_URL
       # explicitly points at an external Postgres.
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-polyweather}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-polyweather}}
-      ARTIFACTS_DIR: /app/artifacts
       TZ: UTC
       PYTHONUNBUFFERED: "1"
       ADMIN_HOST: 0.0.0.0
@@ -43,7 +46,6 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - polyweather_artifacts:/app/artifacts
       - polyweather_runtime:/app/.runtime
     ports:
       # Read-only admin console. Disabled unless ADMIN_PASSWORD is set.
@@ -61,7 +63,7 @@ services:
       retries: 3
       start_period: 5m
 
-  # Daily pg_dump + artifacts tarball; see docker/backup.sh. The host bind
+  # Daily pg_dump; see docker/backup.sh. The host bind
   # mount survives `down -v`, unlike the Compose named volumes. The default
   # producer is the systemd timer (deploy/systemd/polyweather-backup.timer),
   # which uses `run --rm backup --once`; the in-container loop starts only
@@ -71,8 +73,8 @@ services:
     image: postgres:16-alpine
     container_name: polyweather-backup
     entrypoint: ["sh", "/backup.sh"]
-    # Defaults to the app uid: it owns the artifacts (mode 600 reports). The
-    # systemd producer passes the invoking user's uid instead.
+    # Defaults to the app uid; the systemd producer passes the invoking
+    # user's uid instead.
     user: "${BACKUP_UID:-10001}:${BACKUP_GID:-10001}"
     environment:
       PGHOST: db
@@ -81,14 +83,12 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       PGDATABASE: ${POSTGRES_DB:-polyweather}
       BACKUP_DIR: /backups
-      ARTIFACTS_DIR: /artifacts
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
       BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-3}
       TZ: UTC
     volumes:
       - ./backup.sh:/backup.sh:ro
       - ${BACKUP_HOST_DIR:-/var/backups/polyweather}:/backups
-      - ${BACKUP_ARTIFACTS_SOURCE:-polyweather_artifacts}:/artifacts:ro
     depends_on:
       db:
         condition: service_healthy
@@ -121,7 +121,6 @@ services:
 
 volumes:
   polyweather_pg:
-  polyweather_artifacts:
   polyweather_runtime:
   polyweather_caddy_data:
   polyweather_caddy_config:

@@ -1,6 +1,6 @@
 [Unit]
 PartOf=polyweather.target
-Description=Run the PolyWeather database and artifacts backup daily
+Description=Run the PolyWeather database backup daily
 
 [Timer]
 OnCalendar=*-*-* 03:10:00 UTC

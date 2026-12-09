@@ -1,1 +1,1 @@
-"""Operational scheduling helpers for the shadow pipeline."""
+"""Operational helpers: health evaluation, alerts and WSS book replay."""

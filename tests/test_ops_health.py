@@ -47,15 +47,16 @@ def test_stale_source_uses_threshold_severity() -> None:
     assert has_critical(issues)
 
 
-def test_nowcast_scheduler_threshold_covers_daily_gap() -> None:
-    fresh = [HealthRow("nowcast_scheduler", "ok", NOW - timedelta(hours=25))]
-    assert evaluate_health(fresh, now=NOW, required={"nowcast_scheduler"}) == []
+def test_paper_engine_is_required_and_pages_when_cycles_stop() -> None:
+    missing = evaluate_health([], now=NOW, required={"engine_paper"})
+    assert [(issue.source, issue.severity) for issue in missing] == [("engine_paper", "critical")]
 
-    stale = [HealthRow("nowcast_scheduler", "ok", NOW - timedelta(hours=27))]
-    issues = evaluate_health(stale, now=NOW, required={"nowcast_scheduler"})
-    assert len(issues) == 1
-    assert issues[0].source == "nowcast_scheduler"
-    assert issues[0].severity == "critical"
+    fresh = [HealthRow("engine_paper", "ok", NOW - timedelta(minutes=5))]
+    assert evaluate_health(fresh, now=NOW, required={"engine_paper"}) == []
+
+    stale = [HealthRow("engine_paper", "ok", NOW - timedelta(minutes=11))]
+    issues = evaluate_health(stale, now=NOW, required={"engine_paper"})
+    assert [(issue.source, issue.severity) for issue in issues] == [("engine_paper", "critical")]
 
 
 def test_missing_required_source_is_critical() -> None:
@@ -113,48 +114,28 @@ def test_naive_timestamp_is_treated_as_utc() -> None:
     assert evaluate_health(rows, now=NOW, thresholds=THRESHOLDS, required={"clob"}) == []
 
 
-def test_challenger_weekly_threshold_covers_weekly_gap() -> None:
-    threshold = DEFAULT_THRESHOLDS["challenger_weekly"]
-    assert threshold.optional
-    assert 7 * 86_400 < threshold.max_age_s <= 8 * 86_400
-    fresh = [HealthRow("challenger_weekly", "ok", NOW - timedelta(days=7))]
-    assert evaluate_health(fresh, now=NOW, required={"challenger_weekly"}) == []
-    stale = [HealthRow("challenger_weekly", "ok", NOW - timedelta(days=9))]
-    issues = evaluate_health(stale, now=NOW, required={"challenger_weekly"})
-    assert len(issues) == 1
-    assert issues[0].severity == "warning"
+def test_live_engine_is_checked_only_once_it_has_run() -> None:
+    assert evaluate_health([], now=NOW, required={"engine_live"}) == []
+    stale = [HealthRow("engine_live", "ok", NOW - timedelta(minutes=11))]
+    issues = evaluate_health(stale, now=NOW, required={"engine_live"})
+    assert [issue.severity for issue in issues] == ["critical"]
 
 
-def test_missing_optional_source_does_not_page_before_first_run() -> None:
-    assert evaluate_health([], now=NOW, required={"challenger_weekly"}) == []
-
-
-def test_drift_snapshot_threshold_covers_daily_gap() -> None:
-    threshold = DEFAULT_THRESHOLDS["drift_snapshot"]
-    assert threshold.optional is True
-    fresh = [HealthRow("drift_snapshot", "ok", NOW - timedelta(days=1))]
-    assert evaluate_health(fresh, now=NOW, required={"drift_snapshot"}) == []
-    stale = [HealthRow("drift_snapshot", "ok", NOW - timedelta(days=2))]
-    issues = evaluate_health(stale, now=NOW, required={"drift_snapshot"})
-    assert [issue.severity for issue in issues] == ["warning"]
-    assert "drift" in issues[0].message
-
-
-def test_change_gated_wss_sources_tolerate_quiet_minutes() -> None:
+def test_wss_quotes_page_but_book_snapshots_only_warn() -> None:
     quiet = [
-        HealthRow("wss", "ok", NOW - timedelta(seconds=600)),
+        HealthRow("wss_quotes", "ok", NOW - timedelta(seconds=600)),
         HealthRow("wss_book", "ok", NOW - timedelta(seconds=600)),
     ]
-    assert evaluate_health(quiet, now=NOW, required={"wss", "wss_book"}) == []
+    assert evaluate_health(quiet, now=NOW, required={"wss_quotes", "wss_book"}) == []
 
     stale = [
-        HealthRow("wss", "ok", NOW - timedelta(seconds=901)),
+        HealthRow("wss_quotes", "ok", NOW - timedelta(seconds=901)),
         HealthRow("wss_book", "ok", NOW - timedelta(seconds=901)),
     ]
-    issues = evaluate_health(stale, now=NOW, required={"wss", "wss_book"})
+    issues = evaluate_health(stale, now=NOW, required={"wss_quotes", "wss_book"})
     assert sorted((issue.source, issue.severity) for issue in issues) == [
-        ("wss", "critical"),
         ("wss_book", "warning"),
+        ("wss_quotes", "critical"),
     ]
 
 
@@ -169,9 +150,7 @@ def test_each_pruned_table_has_its_own_threshold() -> None:
     rows = [HealthRow(source, "ok", NOW - timedelta(hours=1)) for source in sources]
     rows[0] = HealthRow(rows[0].source, "ok", NOW - timedelta(hours=14))
     issues = evaluate_health(rows, now=NOW, required=sources)
-    assert [(issue.source, issue.severity) for issue in issues] == [
-        (rows[0].source, "warning")
-    ]
+    assert [(issue.source, issue.severity) for issue in issues] == [(rows[0].source, "warning")]
 
 
 def test_db_backup_pages_when_stale_or_failed() -> None:

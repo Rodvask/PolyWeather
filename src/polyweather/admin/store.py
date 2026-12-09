@@ -1,85 +1,83 @@
-"""Read-only queries for the admin dashboard."""
+"""Read-only queries for the trading dashboard.
+
+Only the engine tables (``engine_*``), ``metar_reports`` and ``data_health`` are
+read. Every view is scoped to one trading ``mode`` ('paper' or 'live'); the
+per-event model state is mode-agnostic and is joined with that mode's positions.
+"""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from collections.abc import Iterable
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Literal
 
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from polyweather.admin.charts import bar_chart, line_chart
-from polyweather.ops.health import (
-    DEFAULT_THRESHOLDS,
-    HealthRow,
-    evaluate_health,
-)
-from polyweather.storage.postgres import table_row_counts
+from polyweather.engine.config import EngineConfig
 
-CORE_TABLES = (
-    "event_snapshots",
-    "market_snapshots",
-    "book_snapshots",
-    "metar_reports",
-    "price_history",
-    "forecast_runs",
-    "forecast_values",
-    "previous_daily_forecasts",
-    "settlement_labels",
-    "quote_ticks",
-    "trade_ticks",
-    "prediction_runs",
-    "bracket_predictions",
-    "shadow_decisions",
-    "model_versions",
-)
+Mode = Literal["paper", "live"]
+OrderAction = Literal["BUY", "SELL"]
+OrderStatus = Literal["filled", "partial", "unfilled", "rejected", "error"]
 
-# One BUY per event: a realized decision wins over an open duplicate, then the
-# earliest decision. Keep this aligned with PostgresStore.shadow_portfolio().
-_SHADOW_CHOSEN_CTE = """
-    WITH candidates AS (
-        SELECT
-            d.decision_id,
-            r.target_date,
-            r.model,
-            r.model_version,
-            d.station_id,
-            d.statistic,
-            d.event_id,
-            d.bracket_label,
-            d.side,
-            d.outcome,
-            d.fill_shares,
-            d.fill_average_price,
-            d.fill_notional,
-            d.fill_fee,
-            d.pnl,
-            d.best_ask,
-            d.probability_lcb,
-            d.net_edge,
-            d.book_observed_at,
-            d.created_at,
-            d.settled_at,
-            coalesce(
-                d.event_id,
-                d.station_id || '|' || d.statistic || '|' || r.target_date::text
-            ) AS event_key,
-            CASE
-                WHEN d.settled_at IS NOT NULL
-                 AND d.pnl IS NOT NULL
-                THEN 1 ELSE 0
-            END AS realized
-        FROM shadow_decisions d
-        JOIN prediction_runs r ON r.run_id = d.run_id
-        WHERE d.decision = 'BUY'
-    ),
-    chosen AS (
-        SELECT DISTINCT ON (event_key)
-            *
-        FROM candidates
-        ORDER BY event_key, realized DESC, decision_id
-    )
+CURVE_POINTS = 240
+CURVE_MAX_DAYS = 90
+DAILY_MAX_DAYS = 90
+CYCLE_LIMIT = 60
+HISTORY_LIMIT = 500
+ORDER_LIMIT_MAX = 2000
+METAR_OK_S = 90 * 60
+METAR_WARNING_S = 3 * 3600
+DEFAULT_MAX_OPEN_TAIL = EngineConfig().max_open_tail
+
+_CURVE_SQL = """
+WITH c AS (
+    SELECT finished_at, equity, max(equity) OVER (ORDER BY finished_at) AS peak
+    FROM engine_cycles
+    WHERE mode = %(mode)s AND finished_at >= %(origin)s
+)
+SELECT max(finished_at) AS at,
+       (array_agg(equity ORDER BY finished_at DESC))[1] AS equity,
+       min(equity - peak) AS drawdown,
+       min(equity / nullif(peak, 0) - 1) AS drawdown_pct
+FROM c
+GROUP BY date_bin(%(stride)s, finished_at, %(origin)s)
+ORDER BY 1
 """
+
+# Every position of the mode with the fills that built it, so ROI and entry/exit
+# prices survive after ``cost`` drops to zero on close.
+_POSITIONS_SQL = """
+WITH fills AS (
+    SELECT token_id,
+           sum(filled_shares) FILTER (WHERE action = 'BUY') AS bought_shares,
+           sum(filled_shares * avg_price + fee) FILTER (WHERE action = 'BUY') AS bought_cost,
+           sum(filled_shares) FILTER (WHERE action = 'SELL') AS sold_shares,
+           sum(filled_shares * avg_price - fee) FILTER (WHERE action = 'SELL') AS sold_proceeds,
+           sum(fee) AS fees
+    FROM engine_orders
+    WHERE mode = %(mode)s AND filled_shares > 0 AND avg_price IS NOT NULL
+    GROUP BY token_id
+)
+SELECT p.token_id, p.event_id, p.event_slug, p.station_id, p.city, p.target_date,
+       p.market_id, p.bracket_label, p.side, p.shares, p.cost, p.realized_pnl,
+       p.status, p.opened_at, p.updated_at, p.closed_at, p.mark_bid, p.mark_at,
+       p.settle_value, f.bought_shares, f.bought_cost, f.sold_shares,
+       f.sold_proceeds, f.fees
+FROM engine_positions p
+LEFT JOIN fills f ON f.token_id = p.token_id
+WHERE p.mode = %(mode)s
+ORDER BY p.opened_at DESC, p.token_id
+"""
+
+_CYCLE_COLUMNS = """
+    cycle_id, started_at, finished_at, events, candidates, orders, halted,
+    cash, exposure, mark_value, equity, errors
+"""
+
+
+def _f(value: Any) -> float | None:
+    return None if value is None else float(value)
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -95,8 +93,101 @@ def _age(now: datetime, value: datetime | None) -> float | None:
     return (now - value).total_seconds()
 
 
-def _choose_tone(severity: str) -> str:
-    return severity if severity in {"critical", "warning", "ok"} else "warning"
+def _ratio(numerator: float | None, denominator: float | None) -> float | None:
+    if numerator is None or not denominator:
+        return None
+    return numerator / denominator
+
+
+def _day_start(now: datetime) -> datetime:
+    return datetime.combine(now.astimezone(UTC).date(), time(), tzinfo=UTC)
+
+
+def _position(row: dict[str, Any], now: datetime) -> dict[str, Any]:
+    shares = _f(row["shares"]) or 0.0
+    cost = _f(row["cost"]) or 0.0
+    realized = _f(row["realized_pnl"]) or 0.0
+    mark_bid = _f(row["mark_bid"])
+    bought_shares = _f(row["bought_shares"])
+    bought_cost = _f(row["bought_cost"])
+    sold_shares = _f(row["sold_shares"])
+    is_open = row["status"] == "open"
+    mark_value = shares * mark_bid if is_open and mark_bid is not None else None
+    unrealized = mark_value - cost if mark_value is not None else None
+    invested = bought_cost if bought_cost else (cost if is_open else None)
+    exit_price = _ratio(_f(row["sold_proceeds"]), sold_shares)
+    if exit_price is None:
+        exit_price = _f(row["settle_value"])
+    closed_at = _utc(row["closed_at"])
+    opened_at = _utc(row["opened_at"])
+    return {
+        "token_id": row["token_id"],
+        "event_id": row["event_id"],
+        "event_slug": row["event_slug"],
+        "station_id": row["station_id"],
+        "city": row["city"],
+        "target_date": row["target_date"],
+        "market_id": row["market_id"],
+        "bracket_label": row["bracket_label"],
+        "side": row["side"],
+        "status": row["status"],
+        "shares": shares,
+        "cost": cost,
+        "avg_cost": _ratio(cost, shares),
+        "entry_price": _ratio(bought_cost, bought_shares) or _ratio(cost, shares),
+        "exit_price": exit_price,
+        "invested": invested,
+        "mark_bid": mark_bid,
+        "mark_at": _utc(row["mark_at"]),
+        "mark_value": mark_value,
+        "unrealized_pnl": unrealized,
+        "unrealized_pct": _ratio(unrealized, cost),
+        "realized_pnl": realized,
+        "roi": None if is_open else _ratio(realized, invested),
+        "fees": _f(row["fees"]) or 0.0,
+        "settle_value": _f(row["settle_value"]),
+        "opened_at": opened_at,
+        "closed_at": closed_at,
+        "age_s": _age(now, opened_at),
+        "hold_s": (closed_at - opened_at).total_seconds() if closed_at and opened_at else None,
+    }
+
+
+def _trade_stats(trades: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate closed/settled positions: one row is one trade."""
+    count = wins = losses = 0
+    realized = invested = gross_win = gross_loss = 0.0
+    rois: list[float] = []
+    for trade in trades:
+        count += 1
+        pnl = trade["realized_pnl"]
+        realized += pnl
+        if pnl > 0:
+            wins += 1
+            gross_win += pnl
+        elif pnl < 0:
+            losses += 1
+            gross_loss -= pnl
+        if trade["invested"]:
+            invested += trade["invested"]
+        if trade["roi"] is not None:
+            rois.append(trade["roi"])
+    return {
+        "trades": count,
+        "wins": wins,
+        "losses": losses,
+        "win_rate": wins / count if count else None,
+        "realized_pnl": realized,
+        "invested": invested,
+        "roi": realized / invested if invested else None,
+        "avg_roi": sum(rois) / len(rois) if rois else None,
+        "profit_factor": gross_win / gross_loss if gross_loss else None,
+    }
+
+
+def _bracket_sort_key(bracket: dict[str, Any]) -> tuple[float, str]:
+    lower = _f(bracket.get("lower"))
+    return (float("-inf") if lower is None else lower, str(bracket.get("label", "")))
 
 
 class AdminStore:
@@ -104,490 +195,627 @@ class AdminStore:
         self.conn = conn
         self.conn.row_factory = dict_row
 
-    def _rows(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+    def _rows(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         return list(self.conn.execute(sql, params).fetchall())
 
-    def _one(self, sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+    def _one(self, sql: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
         row = self.conn.execute(sql, params).fetchone()
         return dict(row) if row is not None else None
 
-    def counts(self) -> dict[str, int]:
-        return table_row_counts(self.conn, CORE_TABLES)
+    # -- building blocks ---------------------------------------------------
 
-    def health(self, now: datetime) -> dict[str, Any]:
-        rows = self._rows(
-            "SELECT source, status, last_ts, lag_s, updated_at FROM data_health ORDER BY source",
-        )
-        health_rows = [
-            HealthRow(
-                source=str(row["source"]),
-                status=str(row["status"]),
-                last_ts=_utc(row["last_ts"]),
-            )
-            for row in rows
-        ]
-        issues = evaluate_health(health_rows, now=now)
-        issues_by_source = {issue.source: issue for issue in issues}
-        items = []
-        seen = set()
-        for row in rows:
-            source = str(row["source"])
-            seen.add(source)
-            threshold = DEFAULT_THRESHOLDS.get(source)
-            issue = issues_by_source.get(source)
-            severity = issue.severity if issue else "ok"
-            items.append(
-                {
-                    "source": source,
-                    "status": str(row["status"]),
-                    "last_ts": _utc(row["last_ts"]),
-                    "age_s": _age(now, row["last_ts"]),
-                    "max_age_s": threshold.max_age_s if threshold else None,
-                    "optional": threshold.optional if threshold else False,
-                    "description": threshold.description if threshold else "",
-                    "issue": issue.message if issue else None,
-                    "severity": severity,
-                    "tone": _choose_tone(severity),
-                },
-            )
-        for source, threshold in DEFAULT_THRESHOLDS.items():
-            if source in seen or threshold.optional:
-                continue
-            items.append(
-                {
-                    "source": source,
-                    "status": "missing",
-                    "last_ts": None,
-                    "age_s": None,
-                    "max_age_s": threshold.max_age_s,
-                    "optional": False,
-                    "description": threshold.description,
-                    "issue": "no data_health row",
-                    "severity": threshold.severity,
-                    "tone": _choose_tone(threshold.severity),
-                },
-            )
-        items.sort(
-            key=lambda item: (
-                {"critical": 0, "warning": 1, "ok": 2}.get(item["severity"], 3),
-                item["source"],
-            )
-        )
-        counts = {"critical": 0, "warning": 0, "ok": 0}
-        for item in items:
-            counts[item["severity"]] = counts.get(item["severity"], 0) + 1
-        return {"items": items, "counts": counts, "healthy": counts["critical"] == 0}
-
-    def champions(self) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT model_version, model_family, created_at, data_cutoff, config,
-                   artifact_path, artifact_sha256, status
-            FROM model_versions
-            WHERE status = 'champion'
-            ORDER BY model_family, (config->>'lead_days')::int
-            """,
-        )
-
-    def nowcast_artifacts(self, limit: int = 5) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT model_version, model_family, created_at, data_cutoff, config,
-                   artifact_path, artifact_sha256, status
-            FROM model_versions
-            WHERE model_family = 'metar_nowcast_empirical_residual'
-            ORDER BY created_at DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-
-    def latest(self) -> dict[str, Any]:
+    def account(self, mode: Mode) -> dict[str, Any] | None:
         row = self._one(
-            """
-            SELECT
-              (SELECT max(observed_at) FROM quote_ticks) AS quote,
-              (SELECT max(observed_at) FROM book_snapshots) AS book,
-              (SELECT max(computed_at) FROM settlement_labels) AS label,
-              (SELECT max(as_of) FROM prediction_runs) AS prediction,
-              (SELECT max(fetched_at) FROM forecast_runs) AS forecast,
-              (SELECT max(created_at) FROM shadow_decisions) AS decision,
-              (SELECT max(created_at) FROM model_versions) AS model
-            """,
+            "SELECT mode, bankroll, started_at FROM engine_accounts WHERE mode = %(mode)s",
+            {"mode": mode},
         )
-        return row or {}
-
-    def hourly_activity(self, now: datetime, hours: int = 24) -> dict[str, Any]:
-        start = (now - timedelta(hours=hours - 1)).replace(minute=0, second=0, microsecond=0)
-        quotes = self._rows(
-            """
-            SELECT date_trunc('hour', observed_at) AS hour, count(*) AS n
-            FROM quote_ticks
-            WHERE observed_at >= %s
-            GROUP BY 1
-            ORDER BY 1
-            """,
-            (start,),
-        )
-        books = self._rows(
-            """
-            SELECT date_trunc('hour', observed_at) AS hour, count(*) AS n
-            FROM book_snapshots
-            WHERE observed_at >= %s
-            GROUP BY 1
-            ORDER BY 1
-            """,
-            (start,),
-        )
-        qmap = {_utc(row["hour"]): int(row["n"]) for row in quotes}
-        bmap = {_utc(row["hour"]): int(row["n"]) for row in books}
-        points = []
-        for offset in range(hours):
-            hour = start + timedelta(hours=offset)
-            points.append((hour, qmap.get(hour, 0), bmap.get(hour, 0)))
+        if row is None:
+            return None
         return {
-            "points": points,
-            "quote_chart": line_chart((hour, q) for hour, q, _ in points),
-            "book_chart": line_chart((hour, b) for hour, _, b in points),
-            "quote_total": sum(q for _, q, _ in points),
-            "book_total": sum(b for _, _, b in points),
+            "mode": row["mode"],
+            "bankroll": _f(row["bankroll"]),
+            "started_at": row["started_at"],
         }
 
-    def recent_runs(self, limit: int = 8) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT r.run_id, r.as_of, r.target_date, r.model, r.model_version,
-                   r.lead_days, r.data_cutoff,
-                   count(p.prediction_id) AS brackets,
-                   count(DISTINCT p.station_id) AS stations,
-                   max(p.edge_lcb) AS best_edge
-            FROM prediction_runs r
-            LEFT JOIN bracket_predictions p ON p.run_id = r.run_id
-            WHERE r.as_of >= now() - interval '7 days'
-            GROUP BY r.run_id, r.as_of, r.target_date, r.model, r.model_version,
-                     r.lead_days, r.data_cutoff
-            ORDER BY r.as_of DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
+    def position_rows(self, mode: Mode, now: datetime) -> list[dict[str, Any]]:
+        return [_position(row, now) for row in self._rows(_POSITIONS_SQL, {"mode": mode})]
 
-    def recent_decisions(self, limit: int = 8) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT d.decision_id, d.decision, d.side, d.station_id, d.statistic,
-                   d.bracket_label, d.probability_lcb, d.best_ask, d.net_edge,
-                   d.fill_shares, d.fill_average_price, d.fill_notional,
-                   d.fill_fee, d.pnl, d.outcome, d.created_at, d.settled_at,
-                   r.target_date, r.model, r.model_version
-            FROM shadow_decisions d
-            JOIN prediction_runs r ON r.run_id = d.run_id
-            ORDER BY d.decision_id DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
+    def equity_curve(self, mode: Mode, now: datetime) -> list[dict[str, Any]]:
+        """Cycle equity downsampled to at most ``CURVE_POINTS`` buckets.
 
-    def paper_summary(self) -> dict[str, Any]:
-        row = (
+        Each bucket keeps its last equity and its deepest drawdown from the
+        running peak, so short troughs survive the downsampling.
+        """
+        span = self._one(
+            """
+            SELECT min(finished_at) AS first, max(finished_at) AS last
+            FROM engine_cycles
+            WHERE mode = %(mode)s AND finished_at >= %(since)s
+            """,
+            {"mode": mode, "since": now - timedelta(days=CURVE_MAX_DAYS)},
+        )
+        if not span or span["first"] is None:
+            return []
+        stride = max((span["last"] - span["first"]) / CURVE_POINTS, timedelta(seconds=1))
+        rows = self._rows(
+            _CURVE_SQL,
+            {"mode": mode, "origin": span["first"], "stride": stride},
+        )
+        return [
+            {
+                "at": _utc(row["at"]),
+                "equity": _f(row["equity"]),
+                "drawdown": _f(row["drawdown"]),
+                "drawdown_pct": _f(row["drawdown_pct"]),
+            }
+            for row in rows
+        ]
+
+    def last_cycle(self, mode: Mode, now: datetime) -> dict[str, Any] | None:
+        row = self._one(
+            f"SELECT {_CYCLE_COLUMNS} FROM engine_cycles WHERE mode = %(mode)s "
+            "ORDER BY started_at DESC LIMIT 1",
+            {"mode": mode},
+        )
+        return self._cycle(row, now) if row else None
+
+    @staticmethod
+    def _cycle(row: dict[str, Any], now: datetime) -> dict[str, Any]:
+        errors = [str(error) for error in (row["errors"] or [])]
+        started = _utc(row["started_at"])
+        finished = _utc(row["finished_at"])
+        return {
+            "cycle_id": row["cycle_id"],
+            "started_at": started,
+            "finished_at": finished,
+            "duration_s": (finished - started).total_seconds() if started and finished else None,
+            "age_s": _age(now, finished),
+            "events": row["events"],
+            "candidates": row["candidates"],
+            "orders": row["orders"],
+            "halted": bool(row["halted"]),
+            "cash": _f(row["cash"]),
+            "exposure": _f(row["exposure"]),
+            "mark_value": _f(row["mark_value"]),
+            "equity": _f(row["equity"]),
+            "errors": errors,
+        }
+
+    def event_status_counts(self, since: date) -> dict[str, int]:
+        rows = self._rows(
+            """
+            SELECT status, count(*) AS n
+            FROM engine_event_state
+            WHERE target_date >= %(since)s
+            GROUP BY status
+            """,
+            {"since": since},
+        )
+        return {str(row["status"]): int(row["n"]) for row in rows}
+
+    # -- views -------------------------------------------------------------
+
+    def summary(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        account = self.account(mode)
+        bankroll = account["bankroll"] if account else None
+        positions = self.position_rows(mode, now)
+        open_positions = [p for p in positions if p["status"] == "open"]
+        realized_total = sum(p["realized_pnl"] for p in positions)
+        exposure = sum(p["cost"] for p in open_positions)
+        marked = [p for p in open_positions if p["mark_value"] is not None]
+        mark_value = sum(p["mark_value"] for p in marked)
+        unrealized = sum(p["unrealized_pnl"] for p in marked)
+        unmarked_cost = sum(p["cost"] for p in open_positions if p["mark_value"] is None)
+        cash = bankroll + realized_total - exposure if bankroll is not None else None
+        # Unmarked positions count at cost so a missing book does not read as a loss.
+        equity = cash + mark_value + unmarked_cost if cash is not None else None
+
+        midnight = _day_start(now)
+        baseline_row = self._one(
+            """
+            SELECT equity FROM engine_cycles
+            WHERE mode = %(mode)s AND finished_at < %(midnight)s
+            ORDER BY finished_at DESC LIMIT 1
+            """,
+            {"mode": mode, "midnight": midnight},
+        )
+        baseline = _f(baseline_row["equity"]) if baseline_row else bankroll
+        realized_today = sum(
+            p["realized_pnl"]
+            for p in positions
+            if p["status"] != "open" and p["closed_at"] and p["closed_at"] >= midnight
+        )
+        orders_today = self._one(
+            """
+            SELECT count(*) AS orders,
+                   count(*) FILTER (WHERE status IN ('filled', 'partial')) AS fills
+            FROM engine_orders
+            WHERE mode = %(mode)s AND created_at >= %(midnight)s
+            """,
+            {"mode": mode, "midnight": midnight},
+        ) or {"orders": 0, "fills": 0}
+        return {
+            "mode": mode,
+            "now": now,
+            "account": account,
+            "kpis": {
+                "bankroll": bankroll,
+                "equity": equity,
+                "cash": cash,
+                "exposure": exposure,
+                "mark_value": mark_value,
+                "unrealized_pnl": unrealized,
+                "unmarked_positions": len(open_positions) - len(marked),
+                "realized_pnl": realized_total,
+                "realized_today": realized_today,
+                "pnl_today": equity - baseline
+                if equity is not None and baseline is not None
+                else None,
+                "total_pnl": equity - bankroll if equity is not None and bankroll else None,
+                "total_return": _ratio(equity - bankroll, bankroll)
+                if equity is not None and bankroll
+                else None,
+                "open_positions": len(open_positions),
+                "orders_today": int(orders_today["orders"]),
+                "fills_today": int(orders_today["fills"]),
+            },
+            "last_cycle": self.last_cycle(mode, now),
+            "curve": self.equity_curve(mode, now),
+            "event_status": self.event_status_counts(midnight.date() - timedelta(days=1)),
+        }
+
+    def max_open_tail(self, mode: Mode) -> float:
+        """The engine's open-tail gate from the latest cycle config, else its default."""
+        row = self._one(
+            """
+            SELECT config->'max_open_tail' AS value FROM engine_cycles
+            WHERE mode = %(mode)s
+            ORDER BY started_at DESC LIMIT 1
+            """,
+            {"mode": mode},
+        )
+        value = row["value"] if row else None
+        return float(value) if isinstance(value, int | float) else DEFAULT_MAX_OPEN_TAIL
+
+    def events(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        """Events from yesterday (UTC) on plus any event we still hold."""
+        since = _day_start(now).date() - timedelta(days=1)
+        max_open_tail = self.max_open_tail(mode)
+        rows = self._rows(
+            """
+            SELECT event_id, updated_at, event_slug, station_id, icao, city, target_date,
+                   unit, local_time, max_so_far, current_temp, last_obs_at, analog_days,
+                   open_tail, status, brackets
+            FROM engine_event_state
+            WHERE target_date >= %(since)s
+               OR event_id IN (
+                   SELECT event_id FROM engine_positions
+                   WHERE mode = %(mode)s AND status = 'open'
+               )
+            ORDER BY city, target_date, event_slug
+            """,
+            {"since": since, "mode": mode},
+        )
+        held = self._rows(
+            """
+            SELECT event_id, market_id, side, shares, cost, mark_bid
+            FROM engine_positions
+            WHERE mode = %(mode)s AND status = 'open'
+            """,
+            {"mode": mode},
+        )
+        by_bracket: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in held:
+            shares = _f(row["shares"]) or 0.0
+            cost = _f(row["cost"]) or 0.0
+            mark_bid = _f(row["mark_bid"])
+            by_bracket.setdefault((row["event_id"], row["market_id"]), []).append(
+                {
+                    "side": row["side"],
+                    "shares": shares,
+                    "cost": cost,
+                    "avg_cost": _ratio(cost, shares),
+                    "mark_bid": mark_bid,
+                    "unrealized_pnl": shares * mark_bid - cost if mark_bid is not None else None,
+                },
+            )
+        events = []
+        for row in rows:
+            max_so_far = _f(row["max_so_far"])
+            brackets = []
+            exposure = 0.0
+            for raw in sorted(row["brackets"] or [], key=_bracket_sort_key):
+                lower = _f(raw.get("lower"))
+                upper = _f(raw.get("upper"))
+                dead = max_so_far is not None and upper is not None and upper < max_so_far
+                holding = by_bracket.get((row["event_id"], str(raw.get("market_id"))), [])
+                exposure += sum(position["cost"] for position in holding)
+                brackets.append(
+                    {
+                        "label": raw.get("label"),
+                        "market_id": raw.get("market_id"),
+                        "lower": lower,
+                        "upper": upper,
+                        "p": _f(raw.get("p")),
+                        "p_lcb": _f(raw.get("p_lcb")),
+                        "yes_bid": _f(raw.get("yes_bid")),
+                        "yes_ask": _f(raw.get("yes_ask")),
+                        "no_bid": _f(raw.get("no_bid")),
+                        "no_ask": _f(raw.get("no_ask")),
+                        "resolved_yes": raw.get("resolved_yes"),
+                        "dead": dead,
+                        "contains_max": max_so_far is not None
+                        and not dead
+                        and (lower is None or lower <= max_so_far),
+                        "positions": holding,
+                    },
+                )
+            events.append(
+                {
+                    "event_id": row["event_id"],
+                    "event_slug": row["event_slug"],
+                    "station_id": row["station_id"],
+                    "icao": row["icao"],
+                    "city": row["city"],
+                    "target_date": row["target_date"],
+                    "unit": row["unit"],
+                    "local_time": row["local_time"],
+                    "max_so_far": max_so_far,
+                    "current_temp": _f(row["current_temp"]),
+                    "last_obs_at": _utc(row["last_obs_at"]),
+                    "obs_age_s": _age(now, row["last_obs_at"]),
+                    "updated_at": _utc(row["updated_at"]),
+                    "updated_age_s": _age(now, row["updated_at"]),
+                    "analog_days": row["analog_days"],
+                    "open_tail": _f(row["open_tail"]),
+                    "anchored": row["open_tail"] is not None
+                    and float(row["open_tail"]) <= max_open_tail,
+                    "status": row["status"],
+                    "positions": sum(len(b["positions"]) for b in brackets),
+                    "exposure": exposure,
+                    "brackets": brackets,
+                },
+            )
+        status_counts: dict[str, int] = {}
+        for event in events:
+            status_counts[event["status"]] = status_counts.get(event["status"], 0) + 1
+        return {
+            "mode": mode,
+            "now": now,
+            "since": since,
+            "max_open_tail": max_open_tail,
+            "events": events,
+            "cities": len({event["city"] for event in events}),
+            "status_counts": status_counts,
+        }
+
+    def positions(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        rows = self.position_rows(mode, now)
+        open_rows = sorted(
+            (row for row in rows if row["status"] == "open"),
+            key=lambda row: (row["target_date"], row["city"], row["bracket_label"]),
+        )
+        history = sorted(
+            (row for row in rows if row["status"] != "open"),
+            key=lambda row: row["closed_at"] or row["opened_at"],
+            reverse=True,
+        )
+        marked = [row for row in open_rows if row["unrealized_pnl"] is not None]
+        return {
+            "mode": mode,
+            "now": now,
+            "open": open_rows,
+            "history": history[:HISTORY_LIMIT],
+            "totals": {
+                "open_count": len(open_rows),
+                "open_cost": sum(row["cost"] for row in open_rows),
+                "mark_value": sum(row["mark_value"] for row in marked),
+                "unrealized_pnl": sum(row["unrealized_pnl"] for row in marked),
+                "closed_count": len(history),
+                "realized_pnl": sum(row["realized_pnl"] for row in rows),
+            },
+        }
+
+    def orders(
+        self,
+        mode: Mode,
+        now: datetime,
+        *,
+        city: str | None = None,
+        action: OrderAction | None = None,
+        status: OrderStatus | None = None,
+        limit: int = HISTORY_LIMIT,
+    ) -> dict[str, Any]:
+        params = {"mode": mode, "city": city, "action": action, "status": status, "limit": limit}
+        rows = self._rows(
+            """
+            SELECT order_id, cycle_id, created_at, event_slug, city, target_date,
+                   market_id, bracket_label, token_id, side, action, reason, prob,
+                   prob_lcb, limit_price, requested_shares, filled_shares, avg_price,
+                   fee, status, exchange_order_id, detail
+            FROM engine_orders
+            WHERE mode = %(mode)s
+              AND (%(city)s::text IS NULL OR city = %(city)s)
+              AND (%(action)s::text IS NULL OR action = %(action)s)
+              AND (%(status)s::text IS NULL OR status = %(status)s)
+            ORDER BY created_at DESC, order_id DESC
+            LIMIT %(limit)s
+            """,
+            params,
+        )
+        facets = self._rows(
+            """
+            SELECT city, action, status, count(*) AS n
+            FROM engine_orders
+            WHERE mode = %(mode)s
+            GROUP BY city, action, status
+            """,
+            {"mode": mode},
+        )
+        cities: dict[str, int] = {}
+        actions: dict[str, int] = {}
+        statuses: dict[str, int] = {}
+        for facet in facets:
+            n = int(facet["n"])
+            cities[facet["city"]] = cities.get(facet["city"], 0) + n
+            actions[facet["action"]] = actions.get(facet["action"], 0) + n
+            statuses[facet["status"]] = statuses.get(facet["status"], 0) + n
+        orders = []
+        for row in rows:
+            filled = _f(row["filled_shares"]) or 0.0
+            avg_price = _f(row["avg_price"])
+            orders.append(
+                {
+                    "order_id": row["order_id"],
+                    "cycle_id": row["cycle_id"],
+                    "created_at": _utc(row["created_at"]),
+                    "event_slug": row["event_slug"],
+                    "city": row["city"],
+                    "target_date": row["target_date"],
+                    "market_id": row["market_id"],
+                    "bracket_label": row["bracket_label"],
+                    "token_id": row["token_id"],
+                    "side": row["side"],
+                    "action": row["action"],
+                    "reason": row["reason"],
+                    "prob": _f(row["prob"]),
+                    "prob_lcb": _f(row["prob_lcb"]),
+                    "limit_price": _f(row["limit_price"]),
+                    "requested_shares": _f(row["requested_shares"]),
+                    "filled_shares": filled,
+                    "avg_price": avg_price,
+                    "notional": filled * avg_price if avg_price is not None else None,
+                    "fee": _f(row["fee"]) or 0.0,
+                    "status": row["status"],
+                    "exchange_order_id": row["exchange_order_id"],
+                    "detail": row["detail"] or {},
+                },
+            )
+        return {
+            "mode": mode,
+            "now": now,
+            "filters": {"city": city, "action": action, "status": status, "limit": limit},
+            "orders": orders,
+            "facets": {
+                "cities": dict(sorted(cities.items())),
+                "actions": dict(sorted(actions.items())),
+                "statuses": dict(sorted(statuses.items())),
+                "total": sum(cities.values()),
+            },
+        }
+
+    def daily_equity(self, mode: Mode) -> list[dict[str, Any]]:
+        return [
+            {"day": row["day"], "equity": _f(row["equity"])}
+            for row in self._rows(
+                """
+                SELECT DISTINCT ON ((finished_at AT TIME ZONE 'UTC')::date)
+                       (finished_at AT TIME ZONE 'UTC')::date AS day, equity
+                FROM engine_cycles
+                WHERE mode = %(mode)s
+                ORDER BY (finished_at AT TIME ZONE 'UTC')::date, finished_at DESC
+                """,
+                {"mode": mode},
+            )
+        ]
+
+    def performance(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        account = self.account(mode)
+        bankroll = account["bankroll"] if account else None
+        rows = self.position_rows(mode, now)
+        trades = [row for row in rows if row["status"] != "open"]
+        open_rows = [row for row in rows if row["status"] == "open"]
+        curve = self.equity_curve(mode, now)
+
+        daily: dict[date, dict[str, Any]] = {}
+        previous = bankroll
+        for point in self.daily_equity(mode):
+            equity = point["equity"]
+            daily[point["day"]] = {
+                "day": point["day"],
+                "equity": equity,
+                "pnl": equity - previous if equity is not None and previous is not None else None,
+                "realized_pnl": 0.0,
+                "trades": 0,
+            }
+            previous = equity
+        for trade in trades:
+            closed = trade["closed_at"]
+            if closed is None:
+                continue
+            day = closed.date()
+            bucket = daily.setdefault(
+                day,
+                {"day": day, "equity": None, "pnl": None, "realized_pnl": 0.0, "trades": 0},
+            )
+            bucket["realized_pnl"] += trade["realized_pnl"]
+            bucket["trades"] += 1
+        days = [daily[day] for day in sorted(daily)][-DAILY_MAX_DAYS:]
+
+        def grouped(key: str) -> list[dict[str, Any]]:
+            groups: dict[str, list[dict[str, Any]]] = {}
+            for row in rows:
+                groups.setdefault(str(row[key]), []).append(row)
+            result = []
+            for name, members in groups.items():
+                closed = [row for row in members if row["status"] != "open"]
+                held = [row for row in members if row["status"] == "open"]
+                result.append(
+                    {
+                        key: name,
+                        **_trade_stats(closed),
+                        "open": len(held),
+                        "unrealized_pnl": sum(row["unrealized_pnl"] or 0.0 for row in held),
+                        "fees": sum(row["fees"] for row in members),
+                    },
+                )
+            result.sort(key=lambda item: (-item["realized_pnl"], item[key]))
+            return result
+
+        holds = [trade["hold_s"] for trade in trades if trade["hold_s"] is not None]
+        realized = [trade["realized_pnl"] for trade in trades]
+        last_equity = curve[-1]["equity"] if curve else None
+        drawdowns = [point["drawdown"] for point in curve if point["drawdown"] is not None]
+        drawdown_pcts = [
+            point["drawdown_pct"] for point in curve if point["drawdown_pct"] is not None
+        ]
+        return {
+            "mode": mode,
+            "now": now,
+            "account": account,
+            "totals": {
+                **_trade_stats(trades),
+                "open": len(open_rows),
+                "unrealized_pnl": sum(row["unrealized_pnl"] or 0.0 for row in open_rows),
+                "fees": sum(row["fees"] for row in rows),
+                "best": max(realized) if realized else None,
+                "worst": min(realized) if realized else None,
+                "avg_hold_s": sum(holds) / len(holds) if holds else None,
+                "max_drawdown": min(drawdowns) if drawdowns else None,
+                "max_drawdown_pct": min(drawdown_pcts) if drawdown_pcts else None,
+                "equity": last_equity,
+                "total_return": _ratio(last_equity - bankroll, bankroll)
+                if last_equity is not None and bankroll
+                else None,
+            },
+            "curve": curve,
+            "daily": days,
+            "by_city": grouped("city"),
+            "by_side": grouped("side"),
+        }
+
+    def metar_freshness(self, now: datetime) -> list[dict[str, Any]]:
+        rows = self._rows(
+            """
+            SELECT s.icao, s.station_id, s.cities, s.engine_obs_at,
+                   m.observed_at_utc, m.fetched_at, m.temp_c
+            FROM (
+                SELECT icao, min(station_id) AS station_id,
+                       string_agg(DISTINCT city, ', ') AS cities,
+                       max(last_obs_at) AS engine_obs_at
+                FROM engine_event_state
+                GROUP BY icao
+            ) s
+            LEFT JOIN LATERAL (
+                SELECT observed_at_utc, fetched_at, temp_c
+                FROM metar_reports r
+                WHERE r.station_icao = s.icao
+                ORDER BY observed_at_utc DESC
+                LIMIT 1
+            ) m ON true
+            ORDER BY m.observed_at_utc ASC NULLS FIRST, s.icao
+            """,
+        )
+        result = []
+        for row in rows:
+            age = _age(now, row["observed_at_utc"])
+            if age is None or age > METAR_WARNING_S:
+                tone = "critical"
+            elif age > METAR_OK_S:
+                tone = "warning"
+            else:
+                tone = "ok"
+            result.append(
+                {
+                    "icao": row["icao"],
+                    "station_id": row["station_id"],
+                    "cities": row["cities"],
+                    "observed_at": _utc(row["observed_at_utc"]),
+                    "fetched_at": _utc(row["fetched_at"]),
+                    "temp_c": _f(row["temp_c"]),
+                    "engine_obs_at": _utc(row["engine_obs_at"]),
+                    "age_s": age,
+                    "tone": tone,
+                },
+            )
+        return result
+
+    def data_health(self, now: datetime) -> list[dict[str, Any]]:
+        return [
+            {
+                "source": row["source"],
+                "status": row["status"],
+                "last_ts": _utc(row["last_ts"]),
+                "lag_s": row["lag_s"],
+                "updated_at": _utc(row["updated_at"]),
+                "age_s": _age(now, row["last_ts"]),
+            }
+            for row in self._rows(
+                "SELECT source, status, last_ts, lag_s, updated_at "
+                "FROM data_health ORDER BY source",
+            )
+        ]
+
+    def system(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        cycles = [
+            self._cycle(row, now)
+            for row in self._rows(
+                f"SELECT {_CYCLE_COLUMNS} FROM engine_cycles WHERE mode = %(mode)s "
+                "ORDER BY started_at DESC LIMIT %(limit)s",
+                {"mode": mode, "limit": CYCLE_LIMIT},
+            )
+        ]
+        stats = (
             self._one(
-                _SHADOW_CHOSEN_CTE
-                + """
-            SELECT
-              (SELECT count(*) FROM shadow_decisions) AS total,
-              count(*) AS buys,
-              count(*) FILTER (WHERE outcome IS NULL) AS open_buys,
-              count(*) FILTER (WHERE outcome IS NOT NULL) AS settled_buys,
-              count(*) FILTER (WHERE outcome IS TRUE) AS wins,
-              count(*) FILTER (WHERE outcome IS FALSE) AS losses,
-              coalesce(sum(fill_notional), 0) AS cost,
-              coalesce(sum(fill_fee), 0) AS fees,
-              coalesce(sum(pnl), 0) AS pnl,
-              coalesce(
-                sum(fill_notional) FILTER (WHERE outcome IS NULL),
-                0
-              ) AS open_notional
-            FROM chosen
+                """
+            SELECT count(*) AS cycles,
+                   avg(extract(epoch FROM finished_at - started_at)) AS avg_duration_s,
+                   max(extract(epoch FROM finished_at - started_at)) AS max_duration_s,
+                   count(*) FILTER (WHERE jsonb_array_length(errors) > 0) AS error_cycles,
+                   count(*) FILTER (WHERE halted) AS halted_cycles,
+                   coalesce(sum(orders), 0) AS orders
+            FROM engine_cycles
+            WHERE mode = %(mode)s AND started_at >= %(since)s
             """,
+                {"mode": mode, "since": now - timedelta(hours=24)},
             )
             or {}
         )
-        settled = int(row.get("settled_buys") or 0)
-        wins = int(row.get("wins") or 0)
-        row["win_rate"] = wins / settled if settled else None
-        return row
-
-    def open_positions(self) -> list[dict[str, Any]]:
-        return self._rows(
-            _SHADOW_CHOSEN_CTE
-            + """
-            SELECT decision_id, side, station_id, statistic, bracket_label,
-                   fill_shares, fill_average_price, fill_notional,
-                   net_edge, book_observed_at,
-                   target_date, model_version
-            FROM chosen
-            WHERE realized = 0 AND outcome IS NULL
-            ORDER BY target_date, station_id, statistic
-            LIMIT 60
-            """,
-        )
-
-    def daily_pnl(self, limit: int = 14) -> dict[str, Any]:
-        rows = self._rows(
-            _SHADOW_CHOSEN_CTE
-            + """
-            SELECT date_trunc('day', settled_at) AS day, sum(pnl) AS pnl, count(*) AS n
-            FROM chosen
-            WHERE realized = 1 AND pnl IS NOT NULL AND settled_at IS NOT NULL
-            GROUP BY 1
-            ORDER BY 1 DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-        rows = list(reversed(rows))
-        points = [(_utc(row["day"]), float(row["pnl"] or 0)) for row in rows]
-        return {"points": points, "chart": bar_chart(points)}
-
-    def paper_by_station(self) -> list[dict[str, Any]]:
-        return self._rows(
-            _SHADOW_CHOSEN_CTE
-            + """
-            SELECT station_id, count(*) AS buys,
-                   count(*) FILTER (WHERE outcome IS NOT NULL) AS settled,
-                   count(*) FILTER (WHERE outcome IS TRUE) AS wins,
-                   coalesce(sum(pnl), 0) AS pnl
-            FROM chosen
-            GROUP BY station_id
-            ORDER BY pnl DESC, station_id
-            """,
-        )
-
-    def model_mix(self, limit: int = 12) -> list[dict[str, Any]]:
-        return self._rows(
+        config = self._one(
             """
-            SELECT model, model_version, count(*) AS runs,
-                   max(as_of) AS last_run, min(target_date) AS first_target,
-                   max(target_date) AS last_target
-            FROM prediction_runs
-            WHERE as_of >= now() - interval '7 days'
-            GROUP BY model, model_version
-            ORDER BY last_run DESC
-            LIMIT %s
+            SELECT cycle_id, finished_at, config FROM engine_cycles
+            WHERE mode = %(mode)s
+            ORDER BY started_at DESC LIMIT 1
             """,
-            (limit,),
+            {"mode": mode},
         )
-
-    def evaluations(self, limit: int = 8) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT evaluation_id, model_version, window_start, window_end,
-                   n_ladders, n_brackets, brier, logloss, top1, is_best,
-                   promote, current_champion, reason, evaluated_at
-            FROM model_evaluations
-            ORDER BY evaluated_at DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-
-    def promotions(self, limit: int = 8) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT promotion_id, action, model_version, previous_version,
-                   reason, scores, created_at
-            FROM model_promotions
-            ORDER BY created_at DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-
-    def recent_versions(self, limit: int = 12) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT model_version, model_family, created_at, data_cutoff, status,
-                   artifact_sha256, (config->>'lead_days')::int AS lead_days
-            FROM model_versions
-            ORDER BY created_at DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-
-    def recent_labels(self, limit: int = 16) -> list[dict[str, Any]]:
-        return self._rows(
-            """
-            SELECT station_id, statistic, count(*) AS labels,
-                   min(date_local) AS first_target,
-                   max(date_local) AS last_target,
-                   max(computed_at) AS latest_resolve
-            FROM settlement_labels
-            GROUP BY station_id, statistic
-            ORDER BY last_target DESC, station_id, statistic
-            LIMIT %s
-            """,
-            (limit,),
-        )
-
-    def latest_drift(self) -> dict[str, Any] | None:
-        return self._one(
-            """
-            SELECT report_id, generated_at, start_date, end_date, complete, summary
-            FROM drift_reports
-            ORDER BY end_date DESC, generated_at DESC
-            LIMIT 1
-            """,
-        )
-
-    def scheduler_health(self) -> dict[str, Any]:
-        rows = self._rows(
-            """
-            SELECT source, status, last_ts, updated_at
-            FROM data_health
-            WHERE source IN ('shadow_scheduler', 'nowcast_scheduler', 'challenger_weekly')
-            ORDER BY source
-            """,
-        )
-        return {str(row["source"]): row for row in rows}
-
-    def overview(self, now: datetime) -> dict[str, Any]:
-        health = self.health(now)
-        activity = self.hourly_activity(now)
-        paper = self.paper_summary()
-        counts = self.counts()
-        latest = self.latest()
-        recent_runs = self.recent_runs(6)
-        recent_decisions = self.recent_decisions(6)
-        champions = self.champions()
-        nowcasts = self.nowcast_artifacts(1)
-        predictions_24h = self._one(
-            "SELECT count(*) AS n FROM prediction_runs WHERE as_of >= now() - interval '24 hours'",
-        ) or {"n": 0}
-        decisions_24h = self._one(
-            "SELECT count(*) AS n FROM shadow_decisions "
-            "WHERE created_at >= now() - interval '24 hours'",
-        ) or {"n": 0}
         return {
-            "health": health,
-            "activity": activity,
-            "paper": paper,
-            "counts": counts,
-            "latest": latest,
-            "recent_runs": recent_runs,
-            "recent_decisions": recent_decisions,
-            "champions": champions,
-            "nowcasts": nowcasts,
-            "predictions_24h": int(predictions_24h["n"]),
-            "decisions_24h": int(decisions_24h["n"]),
-        }
-
-    def models(self, now: datetime) -> dict[str, Any]:
-        champions = self.champions()
-        nowcasts = self.nowcast_artifacts(8)
-        mix = self.model_mix(12)
-        versions = self.recent_versions(16)
-        evaluations = self.evaluations(8)
-        promotions = self.promotions(8)
-        nowcast_age = _age(now, nowcasts[0]["created_at"]) if nowcasts else None
-        return {
-            "champions": champions,
-            "nowcasts": nowcasts,
-            "nowcast_age": nowcast_age,
-            "mix": mix,
-            "versions": versions,
-            "evaluations": evaluations,
-            "promotions": promotions,
-        }
-
-    def paper(self, now: datetime) -> dict[str, Any]:
-        return {
-            "summary": self.paper_summary(),
-            "decisions": self.recent_decisions(40),
-            "open_positions": self.open_positions(),
-            "by_station": self.paper_by_station(),
-            "pnl": self.daily_pnl(14),
+            "mode": mode,
             "now": now,
-        }
-
-    def data(self, now: datetime) -> dict[str, Any]:
-        return {
-            "health": self.health(now),
-            "counts": self.counts(),
-            "latest": self.latest(),
-            "labels": self.recent_labels(16),
-        }
-
-    def ops(self, now: datetime) -> dict[str, Any]:
-        health = self.health(now)
-        champions = self.champions()
-        nowcasts = self.nowcast_artifacts(1)
-        latest = self.latest()
-        versions = self.recent_versions(1)
-        drift = self.latest_drift()
-        schedulers = self.scheduler_health()
-        nowcast_age = _age(now, nowcasts[0]["created_at"]) if nowcasts else None
-        refresh_age = _age(now, versions[0]["created_at"]) if versions else None
-        refresh_ok = refresh_age is not None and refresh_age <= 36 * 3600
-        nowcast_ok = nowcast_age is not None and nowcast_age <= 7 * 86_400
-        checks = [
-            {
-                "label": "Paper-only execution",
-                "state": "ok",
-                "detail": "No live order path is enabled; shadow fills only.",
+            "account": self.account(mode),
+            "cycles": cycles,
+            "stats_24h": {
+                "cycles": int(stats.get("cycles") or 0),
+                "avg_duration_s": _f(stats.get("avg_duration_s")),
+                "max_duration_s": _f(stats.get("max_duration_s")),
+                "error_cycles": int(stats.get("error_cycles") or 0),
+                "halted_cycles": int(stats.get("halted_cycles") or 0),
+                "orders": int(stats.get("orders") or 0),
             },
-            {
-                "label": "Daily baseline/ensemble refresh",
-                "state": "ok" if refresh_ok else "warning",
-                "detail": (
-                    "Latest artifact is recent."
-                    if refresh_ok
-                    else "No recent model artifact; inspect the daily scheduler."
-                ),
-            },
-            {
-                "label": "Primary nowcast artifact",
-                "state": "ok" if nowcast_ok else "warning",
-                "detail": (
-                    "Registered nowcast@15 artifact is within the 7-day freshness target."
-                    if nowcast_ok
-                    else (
-                        "The primary nowcast artifact is old or missing; inspect the daily refresh."
-                    )
-                ),
-            },
-            {
-                "label": "Champion promotion",
-                "state": "ok" if champions else "warning",
-                "detail": (
-                    "A champion is registered for the active routes."
-                    if champions
-                    else "No champion is registered; inference uses the fresh ensemble bundle."
-                ),
-            },
-            {
-                "label": "Portfolio risk gate",
-                "state": "warning",
-                "detail": (
-                    "RiskLimits exists but is only wired to manual preflight, not the shadow loop."
-                ),
-            },
-            {
-                "label": "Live execution",
-                "state": "warning",
-                "detail": (
-                    "Disabled by design; no CLOB execution adapter or redemption path is active."
-                ),
-            },
-        ]
-        return {
-            "health": health,
-            "champions": champions,
-            "nowcasts": nowcasts,
-            "latest": latest,
-            "drift": drift,
-            "schedulers": schedulers,
-            "nowcast_age": nowcast_age,
-            "refresh_age": refresh_age,
-            "checks": checks,
+            "config": config["config"] if config else None,
+            "config_cycle_id": config["cycle_id"] if config else None,
+            "config_at": _utc(config["finished_at"]) if config else None,
+            "event_status": self.event_status_counts(_day_start(now).date() - timedelta(days=1)),
+            "metar": self.metar_freshness(now),
+            "data_health": self.data_health(now),
         }

@@ -1,14 +1,23 @@
 #!/usr/bin/env python
-"""Check data freshness, collector status, and local admin liveness.
+"""Check METAR, WSS quote and engine-cycle freshness plus local admin liveness.
 
-Freshness comes from Postgres ``data_health``. When the admin console is
-configured to run (``ADMIN_PASSWORD`` or ``ADMIN_ALLOW_ANONYMOUS``), the check
-also probes its local ``/healthz``; override the target with
-``ADMIN_HEALTH_URL``/``--admin-url`` or skip it with ``--no-admin-check``.
-Exit codes: 0 healthy (or only warnings without --strict), 1 unhealthy, 2 DB,
-configuration, or webhook delivery error. The database read is read-only; the
-optional alert deduplication state is written under ``--alert-state``. This
-script never contacts venues.
+Sources:
+
+* ``metar_<ICAO>``: newest ``metar_reports`` row for every station the engine
+  is tracking (``engine_event_state`` of today/yesterday, else the trading
+  stations).
+* ``wss_quotes``: newest ``quote_ticks`` row.
+* ``engine_<mode>``: newest ``engine_cycles`` row per mode present; paper is
+  required, live is checked once it has run.
+* ``data_health`` rows (WSS book, IEM backfill, backup, pruners).
+
+When the admin console is configured to run (``ADMIN_PASSWORD`` or
+``ADMIN_ALLOW_ANONYMOUS``), the check also probes its local ``/healthz``;
+override the target with ``ADMIN_HEALTH_URL``/``--admin-url`` or skip it with
+``--no-admin-check``. Exit codes: 0 healthy (or only warnings without
+--strict), 1 unhealthy, 2 DB, configuration, or webhook delivery error. The
+database read is read-only; the optional alert deduplication state is written
+under ``--alert-state``. This script never contacts venues.
 """
 
 from __future__ import annotations
@@ -19,12 +28,15 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
+from polyweather.domain.stations import trading_stations
 from polyweather.ops.alerts import maybe_send_alert
 from polyweather.ops.health import (
     DEFAULT_THRESHOLDS,
+    METAR_MAX_AGE_S,
     HealthIssue,
     HealthRow,
     HealthThreshold,
@@ -32,7 +44,7 @@ from polyweather.ops.health import (
     has_critical,
 )
 from polyweather.storage import default_dsn
-from polyweather.storage.postgres import PostgresStore
+from polyweather.storage.postgres import connect
 
 DEFAULT_DSN = default_dsn()
 
@@ -64,6 +76,60 @@ def _issue_dict(issue: HealthIssue) -> dict[str, object]:
         "message": issue.message,
         "age_s": issue.age_s,
     }
+
+
+def _tracked_icaos(conn: Any) -> list[str]:
+    """Stations of the engine's current events, else every trading station."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT icao FROM engine_event_state
+        WHERE target_date >= current_date - 1
+        ORDER BY icao
+        """
+    ).fetchall()
+    if rows:
+        return [str(row[0]) for row in rows]
+    return sorted({station.icao for station in trading_stations()})
+
+
+def _read_rows(conn: Any) -> tuple[list[HealthRow], dict[str, HealthThreshold]]:
+    """Return ``data_health`` plus derived freshness rows and the METAR thresholds."""
+    rows = [
+        HealthRow(source=str(source), status=str(status), last_ts=last_ts)
+        for source, status, last_ts in conn.execute(
+            "SELECT source, status, last_ts FROM data_health ORDER BY source"
+        ).fetchall()
+    ]
+    icaos = _tracked_icaos(conn)
+    metar_last = dict(
+        conn.execute(
+            """
+            SELECT s.icao, latest.observed_at_utc
+            FROM unnest(%s::text[]) AS s(icao)
+            LEFT JOIN LATERAL (
+                SELECT observed_at_utc FROM metar_reports
+                WHERE station_icao = s.icao
+                ORDER BY observed_at_utc DESC
+                LIMIT 1
+            ) latest ON true
+            """,
+            (icaos,),
+        ).fetchall()
+    )
+    thresholds: dict[str, HealthThreshold] = {}
+    for icao in icaos:
+        source = f"metar_{icao}"
+        thresholds[source] = HealthThreshold(METAR_MAX_AGE_S, "critical", f"METAR {icao}")
+        if metar_last.get(icao) is not None:
+            rows.append(HealthRow(source, "ok", metar_last[icao]))
+    quote = conn.execute("SELECT max(received_at) FROM quote_ticks").fetchone()
+    if quote and quote[0] is not None:
+        rows.append(HealthRow("wss_quotes", "ok", quote[0]))
+    for mode, finished in conn.execute(
+        "SELECT mode, max(finished_at) FROM engine_cycles GROUP BY mode"
+    ).fetchall():
+        rows.append(HealthRow(f"engine_{mode}", "ok", finished))
+    return rows, thresholds
 
 
 def _default_admin_url() -> str:
@@ -196,22 +262,18 @@ def main() -> int:
         print(f"healthcheck: {exc}", file=sys.stderr)
         return 2
     try:
-        with PostgresStore(args.dsn) as store:
-            rows = [
-                HealthRow(source=str(source), status=str(status), last_ts=last_ts)
-                for source, status, last_ts in store.conn.execute(
-                    "SELECT source, status, last_ts FROM data_health ORDER BY source"
-                ).fetchall()
-            ]
+        with connect(args.dsn) as conn:
+            rows, metar_thresholds = _read_rows(conn)
+            conn.rollback()
     except Exception as exc:
-        print(f"healthcheck: cannot read data_health: {exc}", file=sys.stderr)
+        print(f"healthcheck: cannot read health sources: {exc}", file=sys.stderr)
         if not args.no_alert:
             _emit_alert(
                 [
                     HealthIssue(
                         source="database",
                         severity="critical",
-                        message="cannot read data_health",
+                        message="cannot read health sources",
                     )
                 ],
                 webhook_url=args.webhook_url,
@@ -222,6 +284,7 @@ def main() -> int:
         return 2
 
     now = datetime.now(UTC)
+    thresholds = {**thresholds, **metar_thresholds}
     issues = evaluate_health(rows, now=now, thresholds=thresholds)
     admin_url = "" if args.no_admin_check else (args.admin_url or _default_admin_url())
     admin_issue = None
