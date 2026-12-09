@@ -15,6 +15,11 @@ All notable changes to PolyWeather are documented here. The format follows
   Commits rules in `CONTRIBUTING.md`; `make hooks` enables the same check and
   a commit template locally. Dependabot commits follow the same format.
 
+### Changed
+
+- The README explains the strategy with a worked example and a flow diagram,
+  shows the dashboard, and covers quick start, configuration and going live.
+
 ## [0.3.0] - 2026-12-09
 
 PolyWeather is now a trading engine instead of a research pipeline. The

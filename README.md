@@ -9,103 +9,241 @@
 <p align="center"><strong>Trading Polymarket temperature markets from live airport observations.</strong></p>
 
 <p align="center">
+  <a href="https://github.com/Rodvask/PolyWeather/releases/latest"><img src="https://img.shields.io/github/v/release/Rodvask/PolyWeather?color=2E6BFF&label=release" alt="Latest release"></a>
   <a href="https://github.com/Rodvask/PolyWeather/actions/workflows/ci.yml"><img src="https://github.com/Rodvask/PolyWeather/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2E6BFF" alt="License: MIT"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.13%E2%80%933.14-2E6BFF?logo=python&logoColor=white" alt="Python 3.13–3.14"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2E6BFF" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/default-paper%20trading-FFB020" alt="Paper trading by default">
 </p>
 
-<p align="center"><sub>Independent open-source project. Not affiliated with or endorsed by Polymarket.</sub></p>
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-decides">How it decides</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#going-live">Going live</a> ·
+  <a href="docs/COMMANDS.md">Commands</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-An observation-driven trading engine for Polymarket daily **highest**-temperature
-ladders, built in Python on Postgres. Paper trading is the default; live trading
-needs an explicit confirmation.
+<p align="center"><sub>Independent open-source project. Not affiliated with or endorsed by Polymarket. Not financial advice.</sub></p>
 
-## How it works
+<p align="center">
+  <img src="docs/images/dashboard-today.png" alt="PolyWeather dashboard: equity, open positions and the bracket ladder of each city" width="900">
+</p>
 
-Every `ENGINE_INTERVAL_S` (60 s) `scripts/engine.py`:
+## Why PolyWeather
 
-1. Loads today's highest-temperature ladders from Gamma for the trading stations.
-2. Fetches AWC METARs and records them in `metar_reports`.
-3. Prices each bracket. The settlement value is `running max + remaining rise`.
-   The rise distribution is empirical: it comes from the station's own history,
-   using days in the same season, at the same local hour, with the same gap
-   between the running max and the current temperature. The bracket probability
-   `p` has a 90% Wilson lower bound `p_lcb`.
-4. Buys YES or NO when `p ≥ ENGINE_MIN_PROB` and
-   `p_lcb − price − fee ≥ ENGINE_MIN_EDGE`. Each order is sized at ¼-Kelly,
-   capped per order, per event and in total, and new entries stop after the
-   daily loss limit is hit.
-5. Exits a position in one of two ways. A fair-value sell happens when
-   `bid ≥ p + ENGINE_EXIT_MARGIN`. A take-profit sell happens when the bid
-   reaches 0.99. Any position still held settles from the Polymarket resolution.
-6. Writes everything to the `engine_*` tables: cycles, event state, orders and
-   positions. Paper and live are separated by `mode`.
+Polymarket lists a market every day for the **highest temperature** in about 50
+cities, split into brackets such as `70-71°F` or `12°C`. Each market settles on
+the airport's official METAR reports for that day.
 
-`scripts/collect_wss.py` records CLOB quotes, trades and L2 updates for the
-tracked ladders. `scripts/backfill_iem.py` fills in METAR history from the IEM
-archive.
+The key fact is simple: **the daily high can only go up.** Once the airport has
+reported 30 °C, every bracket below 30 °C is dead, and late in the afternoon the
+high is usually already in. PolyWeather watches those reports every minute,
+estimates how much the high can still rise, and trades the brackets the market
+has not priced correctly yet.
+
+- **Observation first.** No weather forecast model: the engine uses what has
+  already been measured plus each station's own history.
+- **Both sides.** Buys **YES** on the bracket that will hold the high and **NO**
+  on brackets it will not reach.
+- **Manages positions.** Adds while the edge holds, sells when the market pays
+  more than the position is worth, takes profit near 99¢.
+- **Safe by default.** Paper trading unless you explicitly confirm real money.
+- **One dashboard.** Equity, positions, orders, performance and every city's
+  ladder, for paper and live side by side.
 
 ## Quick start
 
+You need Git and Docker with Compose.
+
 ```bash
-cp .env.example .env
-make docker-up        # Postgres + app (engine, WSS, admin, scheduler) + Caddy
-make docker-health
+git clone https://github.com/Rodvask/PolyWeather.git
+cd PolyWeather
+cp .env.example .env      # set POSTGRES_PASSWORD, ADMIN_PASSWORD and ADMIN_SECRET
+make docker-up            # database, engine, quote recorder, dashboard, HTTPS proxy
+make docker-health        # check that data is flowing
 ```
 
-To run locally instead:
+Open `https://localhost` (or your `POLYWEATHER_DOMAIN`) and sign in with
+`ADMIN_PASSWORD`. On `localhost` Caddy uses a self-signed certificate, so the
+browser asks you to accept it once; `http://127.0.0.1:8080` also works on the
+server itself. The engine starts in **paper mode with a $100 bankroll**; no
+keys or accounts are needed.
+
+The first run should load METAR history for the stations so the model has
+analog days:
+
+```bash
+docker compose -f docker/compose.yaml exec app python scripts/backfill_iem.py --start 2023-10-01
+```
+
+<details>
+<summary><strong>Run without Docker</strong></summary>
+
+Requires Python 3.13–3.14. `make setup` starts a local Postgres container,
+installs the dependencies and applies the migrations.
 
 ```bash
 make setup
-make engine-once      # one paper cycle
-make engine           # loop
-make wss              # quote recorder (another terminal)
+make engine-once   # one paper cycle, then exit
+make engine        # run continuously
+make wss           # optional: record order books (second terminal)
+make admin         # dashboard on http://127.0.0.1:8080
 ```
 
-## Paper → live
+Linux servers can run everything as systemd user units: `make services`
+(see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
+</details>
 
-1. Run in paper mode (`ENGINE_MODE=paper`, bankroll `ENGINE_PAPER_BANKROLL=100`)
-   until the dashboard shows enough settled trades.
-2. Install the live extra: `uv sync --extra live`. The Docker image already
-   includes it.
-3. In `.env`, set `ENGINE_MODE=live`, `ENGINE_LIVE_BANKROLL` (default 20),
-   `ENGINE_LIVE_CONFIRM=I-UNDERSTAND-REAL-MONEY`, `POLYMARKET_PRIVATE_KEY` and
-   `POLYMARKET_WALLET_ADDRESS`. If any of these is missing, the engine refuses to
-   start.
-4. Restart the engine.
-5. To stop new orders at any time, run `make halt`, which creates
-   `.runtime/HALT`. `make resume` removes it. In Docker, run
-   `docker compose exec app touch .runtime/HALT`.
+## How it decides
 
-Never commit `.env`.
+Every minute, for each city whose market is open today:
 
-## Commands
+```mermaid
+flowchart LR
+  A[METAR reports<br/>so far today] --> B[Running high<br/>and current temp]
+  H[Station history<br/>same season and hour] --> C
+  B --> C[How much can the<br/>high still rise?]
+  C --> D[Probability of<br/>each bracket]
+  M[Order books<br/>YES and NO] --> E
+  D --> E{Edge after fees<br/>and day anchored?}
+  E -- yes --> F[Buy YES or NO<br/>quarter-Kelly size]
+  E -- no --> G[Wait]
+  F --> P[Hold, add,<br/>or sell]
+```
 
-| Command | What it does |
+1. **Measure.** The running high counts only routine METARs, rounded exactly as
+   the market settles.
+2. **Estimate.** From the station's past days in the same season, at the same
+   local time and with the same gap between the high and the current
+   temperature, it measures how much the high still rose. That gives each
+   bracket a probability `p` and a conservative 90% lower bound.
+3. **Wait for an anchored day.** Early in the day the outcome depends on the
+   weather still to come, which the market prices better. The engine only opens
+   positions once at most 10% of similar days still rose 3 °F / 2 °C or more.
+4. **Trade only with an edge.** It buys when `p ≥ 80%` and the lower bound
+   beats the price plus the taker fee by at least 5¢ per share.
+5. **Size and limit risk.** Quarter-Kelly, at most 10% of equity per order, 25%
+   per city and day, 90% in total, and no new entries after losing 15% in a day.
+6. **Manage the position.** It sells when the bid is worth more than the model
+   says, takes profit at 99¢, and otherwise holds to the official resolution.
+
+<details>
+<summary><strong>Example: Los Angeles at 3 pm, high so far 72 °F</strong></summary>
+
+| Bracket | Model | Market | What the engine does |
+|---|---|---|---|
+| 68-69°F | 0% (already passed) | NO at 99.9¢ | Nothing: no edge left |
+| 70-71°F | 0% (already passed) | NO at 99.9¢ | Nothing: no edge left |
+| **72-73°F** | **96%** | YES at 88¢ | **Buys YES** if 96% (lower bound 92%) beats 88¢ + fee by 5¢ |
+| 74-75°F | 4% | NO at 85¢ | **Buys NO** if 96% chance of not reaching it beats 85¢ + fee by 5¢ |
+| 76°F or higher | 0% | NO at 99¢ | Nothing |
+
+It takes the best of these per city and cycle, then keeps managing it.
+</details>
+
+## The dashboard
+
+| Page | What you see |
 |---|---|
-| `make engine` / `make engine-once` | Run the engine in a loop / for a single cycle |
-| `make wss` | WebSocket quote/trade/L2 recorder |
-| `make halt` / `make resume` | Block / allow new orders |
-| `make health` | Check METAR, quote and engine-cycle freshness |
-| `make migrate` | Apply migrations |
-| `make web` / `make admin` | Build / serve the admin dashboard |
-| `make test` / `make lint` / `make check` | Run tests / lint / both |
-| `make docker-up` / `make docker-logs` / `make docker-down` | Manage the Docker stack |
-| `make services` / `make status` | Install and inspect the systemd units |
+| **Today** | Equity, cash, exposure and P&L; the equity curve; a card per city with the high so far, whether the day is anchored, the model probability and YES/NO prices of every bracket, and your position |
+| **Positions** | Open positions marked to the best bid, and closed or settled history |
+| **Orders** | Every buy and sell with the reason behind it |
+| **Performance** | Equity and drawdown, P&L by day, city and side, win rate |
+| **System** | Engine cycles and errors, active configuration, data freshness per station |
 
-See [docs/COMMANDS.md](docs/COMMANDS.md) for the full list.
+Switch between **Paper** and **Live** at the top. The dashboard is read-only:
+it never places orders. Details in [docs/ADMIN_STACK.md](docs/ADMIN_STACK.md).
 
-## Dashboard
+## Configuration
 
-The admin console (FastAPI + React) shows the engine's equity, positions, orders,
-per-event model state and data freshness. To enable it, set `ADMIN_PASSWORD` and
-`ADMIN_SECRET` in `.env`. See [docs/ADMIN_STACK.md](docs/ADMIN_STACK.md).
+Everything lives in `.env` ([`.env.example`](.env.example) documents every
+value). The settings you are most likely to change:
 
-## Documents
+| Setting | Default | Meaning |
+|---|---|---|
+| `ENGINE_MODE` | `paper` | `paper` or `live` |
+| `ENGINE_PAPER_BANKROLL` | `100` | Starting paper bankroll (USDC) |
+| `ENGINE_LIVE_BANKROLL` | `20` | Maximum capital the live engine uses |
+| `ENGINE_MIN_PROB` | `0.80` | Minimum model probability to buy |
+| `ENGINE_MIN_EDGE` | `0.05` | Minimum edge per share after fees, against the lower bound |
+| `ENGINE_MAX_OPEN_TAIL` | `0.10` | How anchored the day must be before entering |
+| `ENGINE_KELLY_FRACTION` | `0.25` | Fraction of Kelly used to size orders |
+| `ENGINE_MAX_EVENT_FRACTION` | `0.25` | Maximum share of equity in one city and day |
+| `ENGINE_DAILY_LOSS_LIMIT` | `0.15` | Pause new entries after this daily loss |
+| `ENGINE_TAKE_PROFIT` | `0.99` | Sell when the bid reaches this price |
+| `ENGINE_STATIONS` | all | Comma-separated ICAO codes to trade, e.g. `KLAX,EGLC` |
+| `POLYWEATHER_DOMAIN` | `localhost` | Domain for the dashboard's HTTPS certificate |
 
-- [Commands](docs/COMMANDS.md)
-- [Deployment](docs/DEPLOYMENT.md)
-- [Stations](docs/STATIONS.md)
-- [Releasing](docs/RELEASING.md)
+## Going live
 
-This is not financial advice. Not trading is a valid outcome. License: [MIT](LICENSE).
+> [!WARNING]
+> Live mode trades real money on Polymarket. Run paper mode first and only use
+> money you can afford to lose. Results so far come from backtests and paper
+> trading; they do not guarantee future returns.
+
+1. Let paper mode run until the dashboard shows a meaningful number of settled
+   trades and you are comfortable with the results.
+2. Fund a Polymarket wallet with a small amount.
+3. In `.env`, set:
+
+   ```bash
+   ENGINE_MODE=live
+   ENGINE_LIVE_BANKROLL=20
+   ENGINE_LIVE_CONFIRM=I-UNDERSTAND-REAL-MONEY
+   POLYMARKET_PRIVATE_KEY=...
+   POLYMARKET_WALLET_ADDRESS=...
+   ```
+
+   The engine refuses to start in live mode if any of these is missing.
+4. Restart (`make docker-up`). Watch the **Live** view of the dashboard.
+5. Stop new orders at any moment with `make halt` (in Docker:
+   `docker compose -f docker/compose.yaml exec app touch .runtime/HALT`);
+   `make resume` allows them again.
+
+Live orders are fill-and-kill with a price limit, so nothing is left resting on
+the book. Keep your private key only in `.env`, which git ignores.
+
+## Markets covered
+
+Every Polymarket.com daily-high market that settles on an airport METAR:
+New York, Chicago, Los Angeles, Miami, Houston, Dallas, Austin, Atlanta,
+Denver, Seattle and San Francisco in the US, plus London, Paris, Madrid,
+Munich, Milan, Amsterdam, Warsaw, Toronto, Tokyo, Seoul, Singapore, Buenos Aires,
+São Paulo, Mexico City and about 20 more. See [docs/STATIONS.md](docs/STATIONS.md).
+
+## Project layout
+
+```text
+src/polyweather/engine/   model, decisions, execution, persistence (the trading engine)
+src/polyweather/domain/   stations, brackets, settlement rules, market catalog
+src/polyweather/data/     Gamma, METAR, IEM and WebSocket clients
+src/polyweather/admin/    dashboard API
+web/admin/                dashboard UI (React)
+scripts/                  engine, recorders, backfills, health checks
+docker/ deploy/           Docker Compose and systemd deployment
+```
+
+## Documentation
+
+| Guide | Contents |
+|---|---|
+| [Commands](docs/COMMANDS.md) | Every `make` target and script |
+| [Deployment](docs/DEPLOYMENT.md) | Docker, systemd, HTTPS, schedules and backups |
+| [Dashboard](docs/ADMIN_STACK.md) | Pages, API and security of the admin console |
+| [Stations](docs/STATIONS.md) | Cities, airports and settlement details |
+| [Releasing](docs/RELEASING.md) | Versioning, release process and upgrades |
+| [Brand](docs/BRAND.md) | Logo, colors and usage |
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+for setup, the commit message format and the checks CI runs; report security
+issues privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE). PolyWeather is provided as is, without warranty. Trading
+prediction markets involves risk of loss, and it may be restricted where you
+live; you are responsible for complying with local law and Polymarket's terms.
