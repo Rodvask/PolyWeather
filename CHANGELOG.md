@@ -6,6 +6,21 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+The first day of paper trading showed where the engine lost money: it bought
+on reports 30–60 minutes old just as faster feeds moved the market. This
+release stops those entries, adds trade notifications, and rebuilds the
+dashboard around risk and reward.
+
+### Upgrade notes
+
+- Migration `0037` adds two columns to `engine_event_state` and applies on
+  start; no data is removed.
+- New optional setting `ENGINE_REPORT_GUARD_MIN` (default 5).
+- `ENGINE_MAX_EVENT_FRACTION` now defaults to 0.10 (was 0.25); set it in
+  `.env` to keep the old limit.
+
 ### Added
 
 - Releases are published by `.github/workflows/release.yml` when a `vX.Y.Z`
@@ -48,6 +63,13 @@ All notable changes to PolyWeather are documented here. The format follows
   cards in a row have equal heights, and the Opportunities table, overview
   row and filter toolbar line up.
 
+### Changed
+
+- The README explains the strategy with a worked example and a flow diagram,
+  shows the dashboard, and covers quick start, configuration and going live.
+- `ENGINE_MAX_EVENT_FRACTION` defaults to 0.10 (was 0.25), so one city and
+  day can use at most 10% of equity while paper results accumulate.
+
 ### Fixed
 
 - Exits no longer sell a position in dust: a partial sell below the exchange
@@ -59,16 +81,6 @@ All notable changes to PolyWeather are documented here. The format follows
   report 30–60 minutes old while the market already reacted to the new one.
 - The Today map no longer shows a city's unused alternate station (Denver's
   KBKF) as "No data".
-
-### Changed
-
-- The README explains the strategy with a worked example and a flow diagram,
-  shows the dashboard, and covers quick start, configuration and going live.
-- `ENGINE_MAX_EVENT_FRACTION` defaults to 0.10 (was 0.25), so one city and
-  day can use at most 10% of equity while paper results accumulate.
-
-### Fixed
-
 - Half-hourly METARs that the IEM archive labels "speci" (the :20/:30
   reports of most non-US stations) now count as routine reports, so the
   station history used by the model is complete. Genuine SPECIs, scattered
@@ -574,7 +586,8 @@ not place live orders.
 - The pre-registered forward test starts on 2026-11-10; its manifest is
   `docs/forward-lock.json`.
 
-[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Rodvask/PolyWeather/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Rodvask/PolyWeather/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.1.1
