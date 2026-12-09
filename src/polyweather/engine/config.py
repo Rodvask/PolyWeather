@@ -39,6 +39,9 @@ class EngineConfig:
     halt_file: Path = Path(DEFAULT_HALT_FILE)
     private_key: str | None = field(default=None, repr=False)
     wallet: str | None = None
+    notify_webhook_url: str | None = field(default=None, repr=False)
+    telegram_bot_token: str | None = field(default=None, repr=False)
+    telegram_chat_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in {"paper", "live"}:
@@ -57,7 +60,9 @@ class EngineConfig:
     def public(self) -> dict[str, Any]:
         """Configuration safe to persist and display (no secrets)."""
         data = asdict(self)
-        data.pop("private_key")
+        for secret in ("private_key", "notify_webhook_url", "telegram_bot_token"):
+            data.pop(secret)
+        data["notifications"] = bool(self.notify_webhook_url or self.telegram_bot_token)
         data["halt_file"] = str(self.halt_file)
         data["stations"] = sorted(self.stations) if self.stations else None
         return data
@@ -88,7 +93,7 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         fee_rate=_float(env, "ENGINE_FEE_RATE", 0.01),
         kelly_fraction=_float(env, "ENGINE_KELLY_FRACTION", 0.25),
         max_order_fraction=_float(env, "ENGINE_MAX_ORDER_FRACTION", 0.10),
-        max_event_fraction=_float(env, "ENGINE_MAX_EVENT_FRACTION", 0.25),
+        max_event_fraction=_float(env, "ENGINE_MAX_EVENT_FRACTION", 0.10),
         max_total_fraction=_float(env, "ENGINE_MAX_TOTAL_FRACTION", 0.90),
         take_profit=_float(env, "ENGINE_TAKE_PROFIT", 0.99),
         exit_margin=_float(env, "ENGINE_EXIT_MARGIN", 0.01),
@@ -109,6 +114,9 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         halt_file=Path(env.get("ENGINE_HALT_FILE", DEFAULT_HALT_FILE)),
         private_key=env.get("POLYMARKET_PRIVATE_KEY") or None,
         wallet=env.get("POLYMARKET_WALLET_ADDRESS") or None,
+        notify_webhook_url=env.get("TRADE_WEBHOOK_URL") or None,
+        telegram_bot_token=env.get("TELEGRAM_BOT_TOKEN") or None,
+        telegram_chat_id=env.get("TELEGRAM_CHAT_ID") or None,
     )
     if config.mode == "live":
         if env.get("ENGINE_LIVE_CONFIRM") != LIVE_CONFIRMATION:

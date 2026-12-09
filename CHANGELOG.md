@@ -14,11 +14,16 @@ All notable changes to PolyWeather are documented here. The format follows
 - CI checks commit subjects and pull request titles against the Conventional
   Commits rules in `CONTRIBUTING.md`; `make hooks` enables the same check and
   a commit template locally. Dependabot commits follow the same format.
+- Trade notifications: every fill, settlement and daily-loss-limit pause is
+  posted to `TRADE_WEBHOOK_URL` (Discord/Slack) and/or Telegram
+  (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) without delaying the cycle.
 
 ### Changed
 
 - The README explains the strategy with a worked example and a flow diagram,
   shows the dashboard, and covers quick start, configuration and going live.
+- `ENGINE_MAX_EVENT_FRACTION` defaults to 0.10 (was 0.25), so one city and
+  day can use at most 10% of equity while paper results accumulate.
 
 ### Fixed
 

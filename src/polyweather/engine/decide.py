@@ -98,7 +98,7 @@ class Policy:
     fee_rate: float = 0.01
     kelly_fraction: float = 0.25
     max_order_fraction: float = 0.10
-    max_event_fraction: float = 0.25
+    max_event_fraction: float = 0.10
     max_total_fraction: float = 0.90
     take_profit: float = 0.99
     exit_margin: float = 0.01

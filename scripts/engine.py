@@ -28,6 +28,7 @@ from polyweather.data.gamma import GammaClient
 from polyweather.data.metar import MetarClient
 from polyweather.engine.config import ConfigError, load_config
 from polyweather.engine.execution import Executor, LiveExecutor, PaperExecutor
+from polyweather.engine.notify import Notifier
 from polyweather.engine.runner import Engine
 from polyweather.storage import default_dsn
 from polyweather.storage.postgres import PostgresStore
@@ -74,7 +75,15 @@ async def run(args: argparse.Namespace) -> int:
                 GammaClient(timeout=30) as gamma,
                 MetarClient(timeout=30) as metar,
             ):
-                engine = Engine(config, pg, executor, http=http, gamma=gamma, metar=metar)
+                notifier = Notifier(
+                    webhook_url=config.notify_webhook_url,
+                    telegram_token=config.telegram_bot_token,
+                    telegram_chat_id=config.telegram_chat_id,
+                )
+                engine = Engine(
+                    config, pg, executor, http=http, gamma=gamma, metar=metar,
+                    notifier=notifier,
+                )
                 while not stop.is_set():
                     started = time.monotonic()
                     try:

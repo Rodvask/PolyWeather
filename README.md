@@ -122,8 +122,9 @@ flowchart LR
    positions once at most 10% of similar days still rose 3 °F / 2 °C or more.
 4. **Trade only with an edge.** It buys when `p ≥ 80%` and the lower bound
    beats the price plus the taker fee by at least 5¢ per share.
-5. **Size and limit risk.** Quarter-Kelly, at most 10% of equity per order, 25%
-   per city and day, 90% in total, and no new entries after losing 15% in a day.
+5. **Size and limit risk.** Quarter-Kelly, at most 10% of equity per order and
+   per city and day, 90% in total, and no new entries after losing 15% in a
+   day. It adds to a position only after a new observation arrives.
 6. **Manage the position.** It sells when the bid is worth more than the model
    says, takes profit at 99¢, and otherwise holds to the official resolution.
 
@@ -168,11 +169,26 @@ value). The settings you are most likely to change:
 | `ENGINE_MIN_EDGE` | `0.05` | Minimum edge per share after fees, against the lower bound |
 | `ENGINE_MAX_OPEN_TAIL` | `0.10` | How anchored the day must be before entering |
 | `ENGINE_KELLY_FRACTION` | `0.25` | Fraction of Kelly used to size orders |
-| `ENGINE_MAX_EVENT_FRACTION` | `0.25` | Maximum share of equity in one city and day |
+| `ENGINE_MAX_EVENT_FRACTION` | `0.10` | Maximum share of equity in one city and day |
 | `ENGINE_DAILY_LOSS_LIMIT` | `0.15` | Pause new entries after this daily loss |
 | `ENGINE_TAKE_PROFIT` | `0.99` | Sell when the bid reaches this price |
 | `ENGINE_STATIONS` | all | Comma-separated ICAO codes to trade, e.g. `KLAX,EGLC` |
 | `POLYWEATHER_DOMAIN` | `localhost` | Domain for the dashboard's HTTPS certificate |
+
+### Trade notifications
+
+Get a message for every buy, sell and settlement. Set either or both in `.env`
+and restart:
+
+- `TRADE_WEBHOOK_URL`: a Discord or Slack incoming-webhook URL.
+- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`: create a bot with
+  [@BotFather](https://t.me/BotFather), send it a message, then read your chat
+  id from `https://api.telegram.org/bot<token>/getUpdates`.
+
+```text
+[PAPER] BUY NO Chengdu 13°C (2026-12-09)
+8.87 @ 0.790 = $7.01 · model 91.2%
+```
 
 ## Going live
 

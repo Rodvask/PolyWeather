@@ -32,6 +32,8 @@ from polyweather.engine.model import (
     build_traces,
     estimate_rise,
 )
+from polyweather.engine.notify import Fill as FillNotice
+from polyweather.engine.notify import Notifier, format_fill, format_settlement
 from polyweather.engine.store import EngineStore, PositionRow
 from polyweather.storage.postgres import PostgresStore
 
@@ -88,6 +90,7 @@ class Engine:
         gamma: GammaClient,
         metar: MetarClient,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        notifier: Notifier | None = None,
     ) -> None:
         self.config = config
         self.pg = pg
@@ -97,6 +100,8 @@ class Engine:
         self.gamma = gamma
         self.metar = metar
         self.clock = clock
+        self.notifier = notifier
+        self._loss_limit_notified: date | None = None
         self.bankroll = self.store.ensure_account(config.mode, config.bankroll)
         pg.commit()
         self._ladders: list[Ladder] = []
@@ -333,6 +338,12 @@ class Engine:
         allow_entries = day_open is None or equity >= day_open * (1 - self.config.daily_loss_limit)
         if not allow_entries:
             report.errors.append("daily loss limit reached: entries paused")
+            if self._loss_limit_notified != now.date():
+                self._loss_limit_notified = now.date()
+                self._notify(
+                    f"[{mode.upper()}] Daily loss limit reached: equity {equity:.2f} vs "
+                    f"{day_open:.2f} at UTC midnight. New entries paused until tomorrow."
+                )
         blocked = self.store.recent_sells(
             mode, now - timedelta(minutes=self.config.rebuy_cooldown_min)
         )
@@ -491,7 +502,27 @@ class Engine:
             self.config.mode, action.action, ladder.slug, f"{contract.label} {contract.side}",
             result.filled_shares, result.avg_price, action.reason,
         )
+        self._notify(
+            format_fill(
+                FillNotice(
+                    mode=self.config.mode,
+                    action=action.action,
+                    side=contract.side,
+                    city=ladder.station.city,
+                    bracket=contract.label,
+                    target_date=ladder.target_date.isoformat(),
+                    shares=result.filled_shares,
+                    price=result.avg_price,
+                    prob=contract.p,
+                    reason=action.reason,
+                )
+            )
+        )
         return cash_delta
+
+    def _notify(self, text: str) -> None:
+        if self.notifier is not None:
+            self.notifier.send(text)
 
     # --------------------------------------------------- marking and settling
     def _mark(self, positions: dict[str, PositionRow], books: dict[str, Book], now: datetime):
@@ -538,6 +569,17 @@ class Engine:
             )
             positions[token] = settled
             self.store.upsert_position(settled)
+            self._notify(
+                format_settlement(
+                    self.config.mode,
+                    row.side,
+                    row.city,
+                    row.bracket_label,
+                    row.target_date.isoformat(),
+                    bool(won),
+                    settled.realized_pnl - row.realized_pnl,
+                )
+            )
         self.pg.commit()
 
     def _write_state(self, view: EventView, books: dict[str, Book], now: datetime) -> None:
