@@ -33,6 +33,7 @@ ROUTINE_TYPES = frozenset({"METAR", "ROUTINE"})
 MIN_DAY_REPORTS = 20
 LAST_REPORT_MINUTE = 22 * 60
 MIN_SCHEDULE_REPEATS = 6
+DEFAULT_CADENCE = 30
 # A day is "anchored" when the high is unlikely to climb this much further;
 # before that the outcome depends on today's weather, which the model ignores.
 OPEN_RISE = {Unit.F: 3, Unit.C: 2}
@@ -64,6 +65,18 @@ class DayTrace:
         if not seen:
             return None
         return max(seen), seen[-1]
+
+    def cadence(self) -> int:
+        """Typical minutes between the day's recent routine reports.
+
+        The median of the last few gaps, so one missing report does not double
+        it; with a single report the shortest common schedule (30) is assumed.
+        """
+        tail = self.minutes[-7:]
+        gaps = sorted(later - earlier for earlier, later in zip(tail, tail[1:], strict=False))
+        if not gaps:
+            return DEFAULT_CADENCE
+        return gaps[(len(gaps) - 1) // 2]
 
 
 def settlement_unit_value(row: ObservationRow, unit: Unit, *, routine: bool) -> int | None:

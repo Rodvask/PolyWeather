@@ -34,6 +34,15 @@ All notable changes to PolyWeather are documented here. The format follows
   self-hosted Inter and JetBrains Mono fonts, a mobile layout with a bottom
   tab bar, and automatic refresh every 30 s with an "updated X ago" indicator.
 
+### Fixed
+
+- The engine no longer enters a position from shortly before the next routine
+  METAR is due until that report arrives (`ENGINE_REPORT_GUARD_MIN`, default
+  5 minutes). Most losing paper trades were bought in that window, on a
+  report 30–60 minutes old while the market already reacted to the new one.
+- The Today map no longer shows a city's unused alternate station (Denver's
+  KBKF) as "No data".
+
 ### Changed
 
 - The README explains the strategy with a worked example and a flow diagram,

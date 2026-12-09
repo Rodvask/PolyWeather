@@ -47,7 +47,8 @@ function steps(cfg: EffectiveConfig): Step[] {
       copy: (
         <>
           Read the station's METARs for the local day. The latest report must be at most{" "}
-          <b>{minutes(cfg.max_obs_age_min ?? 0)}</b> old, otherwise the event is skipped as stale.
+          <b>{minutes(cfg.max_obs_age_min ?? 0)}</b> old, otherwise the event is skipped as stale. No entries from{" "}
+          <b>{minutes(cfg.report_guard_min ?? 0)}</b> before the next report is due until it arrives.
         </>
       ),
     },
@@ -190,6 +191,7 @@ function rules(cfg: EffectiveConfig, defaults: EffectiveConfig): Rules {
     ],
     data: [
       rule("Observation age", "max_obs_age_min", cfg.max_obs_age_min ?? 0, defaults.max_obs_age_min ?? 0, minutes, <>Older latest METAR: the event is marked stale and not priced.</>),
+      rule("Report guard", "report_guard_min", cfg.report_guard_min ?? 0, defaults.report_guard_min ?? 0, minutes, <>No entries from this long before the next routine report is due until it is published: faster feeds already show it to the market.</>),
       rule("Analog window", "window_days", cfg.window_days ?? 0, defaults.window_days ?? 0, (value) => `±${value} days`, <>Past days count as analogs when within this many calendar days of the target date, in any year.</>),
       rule("Minimum analogs", "min_analogs", cfg.min_analogs ?? 0, defaults.min_analogs ?? 0, (value) => `${value} days`, <>Fewer complete analog days: the event is not priced at all.</>),
       rule("Cycle interval", "interval_s", cfg.interval_s ?? 0, defaults.interval_s ?? 0, (value) => `${num(value)} s`, <>Time between engine cycles; each cycle prices every event, then trades.</>),

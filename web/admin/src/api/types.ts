@@ -427,6 +427,7 @@ export interface EngineConfigView {
   min_analogs?: number;
   max_open_tail?: number;
   max_obs_age_min?: number;
+  report_guard_min?: number;
   daily_loss_limit?: number;
   rebuy_cooldown_min?: number;
   notifications?: boolean;

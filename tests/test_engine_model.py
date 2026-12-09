@@ -150,3 +150,19 @@ def test_trace_requires_late_reports_to_count_as_complete() -> None:
         day=date(2026, 1, 1), minutes=tuple(range(0, 20 * 60, 30)), values=tuple([1] * 40)
     )
     assert not early.complete
+
+
+@pytest.mark.parametrize(
+    ("minutes", "expected"),
+    [
+        # Half-hourly at :20/:50 (EGLC, LTFM).
+        ((620, 650, 680, 710, 740, 770), 30),
+        # Hourly with one missing report: the gap of 120 does not win.
+        ((413, 473, 533, 653, 713, 773, 833), 60),
+        # One report so far: assume the shorter schedule.
+        ((413,), 30),
+    ],
+)
+def test_cadence_follows_recent_schedule(minutes: tuple[int, ...], expected: int) -> None:
+    trace = DayTrace(day=date(2026, 12, 9), minutes=minutes, values=(10,) * len(minutes))
+    assert trace.cadence() == expected

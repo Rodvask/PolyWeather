@@ -59,6 +59,9 @@ class EventView:
     max_so_far: int | None = None
     latest: int | None = None
     last_obs_at: datetime | None = None
+    # When the next routine report is due; until it is published the market
+    # may already know it, so no entries close to or after this time.
+    next_report_at: datetime | None = None
     analog_days: int = 0
     open_tail: float | None = None
     estimate: RiseEstimate | None = None
@@ -205,6 +208,7 @@ class Engine:
             if age > self.config.max_obs_age_min:
                 view.status = "stale_obs"
                 return view
+            view.next_report_at = view.last_obs_at + timedelta(minutes=trace.cadence())
         estimate = estimate_rise(
             self._history_traces(ladder),
             target=ladder.target_date,
@@ -382,6 +386,12 @@ class Engine:
             fresh = last_buy is None or (
                 view.last_obs_at is not None and view.last_obs_at > last_buy
             )
+            # The next routine report is observed (and seen by faster feeds)
+            # minutes before it reaches us: entering then buys against news
+            # the market already has.
+            awaiting_report = view.next_report_at is not None and now >= (
+                view.next_report_at - timedelta(minutes=self.config.report_guard_min)
+            )
             budget = Budget(
                 equity=equity,
                 cash=cash,
@@ -391,6 +401,7 @@ class Engine:
                 # exits are always allowed.
                 allow_entries=allow_entries
                 and fresh
+                and not awaiting_report
                 and view.open_tail is not None
                 and view.open_tail <= self.config.max_open_tail,
             )
