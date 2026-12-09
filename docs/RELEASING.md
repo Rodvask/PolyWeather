@@ -110,7 +110,7 @@ git switch main && git cherry-pick hotfix/vX.Y.Z+1
 
 ## Repository settings
 
-`main` is protected: CI jobs `test`, `frontend` and `docker` must pass, force
+`main` is protected: CI jobs `commits`, `test`, `frontend` and `docker` must pass, force
 pushes and deletion are blocked, and history must be linear. Pull requests are
 squash-merged only. Secret scanning with push protection, Dependabot security
 updates and private vulnerability reporting are enabled.
