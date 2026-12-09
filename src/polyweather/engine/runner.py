@@ -103,6 +103,7 @@ class Engine:
         self.notifier = notifier
         self._loss_limit_notified: date | None = None
         self.bankroll = self.store.ensure_account(config.mode, config.bankroll)
+        self.store.drop_unfinished_cycles(config.mode)
         pg.commit()
         self._ladders: list[Ladder] = []
         self._catalog_at: datetime | None = None

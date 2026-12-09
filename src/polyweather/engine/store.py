@@ -138,10 +138,22 @@ class EngineStore:
     def equity_at(self, mode: str, at: datetime) -> float | None:
         row = self.conn.execute(
             "SELECT equity FROM engine_cycles WHERE mode = %s AND started_at <= %s "
-            "ORDER BY started_at DESC LIMIT 1",
+            "AND finished_at > started_at ORDER BY started_at DESC LIMIT 1",
             (mode, at),
         ).fetchone()
         return float(row[0]) if row else None
+
+    def drop_unfinished_cycles(self, mode: str) -> int:
+        """Remove placeholder rows left by cycles that crashed before finishing.
+
+        A cycle row is inserted with zero balances when the cycle starts so
+        orders can reference it; ``finish_cycle`` fills it in.
+        """
+        cursor = self.conn.execute(
+            "DELETE FROM engine_cycles WHERE mode = %s AND finished_at = started_at",
+            (mode,),
+        )
+        return cursor.rowcount
 
     def realized_for(self, mode: str, token_id: str) -> float:
         row = self.conn.execute(

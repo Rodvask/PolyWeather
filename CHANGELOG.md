@@ -34,6 +34,9 @@ All notable changes to PolyWeather are documented here. The format follows
 - The engine adds to a position only after a new observation arrives;
   previously it could buy the same contract every cycle on unchanged
   information up to the event cap.
+- The dashboard could briefly show $0.00 equity and a −100% drawdown: it read
+  the placeholder row of the cycle in progress. Unfinished cycles are now
+  ignored, and placeholders left by a crashed cycle are removed.
 
 ## [0.3.0] - 2026-12-09
 

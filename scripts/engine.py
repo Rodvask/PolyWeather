@@ -96,6 +96,8 @@ async def run(args: argparse.Namespace) -> int:
                         # One bad cycle must not stop position management.
                         LOG.exception("engine cycle failed")
                         pg.conn.rollback()
+                        engine.store.drop_unfinished_cycles(config.mode)
+                        pg.commit()
                     if args.once:
                         break
                     remaining = config.interval_s - (time.monotonic() - started)
