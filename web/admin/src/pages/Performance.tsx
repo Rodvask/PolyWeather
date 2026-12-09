@@ -11,26 +11,26 @@ function GroupTable({ title, rows, label }: { title: string; rows: (GroupStats &
   return (
     <Card title={title} flush>
       <div className="table-wrap">
-        <table className="data">
+        <table className="data compact">
           <thead>
             <tr>
               <th>{label}</th>
               <th className="num">Trades</th>
-              <th className="num">G/P</th>
-              <th className="num">Acierto</th>
-              <th className="num">Invertido</th>
-              <th className="num">Realizado</th>
+              <th className="num">W/L</th>
+              <th className="num">Win rate</th>
+              <th className="num">Invested</th>
+              <th className="num">Realized</th>
               <th className="num">ROI</th>
-              <th className="num">ROI medio</th>
-              <th className="num">Abiertas</th>
-              <th className="num">No realizado</th>
+              <th className="num">Avg ROI</th>
+              <th className="num">Open</th>
+              <th className="num">Unrealized</th>
             </tr>
           </thead>
           <tbody>
             {rows.length ? (
               rows.map((row) => (
                 <tr key={row.name}>
-                  <td className="strong">{label === "Lado" ? <SideTag side={row.name} /> : row.name}</td>
+                  <td className="strong">{label === "Side" ? <SideTag side={row.name} /> : row.name}</td>
                   <td className="num">{row.trades}</td>
                   <td className="num muted">
                     {row.wins}/{row.losses}
@@ -53,7 +53,7 @@ function GroupTable({ title, rows, label }: { title: string; rows: (GroupStats &
                 </tr>
               ))
             ) : (
-              <EmptyRow colSpan={10} title="Sin operaciones" />
+              <EmptyRow colSpan={10} title="No trades" />
             )}
           </tbody>
         </table>
@@ -84,7 +84,7 @@ export function PerformancePage() {
               key: row.day,
               label: day(row.day),
               value: row.pnl,
-              detail: `realizado ${signedMoney(row.realized_pnl)} · ${row.trades} cierres`,
+              detail: `realized ${signedMoney(row.realized_pnl)} · ${row.trades} closes`,
             },
           ],
     );
@@ -103,45 +103,45 @@ export function PerformancePage() {
 
   return (
     <>
-      <PageHead title="Rendimiento" sub="Equity, drawdown y P&L por día, ciudad y lado. Un trade es una posición cerrada o liquidada." />
+      <PageHead title="Performance" sub="Equity, drawdown and P&L by day, city and side. A trade is a closed or settled position." />
       <KpiStrip>
         <Kpi
-          label="Equity (último ciclo)"
+          label="Equity (last cycle)"
           value={money(totals.equity)}
           sub={<Pnl value={totals.total_return} kind="pct" />}
         />
-        <Kpi label="Realizado" value={signedMoney(totals.realized_pnl)} tone={pnlClass(totals.realized_pnl)} sub={`comisiones ${money(totals.fees)}`} />
-        <Kpi label="Trades" value={num(totals.trades)} sub={`${totals.wins} ganados · ${totals.losses} perdidos`} />
-        <Kpi label="Acierto" value={pct(totals.win_rate)} sub={`profit factor ${totals.profit_factor === null ? "—" : totals.profit_factor.toFixed(2)}`} />
-        <Kpi label="ROI medio / trade" value={signedPct(totals.avg_roi)} tone={pnlClass(totals.avg_roi)} sub={`ROI agregado ${signedPct(totals.roi)}`} />
+        <Kpi label="Realized" value={signedMoney(totals.realized_pnl)} tone={pnlClass(totals.realized_pnl)} sub={`fees ${money(totals.fees)}`} />
+        <Kpi label="Trades" value={num(totals.trades)} sub={`${totals.wins} won · ${totals.losses} lost`} />
+        <Kpi label="Win rate" value={pct(totals.win_rate)} sub={`profit factor ${totals.profit_factor === null ? "—" : totals.profit_factor.toFixed(2)}`} />
+        <Kpi label="Avg ROI / trade" value={signedPct(totals.avg_roi)} tone={pnlClass(totals.avg_roi)} sub={`aggregate ROI ${signedPct(totals.roi)}`} />
         <Kpi
-          label="Mejor / peor"
+          label="Best / worst"
           value={
             <span className="split-value">
               <Pnl value={totals.best} /> <Pnl value={totals.worst} />
             </span>
           }
-          sub={`duración media ${duration(totals.avg_hold_s)}`}
+          sub={`avg hold ${duration(totals.avg_hold_s)}`}
         />
         <Kpi
-          label="Drawdown máx."
+          label="Max drawdown"
           value={signedPct(totals.max_drawdown_pct)}
           tone={totals.max_drawdown ? "down" : ""}
           sub={signedMoney(totals.max_drawdown)}
         />
-        <Kpi label="Abiertas" value={totals.open} sub={<>no realizado <Pnl value={totals.unrealized_pnl} /></>} />
+        <Kpi label="Open" value={totals.open} sub={<>unrealized <Pnl value={totals.unrealized_pnl} /></>} />
       </KpiStrip>
 
       <div className="grid grid-2-1">
-        <Card title="Equity" sub="Cierre de ciclo, submuestreado" flush>
+        <Card title="Equity" sub="End of each cycle, downsampled" flush>
           <LineChart
-            label="Curva de equity"
+            label="Equity curve"
             series={charts.equity}
             height={220}
             yFormat={(value) => money(value)}
             xFormat={charts.xFormat}
             reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-            empty="Sin ciclos registrados en este modo."
+            empty="No cycles recorded in this mode."
           />
           <LineChart
             label="Drawdown"
@@ -150,26 +150,26 @@ export function PerformancePage() {
             includeZero
             yFormat={(value) => pct(value, 0)}
             xFormat={charts.xFormat}
-            empty="Sin drawdown que mostrar."
+            empty="No drawdown to show."
           />
         </Card>
-        <Card title="P&L diario" sub="Variación de equity por día UTC" flush>
-          <BarChart label="P&L diario" bars={charts.bars} height={330} yFormat={(value) => signedMoney(value)} empty="Sin días completos todavía." />
+        <Card title="Daily P&L" sub="Equity change per UTC day" flush>
+          <BarChart label="Daily P&L" bars={charts.bars} height={330} yFormat={(value) => signedMoney(value)} empty="No complete days yet." />
         </Card>
       </div>
 
       <div className="grid grid-2 section-gap">
-        <GroupTable title="Por lado" label="Lado" rows={bySide.map((row) => ({ ...row, name: row.side }))} />
-        <Card title="Por día" flush>
+        <GroupTable title="By side" label="Side" rows={bySide.map((row) => ({ ...row, name: row.side }))} />
+        <Card title="By day" flush>
           <div className="table-wrap table-scroll short">
             <table className="data">
               <thead>
                 <tr>
-                  <th>Día</th>
+                  <th>Day</th>
                   <th className="num">Equity</th>
                   <th className="num">P&amp;L</th>
-                  <th className="num">Realizado</th>
-                  <th className="num">Cierres</th>
+                  <th className="num">Realized</th>
+                  <th className="num">Closes</th>
                 </tr>
               </thead>
               <tbody>
@@ -188,7 +188,7 @@ export function PerformancePage() {
                     </tr>
                   ))
                 ) : (
-                  <EmptyRow colSpan={5} title="Sin días registrados" />
+                  <EmptyRow colSpan={5} title="No days recorded" />
                 )}
               </tbody>
             </table>
@@ -197,7 +197,7 @@ export function PerformancePage() {
       </div>
 
       <div className="section-gap">
-        <GroupTable title="Por ciudad" label="Ciudad" rows={byCity.map((row) => ({ ...row, name: row.city }))} />
+        <GroupTable title="By city" label="City" rows={byCity.map((row) => ({ ...row, name: row.city }))} />
       </div>
     </>
   );

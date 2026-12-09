@@ -83,7 +83,7 @@ export function LineChart({
   reference,
   includeZero = false,
   label,
-  empty = "Sin datos todavía",
+  empty = "No data yet",
 }: {
   series: Series[];
   height?: number;
@@ -260,7 +260,7 @@ export function BarChart({
   height = 200,
   yFormat,
   label,
-  empty = "Sin datos todavía",
+  empty = "No data yet",
 }: {
   bars: Bar[];
   height?: number;

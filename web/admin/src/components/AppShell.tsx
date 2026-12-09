@@ -7,11 +7,11 @@ import { LoadingPage, Segmented } from "@/components/ui";
 import { modeSearch, useMode, useSetMode } from "@/lib/mode";
 
 export const NAV = [
-  { href: "/", label: "Hoy", id: "today" },
-  { href: "/posiciones", label: "Posiciones", id: "positions" },
-  { href: "/operaciones", label: "Operaciones", id: "orders" },
-  { href: "/rendimiento", label: "Rendimiento", id: "performance" },
-  { href: "/sistema", label: "Sistema", id: "system" },
+  { href: "/", label: "Today", id: "today" },
+  { href: "/positions", label: "Positions", id: "positions" },
+  { href: "/orders", label: "Orders", id: "orders" },
+  { href: "/performance", label: "Performance", id: "performance" },
+  { href: "/system", label: "System", id: "system" },
 ] as const;
 
 const ICONS: Record<(typeof NAV)[number]["id"], string> = {
@@ -103,14 +103,14 @@ export function AppShell() {
       <div className="login-shell single">
         <div className="login-panel">
           <div className="login-card">
-            <h2>Panel no disponible</h2>
-            <p className="muted">El proceso del panel no respondió a tiempo.</p>
+            <h2>Dashboard unavailable</h2>
+            <p className="muted">The dashboard process did not respond in time.</p>
             <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
               <button className="button primary" type="button" onClick={() => void me.refetch()}>
-                Reintentar
+                Retry
               </button>
               <a className="button" href="/login">
-                Iniciar sesión
+                Sign in
               </a>
             </div>
           </div>
@@ -125,19 +125,19 @@ export function AppShell() {
 
   const title =
     NAV.find((item) => (item.href === "/" ? location.pathname === "/" : location.pathname.startsWith(item.href)))
-      ?.label ?? "Hoy";
+      ?.label ?? "Today";
   const search = modeSearch(mode);
 
   return (
     <>
       <div className="nav-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
       <div className={`app-shell mode-${mode}`}>
-        <aside className="sidebar" aria-label="Navegación principal">
+        <aside className="sidebar" aria-label="Main navigation">
           <NavLink className="brand" to={{ pathname: "/", search }}>
             <span className="brand-mark">PW</span>
             <span>
               <strong>PolyWeather</strong>
-              <small>Motor de trading</small>
+              <small>Trading engine</small>
             </span>
           </NavLink>
           <nav className="nav-section">
@@ -156,10 +156,10 @@ export function AppShell() {
           <div className="sidebar-footer">
             <div className={`mode-line ${mode}`}>
               <span className="mode-dot" aria-hidden="true" />
-              {mode === "live" ? "Live · dinero real" : "Paper · simulado"}
+              {mode === "live" ? "Live · real money" : "Paper · simulated"}
             </div>
             <div>
-              v{meta.data?.version ?? "—"} · solo lectura
+              v{meta.data?.version ?? "—"} · read-only
             </div>
           </div>
         </aside>
@@ -171,7 +171,7 @@ export function AppShell() {
                 className="icon-button menu-button"
                 type="button"
                 onClick={() => setMenuOpen((open) => !open)}
-                aria-label="Abrir navegación"
+                aria-label="Open navigation"
                 aria-expanded={menuOpen}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -180,7 +180,7 @@ export function AppShell() {
               </button>
               <strong>{title}</strong>
               {mode === "live" ? (
-                <span className="live-badge" title="Datos de la cuenta real">
+                <span className="live-badge" title="Real-money account data">
                   LIVE
                 </span>
               ) : (
@@ -188,14 +188,14 @@ export function AppShell() {
               )}
             </div>
             <div className="topbar-actions">
-              <Segmented label="Modo de trading" options={MODE_OPTIONS} value={mode} onChange={setMode} />
+              <Segmented label="Trading mode" options={MODE_OPTIONS} value={mode} onChange={setMode} />
               <button
                 className="icon-button"
                 type="button"
                 onClick={() => queryClient.invalidateQueries()}
                 disabled={isFetching > 0}
-                aria-label="Actualizar datos"
-                title="Actualizar datos"
+                aria-label="Refresh data"
+                title="Refresh data"
               >
                 <svg
                   className={isFetching > 0 ? "spin" : ""}
@@ -218,7 +218,7 @@ export function AppShell() {
                 onClick={() => logout.mutate()}
                 disabled={logout.isPending}
               >
-                Salir
+                Sign out
               </button>
             </div>
           </header>

@@ -21,6 +21,7 @@ import {
 import {
   ago,
   cents,
+  centsValue,
   day,
   duration,
   money,
@@ -39,11 +40,11 @@ function SummaryStrip({ summary }: { summary: Summary }) {
   const { kpis, last_cycle: cycle } = summary;
   const cycleTone = !cycle ? "warn" : cycle.halted ? "alert" : (cycle.age_s ?? 0) > STALE_CYCLE_S ? "warn" : "";
   const cycleSub = !cycle
-    ? "sin ciclos registrados"
+    ? "no cycles recorded"
     : cycle.halted
-      ? "DETENIDO"
+      ? "HALTED"
       : cycle.errors.length
-        ? `${cycle.errors.length} error${cycle.errors.length === 1 ? "" : "es"} · #${cycle.cycle_id}`
+        ? `${cycle.errors.length} error${cycle.errors.length === 1 ? "" : "s"} · #${cycle.cycle_id}`
         : `#${cycle.cycle_id} · ${duration(cycle.duration_s)}`;
   return (
     <KpiStrip>
@@ -52,7 +53,7 @@ function SummaryStrip({ summary }: { summary: Summary }) {
         value={money(kpis.equity)}
         sub={
           kpis.total_pnl === null ? (
-            "sin cuenta registrada"
+            "no account recorded"
           ) : (
             <>
               <Pnl value={kpis.total_pnl} /> <Pnl value={kpis.total_return} kind="pct" />
@@ -60,40 +61,46 @@ function SummaryStrip({ summary }: { summary: Summary }) {
           )
         }
       />
-      <Kpi label="Caja" value={money(kpis.cash)} sub={`bankroll ${money(kpis.bankroll)}`} />
+      <Kpi label="Cash" value={money(kpis.cash)} sub={`bankroll ${money(kpis.bankroll)}`} />
       <Kpi
-        label="Exposición"
+        label="Exposure"
         value={money(kpis.exposure)}
-        sub={kpis.equity ? `${pct(kpis.exposure / kpis.equity)} del equity` : undefined}
+        sub={kpis.equity ? `${pct(kpis.exposure / kpis.equity)} of equity` : undefined}
       />
       <Kpi
-        label="P&L no realizado"
+        label="Unrealized P&L"
         value={signedMoney(kpis.unrealized_pnl)}
         tone={pnlClass(kpis.unrealized_pnl)}
-        sub={kpis.unmarked_positions ? `${kpis.unmarked_positions} sin marca (a coste)` : `marca ${money(kpis.mark_value)}`}
+        sub={kpis.unmarked_positions ? `${kpis.unmarked_positions} unmarked (at cost)` : `mark ${money(kpis.mark_value)}`}
       />
       <Kpi
-        label="P&L hoy (UTC)"
+        label="P&L today (UTC)"
         value={signedMoney(kpis.pnl_today)}
         tone={pnlClass(kpis.pnl_today)}
         sub={
           <>
-            realizado <Pnl value={kpis.realized_today} />
+            realized <Pnl value={kpis.realized_today} />
           </>
         }
       />
+      <Kpi label="Total realized" value={signedMoney(kpis.realized_pnl)} tone={pnlClass(kpis.realized_pnl)} />
       <Kpi
-        label="Realizado total"
-        value={signedMoney(kpis.realized_pnl)}
-        tone={pnlClass(kpis.realized_pnl)}
-      />
-      <Kpi
-        label="Posiciones abiertas"
+        label="Open positions"
         value={kpis.open_positions}
-        sub={`${kpis.orders_today} órdenes hoy · ${kpis.fills_today} ejecutadas`}
+        sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills today`}
       />
-      <Kpi label="Último ciclo" value={cycle ? ago(cycle.age_s) : "—"} tone={cycleTone} sub={cycleSub} />
+      <Kpi label="Last cycle" value={cycle ? ago(cycle.age_s) : "—"} tone={cycleTone} sub={cycleSub} />
     </KpiStrip>
+  );
+}
+
+function Quote({ bid, ask }: { bid: number | null; ask: number | null }) {
+  return (
+    <>
+      <span className="bid">{centsValue(bid)}</span>
+      <span className="sep">/</span>
+      <span className="ask">{centsValue(ask)}</span>
+    </>
   );
 }
 
@@ -107,15 +114,16 @@ function BracketRow({ bracket }: { bracket: Bracket }) {
     .filter(Boolean)
     .join(" ");
   const p = bracket.p ?? 0;
+  const resolved = bracket.resolved_yes !== null && bracket.resolved_yes !== undefined;
   return (
     <tr className={classes}>
-      <td className="ladder-label">
-        {bracket.label}
-        {bracket.resolved_yes !== null && bracket.resolved_yes !== undefined ? (
-          <span className={`resolved ${bracket.resolved_yes ? "yes" : "no"}`} title="Resultado resuelto">
-            {bracket.resolved_yes ? "SÍ" : "NO"}
+      <td className="ladder-label" title={bracket.label}>
+        {resolved ? (
+          <span className={`resolved ${bracket.resolved_yes ? "yes" : "no"}`} title="Resolved outcome">
+            {bracket.resolved_yes ? "YES" : "NO"}
           </span>
         ) : null}
+        {bracket.label}
       </td>
       <td className="num prob-cell">
         <span className="prob-bar" style={{ width: `${Math.min(100, Math.max(0, p * 100))}%` }} />
@@ -123,24 +131,27 @@ function BracketRow({ bracket }: { bracket: Bracket }) {
       </td>
       <td className="num muted">{prob(bracket.p_lcb)}</td>
       <td className="num quote">
-        <span className="bid">{cents(bracket.yes_bid)}</span>
-        <span className="sep">/</span>
-        <span className="ask">{cents(bracket.yes_ask)}</span>
+        <Quote bid={bracket.yes_bid} ask={bracket.yes_ask} />
       </td>
       <td className="num quote">
-        <span className="bid">{cents(bracket.no_bid)}</span>
-        <span className="sep">/</span>
-        <span className="ask">{cents(bracket.no_ask)}</span>
+        <Quote bid={bracket.no_bid} ask={bracket.no_ask} />
       </td>
       <td className="num position-cell">
-        {bracket.positions.map((position) => (
-          <div key={position.side} title={`P&L no realizado ${signedMoney(position.unrealized_pnl)}`}>
-            <SideTag side={position.side} /> {shares(position.shares)} @ {cents(position.avg_cost)}
-            {position.unrealized_pnl !== null ? (
-              <span className={`pnl ${pnlClass(position.unrealized_pnl)}`}> {signedMoney(position.unrealized_pnl)}</span>
-            ) : null}
-          </div>
-        ))}
+        {bracket.positions.length ? (
+          bracket.positions.map((position) => (
+            <div
+              key={position.side}
+              title={`${position.side} ${shares(position.shares)} sh @ ${cents(position.avg_cost)} · unrealized ${signedMoney(position.unrealized_pnl)}`}
+            >
+              <SideTag side={position.side} /> {shares(position.shares)}
+              {position.unrealized_pnl !== null ? (
+                <span className={`pnl ${pnlClass(position.unrealized_pnl)}`}> {signedMoney(position.unrealized_pnl)}</span>
+              ) : null}
+            </div>
+          ))
+        ) : (
+          <span className="muted">—</span>
+        )}
       </td>
     </tr>
   );
@@ -149,66 +160,83 @@ function BracketRow({ bracket }: { bracket: Bracket }) {
 function OpenTailPill({ event, threshold }: { event: EngineEvent; threshold: number }) {
   if (event.open_tail === null) {
     return (
-      <Pill tone="neutral" title="Sin análogos suficientes para medir la cola">
-        Cola —
+      <Pill tone="neutral" title="Not enough analog days to measure the open tail">
+        Tail —
       </Pill>
     );
   }
-  const title = `${pct(event.open_tail)} de los días análogos aún subieron ≥3 °F / ≥2 °C desde esta hora; el motor abre posiciones con ≤ ${pct(threshold)}`;
+  const title =
+    `Open tail: ${pct(event.open_tail)} of analog days still rose ≥3 °F / ≥2 °C after this local time. ` +
+    `The engine only opens positions when the open tail is ≤ ${pct(threshold)} (anchored day).`;
   return event.anchored ? (
     <Pill tone="ok" title={title}>
-      Día anclado {pct(event.open_tail, 0)}
+      Anchored {pct(event.open_tail, 0)}
     </Pill>
   ) : (
     <Pill tone="warning" title={title}>
-      Abierto {pct(event.open_tail, 0)}
+      Open {pct(event.open_tail, 0)}
     </Pill>
   );
 }
 
-function EventBlock({ event, threshold }: { event: EngineEvent; threshold: number }) {
+function EventCard({ event, threshold }: { event: EngineEvent; threshold: number }) {
   const obsTone = event.obs_age_s === null ? "critical" : event.obs_age_s > 3 * 3600 ? "warning" : "neutral";
   return (
-    <div className={`ladder-event status-${event.status}`}>
-      <div className="ladder-event-head">
-        <div className="ladder-when">
-          <strong>{day(event.target_date)}</strong>
-          <span className="mono">{event.local_time} local</span>
+    <article className={`ladder-card status-${event.status} ${event.positions ? "has-position" : ""}`}>
+      <header className="ladder-head">
+        <div className="ladder-title">
+          <span className="ladder-city">{event.city}</span>
+          <span className="mono muted">{event.icao}</span>
+          <span className="ladder-date">{day(event.target_date)}</span>
+          <span className="mono muted">{event.local_time} local</span>
         </div>
         <div className="ladder-pills">
+          {event.positions ? <Pill tone="info">{event.positions} pos</Pill> : null}
           {event.status === "closed" ? null : <OpenTailPill event={event} threshold={threshold} />}
           <EventStatusPill status={event.status} />
         </div>
-      </div>
+      </header>
       <div className="ladder-facts">
         <span>
-          Máx <strong className="mono">{temp(event.max_so_far, event.unit)}</strong>
+          High <strong className="mono">{temp(event.max_so_far, event.unit)}</strong>
         </span>
         <span>
-          Actual <strong className="mono">{temp(event.current_temp, event.unit)}</strong>
+          Now <strong className="mono">{temp(event.current_temp, event.unit)}</strong>
         </span>
         <span className={obsTone === "neutral" ? "" : `${obsTone}-text`}>
           Obs <span className="mono">{ago(event.obs_age_s)}</span>
         </span>
         <span>
-          Análogos <span className="mono">{event.analog_days}</span>
+          Analogs <span className="mono">{event.analog_days}</span>
         </span>
         {event.exposure > 0 ? (
           <span>
-            Expo <strong className="mono">{money(event.exposure)}</strong>
+            Exposure <strong className="mono">{money(event.exposure)}</strong>
           </span>
         ) : null}
       </div>
       {event.brackets.length ? (
         <table className="ladder">
+          <colgroup>
+            <col />
+            <col className="col-p" />
+            <col className="col-lcb" />
+            <col className="col-quote" />
+            <col className="col-quote" />
+            <col className="col-position" />
+          </colgroup>
           <thead>
             <tr>
-              <th>Rango</th>
+              <th>Bracket</th>
               <th className="num">p %</th>
               <th className="num">lcb</th>
-              <th className="num">YES b/a</th>
-              <th className="num">NO b/a</th>
-              <th className="num">Posición</th>
+              <th className="num" title="YES best bid / best ask, in cents">
+                YES b/a
+              </th>
+              <th className="num" title="NO best bid / best ask, in cents">
+                NO b/a
+              </th>
+              <th className="num">Position</th>
             </tr>
           </thead>
           <tbody>
@@ -218,27 +246,20 @@ function EventBlock({ event, threshold }: { event: EngineEvent; threshold: numbe
           </tbody>
         </table>
       ) : (
-        <Empty title="Sin brackets" />
+        <Empty title="No brackets" />
       )}
-    </div>
+    </article>
   );
 }
 
-function CityCard({ city, events, threshold }: { city: string; events: EngineEvent[]; threshold: number }) {
-  const held = events.reduce((total, event) => total + event.positions, 0);
+/** Nothing to act on: no position and no live quote on any bracket (no obs yet, not started, or finished). */
+function isInactive(event: EngineEvent): boolean {
   return (
-    <article className={`ladder-card ${held ? "has-position" : ""}`}>
-      <header className="ladder-head">
-        <div>
-          <span className="ladder-city">{city}</span>
-          <span className="mono muted ladder-icao">{events[0].icao}</span>
-        </div>
-        {held ? <Pill tone="info">{held} pos.</Pill> : null}
-      </header>
-      {events.map((event) => (
-        <EventBlock key={event.event_id} event={event} threshold={threshold} />
-      ))}
-    </article>
+    !event.positions &&
+    !event.brackets.some(
+      (bracket) =>
+        bracket.yes_bid !== null || bracket.yes_ask !== null || bracket.no_bid !== null || bracket.no_ask !== null,
+    )
   );
 }
 
@@ -258,28 +279,35 @@ export function TodayPage() {
   const [onlyHeld, setOnlyHeld] = useState(false);
   const [onlyAnchored, setOnlyAnchored] = useState(false);
   const [hideClosed, setHideClosed] = useState(true);
+  const [showInactive, setShowInactive] = useState(false);
 
   const curve = useMemo(() => curveSeries(summary.data?.curve ?? []), [summary.data]);
   const series = useMemo(() => [{ label: "Equity", points: curve, tone: "accent" as const, area: true }], [curve]);
   const xFormat = useMemo(() => timeAxisFormat(curve), [curve]);
 
-  const cities = useMemo(() => {
+  const { visible, inactiveCount } = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const groups = new Map<string, EngineEvent[]>();
+    const list: EngineEvent[] = [];
+    let inactive = 0;
     for (const event of events.data?.events ?? []) {
       if (hideClosed && event.status === "closed" && !event.positions) continue;
       if (onlyHeld && !event.positions) continue;
       if (onlyAnchored && !event.anchored) continue;
       if (needle && !`${event.city} ${event.icao}`.toLowerCase().includes(needle)) continue;
-      const list = groups.get(event.city) ?? [];
+      if (isInactive(event)) {
+        inactive += 1;
+        if (!showInactive) continue;
+      }
       list.push(event);
-      groups.set(event.city, list);
     }
-    // Held cities first, then the ones the engine can trade (anchored), then the rest.
-    const rank = (list: EngineEvent[]) =>
-      list.some((event) => event.positions) ? 0 : list.some((event) => event.anchored) ? 1 : 2;
-    return [...groups.entries()].sort(([cityA, a], [cityB, b]) => rank(a) - rank(b) || cityA.localeCompare(cityB));
-  }, [events.data, search, onlyHeld, onlyAnchored, hideClosed]);
+    // Held events first, then the ones the engine can trade (anchored), then the rest; newest day first per city.
+    const rank = (event: EngineEvent) => (event.positions ? 0 : event.anchored ? 1 : isInactive(event) ? 3 : 2);
+    list.sort(
+      (a, b) =>
+        rank(a) - rank(b) || a.city.localeCompare(b.city) || b.target_date.localeCompare(a.target_date),
+    );
+    return { visible: list, inactiveCount: inactive };
+  }, [events.data, search, onlyHeld, onlyAnchored, hideClosed, showInactive]);
 
   if (summary.isPending) return <LoadingPage cards={3} />;
   if (summary.isError) return <ErrorPanel message={summary.error.message} onRetry={() => void summary.refetch()} />;
@@ -292,28 +320,32 @@ export function TodayPage() {
   return (
     <>
       <PageHead
-        title="Hoy"
-        sub="Estado del motor, equity y escaleras de brackets por ciudad."
-        right={<span className="muted">Actualizado {summary.dataUpdatedAt ? new Date(summary.dataUpdatedAt).toISOString().slice(11, 19) : "—"} UTC</span>}
+        title="Today"
+        sub="Engine status, equity and bracket ladders per event."
+        right={
+          <span className="muted">
+            Updated {summary.dataUpdatedAt ? new Date(summary.dataUpdatedAt).toISOString().slice(11, 19) : "—"} UTC
+          </span>
+        }
       />
       <SummaryStrip summary={summary.data} />
-      <Card title="Curva de equity" sub="Equity al cierre de cada ciclo (submuestreado)" flush>
+      <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush>
         <LineChart
-          label="Curva de equity"
+          label="Equity curve"
           series={series}
           height={200}
           yFormat={(value) => money(value)}
           xFormat={xFormat}
           reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-          empty="El motor aún no ha registrado ciclos en este modo."
+          empty="The engine has not recorded any cycles in this mode yet."
         />
       </Card>
 
       <div className="section-bar">
         <div className="section-title">
-          <h2>Eventos</h2>
+          <h2>Events</h2>
           <span className="muted">
-            {events.data ? `${events.data.events.length} eventos · ${events.data.cities} ciudades` : "cargando…"}
+            {events.data ? `${events.data.events.length} events · ${events.data.cities} cities` : "loading…"}
           </span>
           {statusCounts.map(([status, count]) => (
             <span key={status} className="status-count">
@@ -322,43 +354,44 @@ export function TodayPage() {
           ))}
           <span
             className="status-count"
-            title={`El motor solo abre posiciones si la cola abierta es ≤ ${pct(threshold)}`}
+            title={`The engine only opens positions when the open tail is ≤ ${pct(threshold)}`}
           >
-            Anclados <strong className="mono">{anchoredCount}</strong>
-            <span className="muted">(cola ≤ {pct(threshold, 0)})</span>
+            Anchored <strong className="mono">{anchoredCount}</strong>
+            <span className="muted">(tail ≤ {pct(threshold, 0)})</span>
           </span>
         </div>
         <div className="filters">
           <input
             className="input"
             type="search"
-            placeholder="Buscar ciudad o ICAO"
+            placeholder="Search city or ICAO"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Solo con posición" />
-          <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Solo anclados" />
-          <Toggle checked={hideClosed} onChange={setHideClosed} label="Ocultar cerrados" />
+          <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Held only" />
+          <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Anchored only" />
+          <Toggle checked={hideClosed} onChange={setHideClosed} label="Hide closed" />
+          <Toggle checked={showInactive} onChange={setShowInactive} label={`Show inactive (${inactiveCount})`} />
         </div>
       </div>
       {events.isError ? (
         <ErrorPanel message={events.error.message} onRetry={() => void events.refetch()} />
       ) : events.isPending ? (
         <LoadingPage cards={2} />
-      ) : cities.length ? (
+      ) : visible.length ? (
         <div className="ladder-grid">
-          {cities.map(([city, list]) => (
-            <CityCard key={city} city={city} events={list} threshold={threshold} />
+          {visible.map((event) => (
+            <EventCard key={event.event_id} event={event} threshold={threshold} />
           ))}
         </div>
       ) : (
         <Card>
           <Empty
-            title="No hay eventos que mostrar"
+            title="No events to show"
             copy={
               events.data.events.length
-                ? "Ningún evento coincide con los filtros."
-                : "El motor todavía no ha publicado estado de eventos."
+                ? "No event matches the filters."
+                : "The engine has not published any event state yet."
             }
           />
         </Card>

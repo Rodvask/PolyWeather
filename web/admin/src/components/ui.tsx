@@ -11,12 +11,12 @@ export function Pill({ tone = "neutral", children, title }: { tone?: Tone; child
 }
 
 const EVENT_STATUS: Record<EventStatus, [Tone, string]> = {
-  ok: ["ok", "Activo"],
-  no_obs: ["critical", "Sin obs."],
-  stale_obs: ["warning", "Obs. antigua"],
-  few_analogs: ["warning", "Pocos análogos"],
-  closed: ["neutral", "Cerrado"],
-  not_started: ["info", "Sin empezar"],
+  ok: ["ok", "Active"],
+  no_obs: ["critical", "No obs"],
+  stale_obs: ["warning", "Stale obs"],
+  few_analogs: ["warning", "Few analogs"],
+  closed: ["neutral", "Closed"],
+  not_started: ["info", "Not started"],
 };
 
 export function eventStatusLabel(status: string): string {
@@ -29,10 +29,10 @@ export function EventStatusPill({ status }: { status: string }) {
 }
 
 const ORDER_STATUS: Record<OrderStatus, [Tone, string]> = {
-  filled: ["ok", "Ejecutada"],
-  partial: ["info", "Parcial"],
-  unfilled: ["neutral", "Sin ejecutar"],
-  rejected: ["warning", "Rechazada"],
+  filled: ["ok", "Filled"],
+  partial: ["info", "Partial"],
+  unfilled: ["neutral", "Unfilled"],
+  rejected: ["warning", "Rejected"],
   error: ["critical", "Error"],
 };
 
@@ -46,9 +46,9 @@ export function OrderStatusPill({ status }: { status: string }) {
 }
 
 const POSITION_STATUS: Record<PositionStatus, [Tone, string]> = {
-  open: ["info", "Abierta"],
-  closed: ["neutral", "Cerrada"],
-  settled: ["neutral", "Liquidada"],
+  open: ["info", "Open"],
+  closed: ["neutral", "Closed"],
+  settled: ["neutral", "Settled"],
 };
 
 export function PositionStatusPill({ status }: { status: string }) {
@@ -61,7 +61,7 @@ export function SideTag({ side }: { side: Side | string }) {
 }
 
 export function ActionTag({ action }: { action: string }) {
-  return <span className={`action action-${action === "BUY" ? "buy" : "sell"}`}>{action === "BUY" ? "COMPRA" : "VENTA"}</span>;
+  return <span className={`action action-${action === "BUY" ? "buy" : "sell"}`}>{action === "BUY" ? "BUY" : "SELL"}</span>;
 }
 
 /** Signed P&L coloured green/red. */
@@ -160,10 +160,10 @@ export function ErrorPanel({ message, onRetry }: { message: string; onRetry: () 
   return (
     <div className="card">
       <div className="card-body">
-        <Empty title="No se pudo cargar esta vista" copy={message} />
+        <Empty title="Could not load this view" copy={message} />
         <div className="center" style={{ paddingBottom: 16 }}>
           <button className="button" type="button" onClick={onRetry}>
-            Reintentar
+            Retry
           </button>
         </div>
       </div>

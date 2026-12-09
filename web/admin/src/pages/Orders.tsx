@@ -52,18 +52,18 @@ export function OrdersPage() {
   return (
     <>
       <PageHead
-        title="Operaciones"
-        sub="Cada intento de compra o venta del motor, con su motivo. Horas en UTC."
-        right={<span className="muted">{facets.total} órdenes en total</span>}
+        title="Orders"
+        sub="Every buy or sell attempt by the engine, with its reason. Times in UTC."
+        right={<span className="muted">{facets.total} orders in total</span>}
       />
       <div className="filters toolbar">
         <select
           className="input"
           value={filters.city ?? ""}
           onChange={(event) => setFilter("city", event.target.value || undefined)}
-          aria-label="Ciudad"
+          aria-label="City"
         >
-          <option value="">Todas las ciudades</option>
+          <option value="">All cities</option>
           {Object.entries(facets.cities).map(([city, count]) => (
             <option key={city} value={city}>
               {city} ({count})
@@ -71,22 +71,22 @@ export function OrdersPage() {
           ))}
         </select>
         <Segmented
-          label="Acción"
+          label="Action"
           value={action ?? "all"}
           onChange={(value) => setFilter("action", value === "all" ? undefined : value)}
           options={[
-            { value: "all", label: "Todas" },
-            { value: "BUY", label: `Compras (${facets.actions.BUY ?? 0})` },
-            { value: "SELL", label: `Ventas (${facets.actions.SELL ?? 0})` },
+            { value: "all", label: "All" },
+            { value: "BUY", label: `Buys (${facets.actions.BUY ?? 0})` },
+            { value: "SELL", label: `Sells (${facets.actions.SELL ?? 0})` },
           ]}
         />
         <select
           className="input"
           value={status ?? ""}
           onChange={(event) => setFilter("status", event.target.value || undefined)}
-          aria-label="Estado"
+          aria-label="Status"
         >
-          <option value="">Todos los estados</option>
+          <option value="">All statuses</option>
           {STATUSES.map((value) => (
             <option key={value} value={value}>
               {orderStatusLabel(value)} ({facets.statuses[value] ?? 0})
@@ -97,11 +97,11 @@ export function OrdersPage() {
           className="input"
           value={limit}
           onChange={(event) => setFilter("limit", event.target.value === "500" ? undefined : event.target.value)}
-          aria-label="Límite"
+          aria-label="Limit"
         >
           {LIMITS.map((value) => (
             <option key={value} value={value}>
-              Últimas {value}
+              Last {value}
             </option>
           ))}
         </select>
@@ -117,7 +117,7 @@ export function OrdersPage() {
               })
             }
           >
-            Limpiar filtros
+            Clear filters
           </button>
         ) : null}
       </div>
@@ -126,22 +126,22 @@ export function OrdersPage() {
           <table className="data">
             <thead>
               <tr>
-                <th>Hora</th>
-                <th>Ciudad</th>
-                <th>Fecha</th>
-                <th>Rango</th>
-                <th>Acción</th>
-                <th>Lado</th>
-                <th>Estado</th>
+                <th>Time</th>
+                <th>City</th>
+                <th>Date</th>
+                <th>Bracket</th>
+                <th>Action</th>
+                <th>Side</th>
+                <th>Status</th>
                 <th className="num">p</th>
                 <th className="num">lcb</th>
-                <th className="num">Límite</th>
-                <th className="num">Pedidas</th>
-                <th className="num">Ejecutadas</th>
-                <th className="num">Precio</th>
-                <th className="num">Nocional</th>
+                <th className="num">Limit</th>
+                <th className="num">Requested</th>
+                <th className="num">Filled</th>
+                <th className="num">Price</th>
+                <th className="num">Notional</th>
                 <th className="num">Fee</th>
-                <th>Motivo</th>
+                <th>Reason</th>
               </tr>
             </thead>
             <tbody>
@@ -182,11 +182,11 @@ export function OrdersPage() {
                         <td colSpan={16}>
                           <div className="detail-grid">
                             <div>
-                              <span>Motivo</span>
+                              <span>Reason</span>
                               <p>{order.reason}</p>
                             </div>
                             <div>
-                              <span>Evento</span>
+                              <span>Event</span>
                               <p className="mono">{order.event_slug}</p>
                             </div>
                             <div>
@@ -194,7 +194,7 @@ export function OrdersPage() {
                               <p className="mono">{order.token_id}</p>
                             </div>
                             <div>
-                              <span>Orden exchange · ciclo</span>
+                              <span>Exchange order · cycle</span>
                               <p className="mono">
                                 {order.exchange_order_id ?? "—"} · #{order.cycle_id ?? "—"}
                               </p>
@@ -211,8 +211,8 @@ export function OrdersPage() {
               ) : (
                 <EmptyRow
                   colSpan={16}
-                  title="Sin órdenes"
-                  copy={facets.total ? "Ninguna orden coincide con los filtros." : "El motor aún no ha enviado órdenes en este modo."}
+                  title="No orders"
+                  copy={facets.total ? "No order matches the filters." : "The engine has not sent any orders in this mode yet."}
                 />
               )}
             </tbody>

@@ -25,15 +25,15 @@ function RouteErrorPage() {
     ? `${error.status} ${error.statusText}`
     : error instanceof Error
       ? error.message
-      : "Error inesperado de la aplicación.";
+      : "Unexpected application error.";
   return (
     <div className="login-shell single">
       <div className="login-panel">
         <div className="login-card">
-          <h2>Error del panel</h2>
+          <h2>Dashboard error</h2>
           <p className="muted">{message}</p>
           <a className="button primary" href="/">
-            Volver a Hoy
+            Back to Today
           </a>
         </div>
       </div>
@@ -45,10 +45,10 @@ function NotFoundPage() {
   return (
     <div className="card">
       <div className="card-body">
-        <Empty title="Página no encontrada" copy="Esta ruta no forma parte del panel." />
+        <Empty title="Page not found" copy="This route is not part of the dashboard." />
         <div className="center" style={{ paddingBottom: 16 }}>
           <a className="button" href="/">
-            Volver a Hoy
+            Back to Today
           </a>
         </div>
       </div>
@@ -63,10 +63,10 @@ export const router = createBrowserRouter([
     errorElement: <RouteErrorPage />,
     children: [
       { index: true, element: <TodayPage /> },
-      { path: "posiciones", element: <PositionsPage /> },
-      { path: "operaciones", element: <OrdersPage /> },
-      { path: "rendimiento", element: <PerformancePage /> },
-      { path: "sistema", element: <SystemPage /> },
+      { path: "positions", element: <PositionsPage /> },
+      { path: "orders", element: <OrdersPage /> },
+      { path: "performance", element: <PerformancePage /> },
+      { path: "system", element: <SystemPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

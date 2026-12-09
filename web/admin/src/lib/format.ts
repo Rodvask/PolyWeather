@@ -1,4 +1,4 @@
-// Numbers use en-US separators (trading convention); copy is Spanish. All
+// Numbers and dates use the en-US locale. All
 // timestamps are shown in UTC unless a station-local time comes from the API.
 
 type Num = number | null | undefined;
@@ -40,13 +40,14 @@ export function hm(value: string | null | undefined): string {
   return date ? date.toISOString().slice(11, 16) : "—";
 }
 
-/** `09 dic` from a `YYYY-MM-DD` date. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** `Dec 09` from a `YYYY-MM-DD` date. */
 export function day(value: string | null | undefined): string {
   if (!value) return "—";
   const [, month, dom] = value.split("-");
-  const months = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-  const index = Number(month) - 1;
-  return months[index] ? `${dom} ${months[index]}` : value;
+  const name = MONTHS[Number(month) - 1];
+  return name ? `${name} ${dom}` : value;
 }
 
 export function duration(seconds: Num): string {
@@ -65,7 +66,7 @@ export function duration(seconds: Num): string {
 
 export function ago(seconds: Num): string {
   if (!isNum(seconds)) return "—";
-  return seconds < 0 ? `en ${duration(seconds)}` : `hace ${duration(seconds)}`;
+  return seconds < 0 ? `in ${duration(seconds)}` : `${duration(seconds)} ago`;
 }
 
 export function money(value: Num): string {
@@ -104,11 +105,17 @@ export function signedPct(value: Num, places = 1): string {
   return `${value > 0 ? "+" : MINUS}${Math.abs(value * 100).toFixed(places)}%`;
 }
 
-/** A contract price in cents: 0.425 -> `42.5¢`. */
+/** A contract price in cents: 0.425 -> `42.5¢`, 0.74 -> `74¢`. */
 export function cents(value: Num): string {
+  const text = centsValue(value);
+  return text === "—" ? text : `${text}¢`;
+}
+
+/** Bare cents without the sign, for dense quote cells: 0.999 -> `99.9`. */
+export function centsValue(value: Num): string {
   if (!isNum(value)) return "—";
   const text = (value * 100).toFixed(1);
-  return `${text.endsWith(".0") ? text.slice(0, -2) : text}¢`;
+  return text.endsWith(".0") ? text.slice(0, -2) : text;
 }
 
 /** Model probability: 0.7031 -> `70.3`. */

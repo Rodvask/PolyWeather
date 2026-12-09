@@ -50,7 +50,7 @@ export function LoginPage() {
       const authenticated = await api.me();
       if (!authenticated?.authenticated) {
         setError(
-          "Sesión iniciada, pero el navegador no guardó la cookie. Permite cookies y abre el panel en una pestaña normal.",
+          "Signed in, but the browser did not store the session cookie. Allow cookies and open the dashboard in a regular tab.",
         );
         return;
       }
@@ -58,11 +58,11 @@ export function LoginPage() {
       navigate(safeNext(result.next), { replace: true });
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) {
-        setError("Contraseña incorrecta.");
+        setError("Wrong password.");
       } else if (requestError instanceof ApiError && requestError.status === 429) {
-        setError("Demasiados intentos. Espera unos minutos y vuelve a probar.");
+        setError("Too many attempts. Wait a few minutes and try again.");
       } else {
-        setError(requestError instanceof Error ? requestError.message : "No se pudo iniciar sesión.");
+        setError(requestError instanceof Error ? requestError.message : "Could not sign in.");
       }
     } finally {
       setPending(false);
@@ -76,36 +76,36 @@ export function LoginPage() {
           <span className="brand-mark">PW</span>
           <span>
             <strong>PolyWeather</strong>
-            <small>Motor de trading</small>
+            <small>Trading engine</small>
           </span>
         </a>
         <div className="login-copy">
-          <p className="eyebrow">Mercados de temperatura máxima</p>
+          <p className="eyebrow">Daily high-temperature markets</p>
           <h1>
-            Observación,
+            Observation,
             <br />
-            no predicción.
+            not prediction.
           </h1>
           <p>
-            Panel de solo lectura del motor: equity, escaleras de brackets por ciudad, posiciones, órdenes y salud de los datos.
+            Read-only engine dashboard: equity, bracket ladders per event, positions, orders and data health.
           </p>
           <div className="login-points">
             <div className="login-point">
               <span className="dot" />
-              Máximo observado y libro en cada ciclo
+              Observed high and order book every cycle
             </div>
             <div className="login-point">
               <span className="dot" />
-              Paper y live separados por modo
+              Paper and live kept separate by mode
             </div>
             <div className="login-point">
               <span className="dot" />
-              P&amp;L marcado al mejor bid
+              P&amp;L marked to the best bid
             </div>
           </div>
         </div>
         <div className="login-footer">
-          PolyWeather v{meta.data?.version ?? "—"} · panel de solo lectura
+          PolyWeather v{meta.data?.version ?? "—"} · read-only dashboard
         </div>
       </section>
       <section className="login-panel">
@@ -114,11 +114,11 @@ export function LoginPage() {
             <span className="brand-mark">PW</span>
             <span>
               <strong>PolyWeather</strong>
-              <small>Motor de trading</small>
+              <small>Trading engine</small>
             </span>
           </div>
-          <h2>Bienvenido</h2>
-          <p>Inicia sesión para ver el motor de trading.</p>
+          <h2>Welcome back</h2>
+          <p>Sign in to view the trading engine.</p>
           {error ? (
             <div className="form-error" role="alert">
               {error}
@@ -126,7 +126,7 @@ export function LoginPage() {
           ) : null}
           <form onSubmit={submit} autoComplete="on">
             <div className="field">
-              <label htmlFor="password">Contraseña</label>
+              <label htmlFor="password">Password</label>
               <input
                 id="password"
                 name="password"
@@ -137,12 +137,12 @@ export function LoginPage() {
               />
             </div>
             <button className="button primary login-submit" type="submit" disabled={pending}>
-              {pending ? "Entrando…" : "Entrar"}
+              {pending ? "Signing in…" : "Sign in"}
             </button>
           </form>
           <div className="login-note">
-            <strong>Solo lectura.</strong> Este panel no envía órdenes ni cambia
-            la configuración del motor.
+            <strong>Read-only.</strong> This dashboard never places orders or changes
+            the engine configuration.
           </div>
         </div>
       </section>

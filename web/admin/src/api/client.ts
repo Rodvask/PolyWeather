@@ -41,7 +41,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const timeoutMessage = "La API del panel no respondió. Revisa el proceso y reintenta.";
+  const timeoutMessage = "The dashboard API did not respond. Check the process and try again.";
   try {
     let response: Response;
     try {
@@ -56,15 +56,15 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         0,
         controller.signal.aborted
           ? timeoutMessage
-          : "No se puede conectar con la API del panel. Revisa la conexión y reintenta.",
+          : "Cannot reach the dashboard API. Check the connection and try again.",
       );
     }
     if (response.status === 401) {
       if (redirectOn401) redirectToLogin();
-      throw new ApiError(401, "No autorizado");
+      throw new ApiError(401, "Unauthorized");
     }
     if (!response.ok) {
-      let message = `Error en la petición (${response.status})`;
+      let message = `Request failed (${response.status})`;
       try {
         const body = (await response.json()) as { detail?: string; error?: string };
         message = body.detail ?? body.error ?? message;

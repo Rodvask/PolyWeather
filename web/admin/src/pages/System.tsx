@@ -33,37 +33,37 @@ export function SystemPage() {
 
   return (
     <>
-      <PageHead title="Sistema" sub="Ciclos del motor, configuración activa y frescura de los datos." />
+      <PageHead title="System" sub="Engine cycles, active configuration and data freshness." />
       <KpiStrip>
-        <Kpi label="Ciclos 24 h" value={num(stats.cycles)} sub={`${num(stats.orders)} órdenes`} />
-        <Kpi label="Duración media" value={duration(stats.avg_duration_s)} sub={`máx. ${duration(stats.max_duration_s)}`} />
-        <Kpi label="Ciclos con error" value={num(stats.error_cycles)} tone={stats.error_cycles ? "warn" : ""} sub="últimas 24 h" />
-        <Kpi label="Ciclos detenidos" value={num(stats.halted_cycles)} tone={stats.halted_cycles ? "alert" : ""} sub="últimas 24 h" />
+        <Kpi label="Cycles 24 h" value={num(stats.cycles)} sub={`${num(stats.orders)} orders`} />
+        <Kpi label="Avg duration" value={duration(stats.avg_duration_s)} sub={`max ${duration(stats.max_duration_s)}`} />
+        <Kpi label="Cycles with errors" value={num(stats.error_cycles)} tone={stats.error_cycles ? "warn" : ""} sub="last 24 h" />
+        <Kpi label="Halted cycles" value={num(stats.halted_cycles)} tone={stats.halted_cycles ? "alert" : ""} sub="last 24 h" />
         <Kpi
-          label="METAR atrasados"
+          label="Stale METAR"
           value={`${staleMetar}/${metar.length}`}
           tone={staleMetar ? "warn" : ""}
-          sub="estaciones con eventos"
+          sub="stations with events"
         />
         <Kpi
-          label="Cuenta"
+          label="Account"
           value={money(account?.bankroll)}
-          sub={account ? `desde ${dt(account.started_at)}` : "sin cuenta registrada"}
+          sub={account ? `since ${dt(account.started_at)}` : "no account recorded"}
         />
       </KpiStrip>
 
       <Card
-        title="Últimos ciclos"
+        title="Recent cycles"
         sub={
           <span className="status-counts">
-            Eventos desde ayer:{" "}
+            Events since yesterday:{" "}
             {Object.keys(eventStatus).length
               ? Object.entries(eventStatus).map(([status, count]) => (
                   <span key={status} className="status-count">
                     {eventStatusLabel(status)} <strong className="mono">{count}</strong>
                   </span>
                 ))
-              : "ninguno"}
+              : "none"}
           </span>
         }
         flush
@@ -73,16 +73,16 @@ export function SystemPage() {
             <thead>
               <tr>
                 <th className="num">#</th>
-                <th>Inicio (UTC)</th>
-                <th className="num">Duración</th>
-                <th className="num">Eventos</th>
-                <th className="num">Candidatos</th>
-                <th className="num">Órdenes</th>
-                <th className="num">Caja</th>
-                <th className="num">Exposición</th>
+                <th>Started (UTC)</th>
+                <th className="num">Duration</th>
+                <th className="num">Events</th>
+                <th className="num">Candidates</th>
+                <th className="num">Orders</th>
+                <th className="num">Cash</th>
+                <th className="num">Exposure</th>
                 <th className="num">Equity</th>
-                <th>Estado</th>
-                <th>Errores</th>
+                <th>Status</th>
+                <th>Errors</th>
               </tr>
             </thead>
             <tbody>
@@ -100,9 +100,9 @@ export function SystemPage() {
                     <td className="num">{money(cycle.equity)}</td>
                     <td>
                       {cycle.halted ? (
-                        <Pill tone="critical">Detenido</Pill>
+                        <Pill tone="critical">Halted</Pill>
                       ) : cycle.errors.length ? (
-                        <Pill tone="warning">Con errores</Pill>
+                        <Pill tone="warning">Errors</Pill>
                       ) : (
                         <Pill tone="ok">OK</Pill>
                       )}
@@ -117,7 +117,7 @@ export function SystemPage() {
                   </tr>
                 ))
               ) : (
-                <EmptyRow colSpan={11} title="Sin ciclos" copy="El motor no ha registrado ciclos en este modo." />
+                <EmptyRow colSpan={11} title="No cycles" copy="The engine has not recorded any cycles in this mode." />
               )}
             </tbody>
           </table>
@@ -125,17 +125,17 @@ export function SystemPage() {
       </Card>
 
       <div className="grid grid-2 section-gap">
-        <Card title="Frescura METAR" sub="Última observación por estación con eventos" flush>
+        <Card title="METAR freshness" sub="Latest observation per station with events" flush>
           <div className="table-wrap table-scroll short">
             <table className="data">
               <thead>
                 <tr>
                   <th>ICAO</th>
-                  <th>Ciudad</th>
-                  <th>Última obs. (UTC)</th>
-                  <th className="num">Edad</th>
+                  <th>City</th>
+                  <th>Last obs (UTC)</th>
+                  <th className="num">Age</th>
                   <th className="num">Temp.</th>
-                  <th className="num">Motor</th>
+                  <th className="num">Engine</th>
                 </tr>
               </thead>
               <tbody>
@@ -146,29 +146,29 @@ export function SystemPage() {
                       <td>{row.cities}</td>
                       <td className="mono">{shortDt(row.observed_at)}</td>
                       <td className="num">
-                        <Pill tone={row.tone}>{row.age_s === null ? "sin datos" : ago(row.age_s)}</Pill>
+                        <Pill tone={row.tone}>{row.age_s === null ? "no data" : ago(row.age_s)}</Pill>
                       </td>
                       <td className="num">{temp(row.temp_c, "C")}</td>
                       <td className="num muted">{shortDt(row.engine_obs_at)}</td>
                     </tr>
                   ))
                 ) : (
-                  <EmptyRow colSpan={6} title="Sin estaciones" copy="No hay eventos en engine_event_state." />
+                  <EmptyRow colSpan={6} title="No stations" copy="No events in engine_event_state." />
                 )}
               </tbody>
             </table>
           </div>
         </Card>
 
-        <Card title="Salud de datos" sub="Tabla data_health" flush>
+        <Card title="Data health" sub="data_health table" flush>
           <div className="table-wrap table-scroll short">
             <table className="data">
               <thead>
                 <tr>
-                  <th>Fuente</th>
-                  <th>Estado</th>
-                  <th>Último dato (UTC)</th>
-                  <th className="num">Edad</th>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Last data (UTC)</th>
+                  <th className="num">Age</th>
                   <th className="num">Lag</th>
                 </tr>
               </thead>
@@ -186,7 +186,7 @@ export function SystemPage() {
                     </tr>
                   ))
                 ) : (
-                  <EmptyRow colSpan={5} title="Sin filas en data_health" />
+                  <EmptyRow colSpan={5} title="No rows in data_health" />
                 )}
               </tbody>
             </table>
@@ -195,11 +195,11 @@ export function SystemPage() {
       </div>
 
       <Card
-        title="Configuración activa"
-        sub={query.data.config_cycle_id ? `Ciclo #${query.data.config_cycle_id} · ${dt(query.data.config_at)} UTC` : undefined}
+        title="Active configuration"
+        sub={query.data.config_cycle_id ? `Cycle #${query.data.config_cycle_id} · ${dt(query.data.config_at)} UTC` : undefined}
         className="section-gap"
       >
-        {config ? <pre className="json">{JSON.stringify(config, null, 2)}</pre> : <Empty title="Sin configuración registrada" />}
+        {config ? <pre className="json">{JSON.stringify(config, null, 2)}</pre> : <Empty title="No configuration recorded" />}
       </Card>
     </>
   );

@@ -6,13 +6,13 @@ This is a read-only operations console for the trading engine. It is built with 
 
 ## Pages
 
-| Page | Shows |
-|---|---|
-| Hoy | Today's ladders: running max, model `p` / `p_lcb` per bracket, quotes |
-| Posiciones | Open and settled positions with cost, mark and P&L |
-| Operaciones | Orders, including fills and exit reason |
-| Rendimiento | Equity, realized P&L and performance over time |
-| Sistema | Data freshness, engine cycles, halt state and configuration |
+| Page | Route | Shows |
+|---|---|---|
+| Today | `/` | One card per event: running max, model `p` / `p_lcb` per bracket, quotes, positions. Events with no prices and no positions sit behind *Show inactive* |
+| Positions | `/positions` | Open and settled positions with cost, mark and P&L |
+| Orders | `/orders` | Orders, including fills and exit reason |
+| Performance | `/performance` | Equity, realized P&L and performance over time |
+| System | `/system` | Data freshness, engine cycles, halt state and configuration |
 
 ## API
 

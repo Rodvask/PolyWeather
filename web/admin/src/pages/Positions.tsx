@@ -43,45 +43,45 @@ export function PositionsPage() {
   return (
     <>
       <PageHead
-        title="Posiciones"
-        sub="Posiciones abiertas marcadas al mejor bid e historial cerrado o liquidado."
+        title="Positions"
+        sub="Open positions marked to the best bid, plus closed and settled history."
         right={
           <input
             className="input"
             type="search"
-            placeholder="Filtrar ciudad o rango"
+            placeholder="Filter city or bracket"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         }
       />
       <KpiStrip>
-        <Kpi label="Abiertas" value={totals.open_count} />
-        <Kpi label="Coste abierto" value={money(totals.open_cost)} />
-        <Kpi label="Valor de marca" value={money(totals.mark_value)} />
-        <Kpi label="No realizado" value={signedMoney(totals.unrealized_pnl)} tone={pnlClass(totals.unrealized_pnl)} />
-        <Kpi label="Cerradas" value={totals.closed_count} />
-        <Kpi label="Realizado" value={signedMoney(totals.realized_pnl)} tone={pnlClass(totals.realized_pnl)} />
+        <Kpi label="Open" value={totals.open_count} />
+        <Kpi label="Open cost" value={money(totals.open_cost)} />
+        <Kpi label="Mark value" value={money(totals.mark_value)} />
+        <Kpi label="Unrealized" value={signedMoney(totals.unrealized_pnl)} tone={pnlClass(totals.unrealized_pnl)} />
+        <Kpi label="Closed" value={totals.closed_count} />
+        <Kpi label="Realized" value={signedMoney(totals.realized_pnl)} tone={pnlClass(totals.realized_pnl)} />
       </KpiStrip>
 
-      <Card title="Abiertas" sub={`${open.length} posiciones`} flush>
+      <Card title="Open" sub={`${open.length} positions`} flush>
         <div className="table-wrap">
           <table className="data">
             <thead>
               <tr>
-                <th>Ciudad</th>
-                <th>Fecha</th>
-                <th>Rango</th>
-                <th>Lado</th>
-                <th className="num">Acciones</th>
-                <th className="num">Coste medio</th>
-                <th className="num">Coste</th>
+                <th>City</th>
+                <th>Date</th>
+                <th>Bracket</th>
+                <th>Side</th>
+                <th className="num">Shares</th>
+                <th className="num">Avg cost</th>
+                <th className="num">Cost</th>
                 <th className="num">Bid</th>
-                <th className="num">Valor</th>
+                <th className="num">Value</th>
                 <th className="num">P&amp;L</th>
                 <th className="num">%</th>
-                <th className="num">Marca</th>
-                <th className="num">Antigüedad</th>
+                <th className="num">Marked</th>
+                <th className="num">Age</th>
               </tr>
             </thead>
             <tbody>
@@ -105,36 +105,36 @@ export function PositionsPage() {
                     <td className="num">
                       <Pnl value={row.unrealized_pct} kind="pct" />
                     </td>
-                    <td className="num muted">{row.mark_at ? ago((Date.now() - Date.parse(row.mark_at)) / 1000) : "sin marca"}</td>
+                    <td className="num muted">{row.mark_at ? ago((Date.now() - Date.parse(row.mark_at)) / 1000) : "unmarked"}</td>
                     <td className="num muted">{duration(row.age_s)}</td>
                   </tr>
                 ))
               ) : (
-                <EmptyRow colSpan={13} title="Sin posiciones abiertas" />
+                <EmptyRow colSpan={13} title="No open positions" />
               )}
             </tbody>
           </table>
         </div>
       </Card>
 
-      <Card title="Historial" sub={`${history.length} cerradas o liquidadas (máx. 500)`} flush className="section-gap">
+      <Card title="History" sub={`${history.length} closed or settled (max 500)`} flush className="section-gap">
         <div className="table-wrap table-scroll">
           <table className="data">
             <thead>
               <tr>
-                <th>Cerrada (UTC)</th>
-                <th>Ciudad</th>
-                <th>Fecha</th>
-                <th>Rango</th>
-                <th>Lado</th>
-                <th>Estado</th>
-                <th className="num">Entrada</th>
-                <th className="num">Salida</th>
-                <th className="num">Invertido</th>
-                <th className="num">Comisiones</th>
+                <th>Closed (UTC)</th>
+                <th>City</th>
+                <th>Date</th>
+                <th>Bracket</th>
+                <th>Side</th>
+                <th>Status</th>
+                <th className="num">Entry</th>
+                <th className="num">Exit</th>
+                <th className="num">Invested</th>
+                <th className="num">Fees</th>
                 <th className="num">P&amp;L</th>
                 <th className="num">ROI</th>
-                <th className="num">Duración</th>
+                <th className="num">Held</th>
               </tr>
             </thead>
             <tbody>
@@ -165,7 +165,7 @@ export function PositionsPage() {
                   </tr>
                 ))
               ) : (
-                <EmptyRow colSpan={13} title="Sin historial" copy="Aún no se ha cerrado ni liquidado ninguna posición." />
+                <EmptyRow colSpan={13} title="No history" copy="No position has been closed or settled yet." />
               )}
             </tbody>
           </table>
