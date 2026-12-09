@@ -855,7 +855,18 @@ class AdminStore:
             "daily": days,
             "by_city": grouped("city"),
             "by_side": grouped("side"),
+            "equity_split": self.equity_split(mode, now),
         }
+
+    def equity_split(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        from polyweather.admin.equity import equity_split
+
+        return equity_split(self, mode, now)
+
+    def strategy(self, mode: Mode, now: datetime) -> dict[str, Any]:
+        from polyweather.admin.strategy import strategy
+
+        return strategy(self, mode, now)
 
     def metar_freshness(self, now: datetime) -> list[dict[str, Any]]:
         rows = self._rows(

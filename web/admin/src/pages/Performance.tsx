@@ -3,7 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 import type { CalibrationBucket, CalibrationStats, GroupStats, Journal, JournalEntry, JournalOutcome, Mode } from "@/api/types";
-import { BarChart, curveSeries, GroupedBarChart, LineChart, timeAxisFormat } from "@/components/charts";
+import { BarChart, GroupedBarChart } from "@/components/charts";
+import { EquitySplitCard } from "@/components/performance/EquitySplitCard";
 import {
   Card,
   Empty,
@@ -20,6 +21,7 @@ import {
 } from "@/components/ui";
 import { cents, day, duration, money, num, pct, pnlClass, prob, shares, shortDt, signedMoney, signedPct } from "@/lib/format";
 import { useMode } from "@/lib/mode";
+import "@/styles/performance.css";
 
 const WIN_RULE =
   "A trade wins when it settled in the money or was sold at a profit; any other close is a loss. " +
@@ -332,48 +334,44 @@ export function PerformancePage() {
     refetchInterval: 60_000,
   });
 
-  const charts = useMemo(() => {
-    const curve = query.data?.curve ?? [];
-    const equity = curveSeries(curve);
-    const drawdown = curve.flatMap((point) =>
-      point.drawdown_pct === null ? [] : [{ x: Date.parse(point.at), y: point.drawdown_pct }],
-    );
-    const bars = (query.data?.daily ?? []).flatMap((row) =>
-      row.pnl === null
-        ? []
-        : [
-            {
-              key: row.day,
-              label: day(row.day),
-              value: row.pnl,
-              detail: `realized ${signedMoney(row.realized_pnl)} · ${row.trades} closes`,
-            },
-          ],
-    );
-    return {
-      equity: [{ label: "Equity", points: equity, tone: "accent" as const, area: true }],
-      drawdown: [{ label: "Drawdown", points: drawdown, tone: "down" as const, area: true }],
-      xFormat: timeAxisFormat(equity),
-      bars,
-    };
-  }, [query.data]);
+  const bars = useMemo(
+    () =>
+      (query.data?.daily ?? []).flatMap((row) =>
+        row.pnl === null
+          ? []
+          : [
+              {
+                key: row.day,
+                label: day(row.day),
+                value: row.pnl,
+                detail: `realized ${signedMoney(row.realized_pnl)} · ${row.trades} closes`,
+              },
+            ],
+      ),
+    [query.data],
+  );
 
   if (query.isPending) return <LoadingPage cards={3} />;
   if (query.isError) return <ErrorPanel message={query.error.message} onRetry={() => void query.refetch()} />;
-  const { totals, account, daily, by_city: byCity, by_side: bySide } = query.data;
+  const { totals, account, daily, by_city: byCity, by_side: bySide, equity_split: split } = query.data;
   const bankroll = account?.bankroll ?? null;
+  const realizedReturn = split.realized !== null && bankroll ? split.realized / bankroll - 1 : null;
 
   return (
     <>
       <PageHead
         title="Performance"
-        sub="Equity, drawdown, P&L by day, city and side, own-trade calibration and the trade journal. A trade is a closed or settled position."
+        sub="Realized and marked equity, drawdown, P&L by day, city and side, own-trade calibration and the trade journal. A trade is a closed or settled position."
       />
       <KpiStrip>
         <Kpi
-          label="Equity (last cycle)"
-          value={money(totals.equity)}
-          sub={<Pnl value={totals.total_return} kind="pct" />}
+          label="Equity (realized)"
+          value={money(split.realized)}
+          sub={
+            <>
+              <Pnl value={realizedReturn} kind="pct" /> · marked {money(split.marked)}
+            </>
+          }
         />
         <Kpi label="Realized" value={signedMoney(totals.realized_pnl)} tone={pnlClass(totals.realized_pnl)} sub={`fees ${money(totals.fees)}`} />
         <Kpi label="Trades" value={num(totals.trades)} sub={`${totals.wins} won · ${totals.losses} lost`} />
@@ -390,36 +388,17 @@ export function PerformancePage() {
         />
         <Kpi
           label="Max drawdown"
-          value={signedPct(totals.max_drawdown_pct)}
-          tone={totals.max_drawdown ? "down" : ""}
-          sub={signedMoney(totals.max_drawdown)}
+          value={signedPct(split.max_drawdown_pct)}
+          tone={split.max_drawdown ? "down" : ""}
+          sub={`realized ${signedMoney(split.max_drawdown)} · marked ${signedPct(split.marked_max_drawdown_pct)}`}
         />
         <Kpi label="Open" value={totals.open} sub={<>unrealized <Pnl value={totals.unrealized_pnl} /></>} />
       </KpiStrip>
 
       <div className="grid grid-2-1">
-        <Card title="Equity" sub="End of each cycle, downsampled" flush>
-          <LineChart
-            label="Equity curve"
-            series={charts.equity}
-            height={220}
-            yFormat={(value) => money(value)}
-            xFormat={charts.xFormat}
-            reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-            empty="No cycles recorded in this mode."
-          />
-          <LineChart
-            label="Drawdown"
-            series={charts.drawdown}
-            height={110}
-            includeZero
-            yFormat={(value) => pct(value, 0)}
-            xFormat={charts.xFormat}
-            empty="No drawdown to show."
-          />
-        </Card>
+        <EquitySplitCard split={split} bankroll={bankroll} />
         <Card title="Daily P&L" sub="Equity change per UTC day" flush>
-          <BarChart label="Daily P&L" bars={charts.bars} height={330} yFormat={(value) => signedMoney(value)} empty="No complete days yet." />
+          <BarChart label="Daily P&L" bars={bars} height={370} yFormat={(value) => signedMoney(value)} empty="No complete days yet." />
         </Card>
       </div>
 

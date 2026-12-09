@@ -17,6 +17,7 @@ const OrdersPage = lazy(() => import("@/pages/Orders").then((module) => ({ defau
 const PerformancePage = lazy(() =>
   import("@/pages/Performance").then((module) => ({ default: module.PerformancePage })),
 );
+const StrategyPage = lazy(() => import("@/pages/Strategy").then((module) => ({ default: module.StrategyPage })));
 const SystemPage = lazy(() => import("@/pages/System").then((module) => ({ default: module.SystemPage })));
 
 function RouteErrorPage() {
@@ -66,6 +67,7 @@ export const router = createBrowserRouter([
       { path: "positions", element: <PositionsPage /> },
       { path: "orders", element: <OrdersPage /> },
       { path: "performance", element: <PerformancePage /> },
+      { path: "strategy", element: <StrategyPage /> },
       { path: "system", element: <SystemPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],

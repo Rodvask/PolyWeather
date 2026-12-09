@@ -14,6 +14,7 @@ export const NAV = [
   { href: "/positions", label: "Positions", id: "positions" },
   { href: "/orders", label: "Orders", id: "orders" },
   { href: "/performance", label: "Performance", id: "performance" },
+  { href: "/strategy", label: "Strategy", id: "strategy" },
   { href: "/system", label: "System", id: "system" },
 ] as const;
 
@@ -22,6 +23,7 @@ const ICONS: Record<(typeof NAV)[number]["id"], string> = {
   positions: "M4 6h16M4 12h16M4 18h10",
   orders: "M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3",
   performance: "M4 19V5M4 19h16M7 15l4-4 3 3 5-7",
+  strategy: "M6 4v4M6 12v8M4 8h4v4H4zM18 4v10M18 18v2M16 14h4v4h-4zM12 4v2M12 10v10M10 6h4v4h-4z",
   system: "M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1",
 };
 

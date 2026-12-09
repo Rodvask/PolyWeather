@@ -1,0 +1,68 @@
+/* Performance: realized vs marked equity. Strategy: decision flow, rules, config history.
+   Colours come from the theme variables only, so both themes work. */
+
+/* ---------- equity split ---------- */
+.equity-split .chart .line.muted { stroke: var(--warn); stroke-width: 1.4; opacity: 0.85; }
+.equity-split .chart .dot.muted { fill: var(--warn); }
+.equity-split .swatch.muted { background: var(--warn); }
+.split-legend { padding-top: 0; }
+.split-legend strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.legend-line { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--accent); }
+.legend-line.marked { border-top-color: var(--warn); }
+.legend-line.bankroll { border-top: 1.5px dashed var(--muted-2); }
+.split-subhead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding: 8px 14px 0; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 600; }
+.split-subhead .muted { font-weight: 400; }
+.down-text { color: var(--down); }
+.marked-text { color: var(--warn); }
+
+/* ---------- decision flow ---------- */
+.decision-flow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 2px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.decision-step { position: relative; display: flex; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-top: 2px solid var(--accent); border-radius: var(--radius); background: var(--surface-2); }
+.decision-step.warn { border-top-color: var(--warn); }
+.decision-step.up { border-top-color: var(--up); }
+/* Arrow into the next step. */
+.decision-step:not(:last-child)::after { content: ""; position: absolute; top: 50%; right: -9px; z-index: 1; width: 8px; height: 8px; border-top: 1.5px solid var(--muted-2); border-right: 1.5px solid var(--muted-2); transform: translateY(-50%) rotate(45deg); }
+.decision-index { display: grid; place-items: center; flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; }
+.decision-step.warn .decision-index { background: var(--warn-soft); color: var(--warn); }
+.decision-step.up .decision-index { background: var(--up-soft); color: var(--up); }
+.decision-step strong { display: block; font-size: 12.5px; font-weight: 650; }
+.decision-step p { margin: 3px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.decision-step b { color: var(--text); font-weight: 600; white-space: nowrap; }
+
+/* ---------- rule cards ---------- */
+.rule-grid { align-items: start; }
+.rule-list { margin: 0; }
+.rule { display: grid; grid-template-columns: minmax(150px, 0.8fr) minmax(0, 2fr); gap: 4px 16px; padding: 9px 0; border-top: 1px solid var(--border); }
+.rule:first-child { border-top: 0; padding-top: 2px; }
+.rule dt { display: grid; align-content: start; gap: 2px; font-size: 12px; font-weight: 600; }
+.rule dt code { color: var(--muted-2); font-family: var(--mono); font-size: 10.5px; font-weight: 400; }
+.rule dd { margin: 0; min-width: 0; }
+.rule-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rule-default { padding: 0 5px; border-radius: 3px; background: var(--warn-soft); color: var(--warn); font-size: 10.5px; font-weight: 600; }
+.rule dd p { margin: 2px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.rule dd b, .rule-footer b { color: var(--text); font-weight: 600; }
+.rule-footer { margin-top: 4px; padding: 9px 12px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+
+/* ---------- config history ---------- */
+table.config-history td.changes-cell { white-space: normal; }
+.config-changes { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.config-change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 11.5px; }
+.config-change code { font-family: var(--mono); font-size: 11px; color: var(--text); }
+.change-old { color: var(--muted-2); text-decoration: line-through; text-decoration-color: var(--muted-2); font-family: var(--mono); font-size: 11px; word-break: break-all; }
+.change-arrow { color: var(--muted-2); }
+.change-new { color: var(--accent); font-family: var(--mono); font-size: 11px; font-weight: 600; word-break: break-all; }
+.config-change.added .change-old, .config-change.removed .change-new { text-decoration: none; font-family: var(--font); font-style: italic; font-weight: 400; color: var(--muted-2); }
+
+.raw-config { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.raw-config summary { padding: 10px 14px; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.raw-config pre.json { margin: 0 14px 14px; }
+
+@media (max-width: 1500px) {
+  .decision-flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .decision-step:nth-child(3)::after { display: none; }
+}
+@media (max-width: 960px) {
+  .decision-flow { grid-template-columns: 1fr; gap: 12px; }
+  .decision-step:not(:last-child)::after { display: block; top: auto; right: auto; bottom: -9px; left: 21px; transform: rotate(135deg); }
+  .rule { grid-template-columns: 1fr; }
+}
