@@ -102,15 +102,13 @@ Every minute, for each city whose market is open today:
 
 ```mermaid
 flowchart LR
-  A[METAR reports<br/>so far today] --> B[Running high<br/>and current temp]
-  H[Station history<br/>same season and hour] --> C
-  B --> C[How much can the<br/>high still rise?]
-  C --> D[Probability of<br/>each bracket]
-  M[Order books<br/>YES and NO] --> E
-  D --> E{Edge after fees<br/>and day anchored?}
-  E -- yes --> F[Buy YES or NO<br/>quarter-Kelly size]
-  E -- no --> G[Wait]
-  F --> P[Hold, add,<br/>or sell]
+  A[Airport METARs<br/>and station history] --> B[Remaining rise<br/>of today's high]
+  B --> C[Probability<br/>per bracket]
+  C --> D{Day anchored and<br/>edge after fees?}
+  M[YES and NO<br/>order books] --> D
+  D -- yes --> E[Buy YES or NO]
+  D -- no --> F[Wait]
+  E --> G[Hold, add or sell]
 ```
 
 1. **Measure.** The running high counts only routine METARs, rounded exactly as
