@@ -525,66 +525,11 @@ pre.json {
 .help { cursor: help; text-decoration: underline dotted var(--muted-2); text-underline-offset: 3px; }
 table.data tr.total-row td { border-top: 1px solid var(--border-strong); background: var(--surface-2); }
 
-/* ---------- today: event ladders ---------- */
+/* ---------- section bars (Today, Positions) ---------- */
 .section-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: var(--sp-4) 0 10px; }
 .section-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) 10px; }
 .section-title h2 { font-size: 15px; font-weight: 650; }
 .section-title .status-count { margin-left: 0; }
-/* Masonry flow: cards keep their natural height and stack without holes. */
-.ladder-grid { columns: 440px; column-gap: 10px; }
-.ladder-card { break-inside: avoid; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-1); overflow: hidden; container-type: inline-size; }
-.ladder-card.has-position { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-.ladder-card.status-closed { opacity: 0.6; }
-.ladder-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
-.ladder-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--sp-2); min-width: 0; }
-.ladder-title .mono { font-size: var(--fs-xs); }
-.ladder-city { font-size: 13.5px; font-weight: 650; }
-.ladder-date { font-size: 12.5px; font-weight: 600; }
-.ladder-pills { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.ladder-facts { display: flex; flex-wrap: wrap; gap: 2px var(--card-x); padding: 6px 10px; color: var(--muted); font-size: 11.5px; }
-.ladder-facts strong { color: var(--text); font-weight: 600; }
-/* Column widths come from the header row (fixed layout); the bracket label takes the rest. */
-table.ladder { table-layout: fixed; font-size: 11.5px; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "cv11" 1; }
-table.ladder th.col-p, table.ladder th.col-mkt { width: 46px; }
-table.ladder th.col-lcb { width: 40px; }
-table.ladder th.col-quote { width: 72px; }
-table.ladder th.col-position { width: 120px; }
-/* On narrow cards the lcb column folds into the p tooltip so bracket labels keep their room. */
-@container (max-width: 520px) {
-  table.ladder .lcb-cell { display: none; }
-}
-table.ladder th { padding: var(--sp-1) 6px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); color: var(--muted-2); font-size: var(--fs-2xs); font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-table.ladder th.num { text-align: right; }
-table.ladder td { padding: 3px 6px; border-bottom: 1px solid var(--row-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-table.ladder th:first-child, table.ladder td:first-child { padding-left: 10px; }
-table.ladder th:last-child, table.ladder td:last-child { padding-right: 10px; }
-table.ladder tr:last-child td { border-bottom: 0; }
-table.ladder tr.dead td { color: var(--muted-2); }
-table.ladder tr.dead .prob-bar { opacity: 0.25; }
-table.ladder tr.dead .side { filter: grayscale(0.6); }
-table.ladder tr.hit td { background: color-mix(in srgb, var(--warn) 8%, transparent); }
-table.ladder tr.hit td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
-table.ladder tr.held td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-table.ladder tr.held.hit td { background: color-mix(in srgb, var(--warn) 10%, transparent); }
-.ladder-label { font-family: var(--mono); font-size: var(--fs-xs); }
-.prob-cell { position: relative; }
-.prob-bar { position: absolute; top: 3px; bottom: 3px; right: 0; max-width: 100%; border-radius: 2px; background: var(--accent-soft); }
-.prob-value { position: relative; }
-table.ladder td.mkt-cell { color: var(--muted); }
-table.ladder tr td.mkt-cell.disagree { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn-line); cursor: help; }
-.quote .bid { color: var(--up); }
-.quote .ask { color: var(--down); }
-.quote .sep { margin: 0 3px; color: var(--muted-2); }
-tr.dead .quote .bid, tr.dead .quote .ask { color: var(--muted-2); }
-.position-cell div { overflow: hidden; text-overflow: ellipsis; }
-.position-cell div + div { margin-top: 1px; }
-
-/* ---------- open tail + resolution ---------- */
-.resolved { margin-right: 6px; padding: 0 var(--sp-1); border-radius: 3px; font-family: var(--font); font-size: 9.5px; font-weight: 750; letter-spacing: 0.04em; }
-.resolved.yes { color: var(--up); background: var(--up-soft); }
-.resolved.no { color: var(--muted-2); background: var(--surface-3); }
-table.ladder tr.won td { background: var(--up-soft); }
-table.ladder tr.won td:first-child { box-shadow: inset 2px 0 0 var(--up); }
 
 /* ---------- loading ---------- */
 .page-loading { display: grid; gap: 10px; }
@@ -653,7 +598,6 @@ table.ladder tr.won td:first-child { box-shadow: inset 2px 0 0 var(--up); }
   .grid-2 { grid-template-columns: 1fr; }
   .page-head { flex-direction: column; align-items: flex-start; }
   .page-right { white-space: normal; }
-  .ladder-grid { columns: 1; }
   .login-shell { grid-template-columns: 1fr; }
   .login-brand { display: none; }
   .login-mobile-brand { display: flex; margin-bottom: var(--sp-6); }

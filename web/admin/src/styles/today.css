@@ -1,15 +1,31 @@
 /* ---------- today: overview row ---------- */
-.today-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3); margin-top: var(--sp-3); }
+/* Both cards stretch to the taller one (the map); the equity chart fills its card. */
+.today-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; gap: var(--sp-3); margin-top: var(--sp-3); }
 @media (max-width: 1100px) { .today-overview { grid-template-columns: minmax(0, 1fr); } }
-.today-overview > .card { margin: 0; }
+.today-overview > .card { display: flex; flex-direction: column; margin: 0; }
+.today-overview > .card > .card-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.fill-chart { position: relative; flex: 1 1 auto; min-height: 200px; }
+.fill-chart-inner { position: absolute; inset: 0; }
 
 /* ---------- opportunities ---------- */
+/* Fixed shares so the columns spread evenly; below the minimum width the table scrolls in its wrapper. */
+.opp-table { table-layout: fixed; min-width: 760px; }
+.opp-table th.opp-city { width: 13%; }
+.opp-table th.opp-local { width: 8%; }
+.opp-table th.opp-bracket { width: 15%; }
+.opp-table th.opp-side { width: 8%; }
+.opp-table th.opp-p { width: 14%; }
+.opp-table th.opp-ask { width: 10%; }
+.opp-table th.opp-edge { width: 10%; }
+.opp-table th.opp-flags { width: 10%; }
+.opp-table th.opp-position { width: 12%; }
+.opp-table td { overflow: hidden; text-overflow: ellipsis; }
 .opp-table .opp-row { cursor: pointer; }
 .opp-table .opp-row:hover td, .opp-table .opp-row:focus-visible td { background: var(--accent-soft); }
 .opp-table td.up { color: var(--up); }
 
 /* ---------- world map ---------- */
-.world { padding: 0 var(--card-x, 12px) var(--sp-3); }
+.world { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: space-between; gap: var(--sp-2); padding: 0 var(--card-x) var(--sp-3); }
 .world-map { position: relative; width: 100%; aspect-ratio: 360 / 142; }
 .world-land { position: absolute; inset: 0; background: var(--border-strong); mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; opacity: 0.8; }
 .world-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; padding: 0; border: 1.5px solid var(--surface); border-radius: 50%; background: var(--muted-2); }
@@ -20,44 +36,134 @@
 .state-open { background: var(--warn); }
 .state-closed { background: var(--muted-2); opacity: 0.7; }
 .world-dot.state-none, .world-key.state-none { background: var(--surface); border-color: var(--muted); }
-.world-tip { position: absolute; z-index: 3; transform: translate(10px, -50%); padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); font-size: var(--fs-xs, 11px); white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
+.world-tip { position: absolute; z-index: 3; transform: translate(10px, -50%); padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); font-size: var(--fs-xs); white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
 .world-tip.flip { transform: translate(calc(-100% - 10px), -50%); }
-.world-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-xs, 11px); }
+.world-legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--muted); font-size: var(--fs-xs); }
 .world-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.world-legend strong { color: var(--text); }
+.world-legend strong { color: var(--text); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .world-key { display: inline-block; width: 9px; height: 9px; border: 1.5px solid transparent; border-radius: 50%; }
-.city-chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 4px 1px 9px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: var(--fs-sm, 12px); }
-.city-chip button { border: 0; background: none; color: var(--muted); padding: 0 4px; }
 
-/* ---------- card header clock ---------- */
-.today-clock { font-size: var(--fs-xs, 11px); }
-.today-countdown { color: var(--muted); font-size: var(--fs-xs, 11px); }
-.today-countdown.warn { color: var(--warn); }
+/* ---------- events section bar ---------- */
+.section-counts { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); }
+.section-counts > span { white-space: nowrap; }
+.section-counts .status-count { margin-left: 0; }
+.events-toolbar { gap: var(--sp-2) var(--sp-3); }
+.toggle-group { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
+.toggle-group .toggle { white-space: nowrap; }
+.city-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); font-size: var(--fs-sm); }
+.city-chip button { border: 0; background: none; color: var(--muted); padding: 0 4px; }
+@media (max-width: 760px) {
+  .events-toolbar, .events-toolbar input.input[type="search"] { width: 100%; }
+}
+
+/* ---------- event cards ---------- */
+/* Rows of equal-height cards; the temperature toggle is pinned to each card's foot. */
+.ladder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); align-items: stretch; gap: var(--sp-3); }
+.ladder-card { --ladder-x: var(--sp-3); display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-1); overflow: hidden; container-type: inline-size; }
+.ladder-card.has-position { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.ladder-card.status-closed { opacity: 0.6; }
 .ladder-card.focused { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
 
-/* ---------- ladder bars: model p vs market ---------- */
-table.ladder th.col-bars { width: 112px; }
-.pbars { display: grid; grid-template-columns: 1fr 30px; align-items: center; column-gap: 5px; line-height: 11px; }
-.pbar { position: relative; height: 5px; border-radius: 3px; background: var(--surface-3, rgba(127, 127, 127, 0.15)); overflow: hidden; }
-.pbar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+/* Title on the left (the countdown drops to a second line when it must), pills pinned top-right. */
+.ladder-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px var(--sp-3); padding: 9px var(--ladder-x); border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.ladder-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px var(--sp-2); min-width: 0; line-height: 20px; }
+.ladder-title > span { white-space: nowrap; }
+.ladder-name { display: inline-flex; align-items: baseline; gap: 6px; }
+.ladder-city { font-size: var(--fs-md); font-weight: 650; }
+.ladder-icao { color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); }
+.ladder-date { font-size: var(--fs-sm); font-weight: 600; }
+.today-clock { font-size: var(--fs-xs); }
+.today-countdown { color: var(--muted); font-size: var(--fs-xs); }
+.today-countdown.warn { color: var(--warn); font-weight: 600; }
+.ladder-pills { display: flex; align-items: center; justify-content: flex-end; flex-wrap: nowrap; gap: 6px; min-height: 20px; }
+
+.ladder-facts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); margin: 0; padding: var(--sp-2) var(--ladder-x); }
+.ladder-facts > div { min-width: 0; }
+.ladder-facts dt { color: var(--muted-2); font-size: var(--fs-2xs); font-weight: 600; }
+.ladder-facts dd { margin: 1px 0 0; overflow: hidden; color: var(--text); font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.ladder-facts dd.muted { color: var(--muted-2); font-weight: 500; }
+.ladder-facts .warning-text dd { color: var(--warn); }
+.ladder-facts .critical-text dd { color: var(--down); }
+
+/* ---------- ladder table ---------- */
+/* Column widths come from the header row (fixed layout); the bracket label takes the rest. */
+table.ladder {
+  --v-w: 34px;
+  table-layout: fixed;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "cv11" 1;
+}
+table.ladder th.col-bars { width: 148px; }
+table.ladder th.col-lcb { width: 44px; }
+table.ladder th.col-quote { width: 78px; }
+table.ladder th.col-position { width: 140px; }
+table.ladder th { padding: 5px 6px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); color: var(--muted-2); font-size: var(--fs-2xs); font-weight: 600; line-height: 14px; text-align: left; white-space: nowrap; overflow: hidden; }
+table.ladder th.num { text-align: right; }
+table.ladder td { height: 28px; padding: 0 6px; border-bottom: 1px solid var(--row-border); line-height: 18px; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.ladder td.num { font-family: var(--mono); font-size: var(--fs-xs); text-align: right; }
+table.ladder th:first-child, table.ladder td:first-child { padding-left: var(--ladder-x); }
+table.ladder th:last-child, table.ladder td:last-child { padding-right: var(--ladder-x); }
+table.ladder tr:last-child td { border-bottom: 0; }
+table.ladder .lcb-cell { color: var(--muted); }
+table.ladder tr.dead td { color: var(--muted-2); }
+table.ladder tr.dead .side { filter: grayscale(0.6); }
+table.ladder tr.hit td { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+table.ladder tr.hit td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
+table.ladder tr.held td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+table.ladder tr.held.hit td { background: color-mix(in srgb, var(--warn) 10%, transparent); }
+table.ladder tr.won td { background: var(--up-soft); }
+table.ladder tr.won td:first-child { box-shadow: inset 2px 0 0 var(--up); }
+.ladder-label { font-family: var(--mono); font-size: var(--fs-xs); }
+.resolved { margin-right: 6px; padding: 0 var(--sp-1); border-radius: 3px; font-family: var(--font); font-size: 9.5px; font-weight: 750; letter-spacing: 0.04em; }
+.resolved.yes { color: var(--up); background: var(--up-soft); }
+.resolved.no { color: var(--muted-2); background: var(--surface-3); }
+
+/* Model vs market: two slim bars, then both values in fixed slots on the row's line. */
+.pbars, .bars-head { display: grid; grid-template-columns: minmax(0, 1fr) var(--v-w) var(--v-w); align-items: center; column-gap: 6px; }
+.bars-head .v.model { grid-column: 2; }
+.bars-head .v.market { grid-column: 3; }
+.bars-head .v { text-align: right; }
+.pbar-stack { display: grid; gap: 2px; }
+.pbar { position: relative; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.pbar i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
 .pbar.model i { background: var(--accent); }
 .pbar.market i { background: var(--muted); }
-.pbars .v { text-align: right; font-size: 10px; }
+.pbars .v { font-family: var(--mono); font-size: var(--fs-xs); text-align: right; }
 .pbars .v.market { color: var(--muted); }
-td.bars-cell.disagree { background: color-mix(in srgb, var(--warn) 12%, transparent); cursor: help; }
+table.ladder tr td.bars-cell.disagree { background: color-mix(in srgb, var(--warn) 14%, transparent); box-shadow: inset 0 0 0 1px var(--warn-line); cursor: help; }
 td.bars-cell.disagree .pbar.market i { background: var(--warn); }
 td.bars-cell.disagree .v.market { color: var(--warn); }
-table.ladder tr.dead .pbar i { opacity: 0.3; }
+table.ladder tr.dead .pbar i { opacity: 0.35; }
+
+/* Bid right-aligned, ask left-aligned: the slashes form one column. */
+.quote-pair { display: inline-grid; grid-template-columns: 4ch 1.6ch 4ch; vertical-align: middle; }
+.quote-pair .bid { color: var(--up); text-align: right; }
+.quote-pair .sep { color: var(--muted-2); text-align: center; }
+.quote-pair .ask { color: var(--down); text-align: left; }
+tr.dead .quote-pair .bid, tr.dead .quote-pair .ask { color: var(--muted-2); }
+
+.position-cell div { overflow: hidden; text-overflow: ellipsis; }
+.position-cell div + div { margin-top: 1px; }
+.position-cell .side { font-family: var(--font); }
+
+/* A run of out-of-play brackets folded into one muted row. */
+table.ladder tr.fold-row td { height: 24px; padding: 0; background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.fold-toggle { display: flex; align-items: center; gap: var(--sp-2); width: 100%; height: 24px; padding: 0 var(--ladder-x); border: 0; background: none; color: var(--muted-2); font-size: var(--fs-xs); text-align: left; }
+.fold-toggle:hover { color: var(--text); }
+.fold-caret { display: inline-block; width: 8px; transition: transform 0.15s; }
+tr.fold-row.open .fold-caret { transform: rotate(90deg); }
+.fold-range { margin-left: auto; font-family: var(--mono); }
 
 /* ---------- temperature chart ---------- */
-.temp-panel { border-top: 1px solid var(--border); }
-.temp-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 10px; border: 0; background: none; color: var(--muted); font-size: var(--fs-xs, 11px); text-align: left; }
+.temp-panel { margin-top: auto; border-top: 1px solid var(--border); }
+.temp-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px var(--ladder-x); border: 0; background: none; color: var(--muted); font-size: var(--fs-xs); text-align: left; }
 .temp-toggle:hover { color: var(--text); }
 .temp-caret { display: inline-block; transition: transform 0.15s; }
 .temp-panel.open .temp-caret { transform: rotate(90deg); }
-.temp-chart { padding: 0 10px 8px; }
+.temp-chart { padding: 0 var(--ladder-x) 8px; }
 .temp-chart svg { display: block; touch-action: pan-y; }
-.temp-chart-empty { padding: 6px 10px 10px; font-size: var(--fs-xs, 11px); }
+.temp-chart-empty { padding: 6px var(--ladder-x) 10px; font-size: var(--fs-xs); }
 .tc-axis { fill: var(--muted-2); font-size: 9.5px; font-family: var(--mono); }
 .tc-hour { stroke: var(--border); stroke-width: 1; }
 .tc-bound { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 2 3; }
@@ -75,10 +181,35 @@ table.ladder tr.dead .pbar i { opacity: 0.3; }
 .tc-key.band::before { height: 8px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .tc-readout { margin-left: auto; color: var(--text); }
 
-/* Narrow cards (phones): keep room for the bracket label. */
+/* Medium cards (three across on wide screens): slimmer bars give the bracket label room. */
+@container (max-width: 600px) {
+  table.ladder th.col-bars { width: 124px; }
+}
+/* The lcb column folds into the bars tooltip so bracket labels keep their room. */
+@container (max-width: 520px) {
+  /* Collapsed rather than hidden so the fold rows' colspan still matches the columns. */
+  table.ladder th.col-lcb { width: 0; }
+  table.ladder .lcb-cell { padding: 0; border-left: 0; border-right: 0; color: transparent; font-size: 0; }
+}
+/* Phones: denser numbers, P&L only in the position tooltip. */
 @container (max-width: 440px) {
-  table.ladder th.col-bars { width: 78px; }
-  table.ladder th.col-quote { width: 60px; }
-  table.ladder th.col-position { width: 64px; }
-  .pbars { grid-template-columns: 1fr 24px; column-gap: 3px; }
+  .ladder-head, .ladder-facts, table.ladder, .temp-panel { --ladder-x: 10px; }
+  .ladder-head { grid-template-columns: minmax(0, 1fr); }
+  .ladder-pills { justify-content: flex-start; flex-wrap: wrap; }
+  .ladder-facts { grid-template-columns: repeat(5, auto); justify-content: space-between; }
+  table.ladder { --v-w: 32px; }
+  table.ladder th, table.ladder td { padding-left: 4px; padding-right: 4px; }
+  table.ladder th.col-bars { width: 76px; }
+  table.ladder th.col-quote { width: 66px; }
+  table.ladder th.col-position { width: 84px; }
+  table.ladder td.num, .pbars .v, .ladder-label { font-size: 10.5px; }
+  /* Too narrow for useful bars: the two values only. */
+  .pbars, .bars-head { grid-template-columns: var(--v-w) var(--v-w); justify-content: end; column-gap: 4px; }
+  .pbar-stack { display: none; }
+  .bars-head .v.model { grid-column: 1; }
+  .bars-head .v.market { grid-column: 2; }
+  .quote-pair { grid-template-columns: 4ch 1.2ch 4ch; }
+  .position-cell .pnl { display: none; }
+  .ladder-facts { gap: var(--sp-1); }
+  .ladder-facts dd { font-size: var(--fs-xs); }
 }

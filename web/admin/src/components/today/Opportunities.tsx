@@ -35,21 +35,21 @@ export function Opportunities({
           <table className="data opp-table">
             <thead>
               <tr>
-                <th>City</th>
-                <th>Local</th>
-                <th>Bracket</th>
-                <th>Side</th>
-                <th className="num" title="Model probability of the side (conservative lower bound)">
+                <th className="opp-city">City</th>
+                <th className="opp-local">Local</th>
+                <th className="opp-bracket">Bracket</th>
+                <th className="opp-side">Side</th>
+                <th className="num opp-p" title="Model probability of the side (conservative lower bound)">
                   Model p (lcb)
                 </th>
-                <th className="num" title="Best ask for the side">
+                <th className="num opp-ask" title="Best ask for the side">
                   Ask
                 </th>
-                <th className="num" title="lcb − ask − fee, per share">
+                <th className="num opp-edge" title="lcb − ask − fee, per share">
                   Edge
                 </th>
-                <th>Flags</th>
-                <th className="num">Position</th>
+                <th className="opp-flags">Flags</th>
+                <th className="num opp-position">Position</th>
               </tr>
             </thead>
             <tbody>

@@ -43,6 +43,10 @@ All notable changes to PolyWeather are documented here. The format follows
   flow, full details on click, and stacked cards on mobile.
 - Today keeps the city filter in the URL (`/?city=London`); position cards
   and order details link to their city on Today.
+- Today is tidier: brackets far below 1% fold into one expandable row,
+  model and market share one aligned column, prices never truncate, event
+  cards in a row have equal heights, and the Opportunities table, overview
+  row and filter toolbar line up.
 
 ### Fixed
 

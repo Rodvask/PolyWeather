@@ -38,6 +38,56 @@ export function isOpenBracket(bracket: Bracket): boolean {
   return !bracket.dead && (bracket.resolved_yes === null || bracket.resolved_yes === undefined);
 }
 
+/** Below these the model and the market both call a bracket out of play. */
+export const QUIET_P = 0.005;
+export const QUIET_MARKET = 0.01;
+
+/**
+ * A bracket with nothing to show: model and market both near zero, no
+ * position, not the bracket holding today's high and not a resolved winner.
+ */
+export function isQuietBracket(bracket: Bracket): boolean {
+  return (
+    !bracket.positions.length &&
+    !bracket.contains_max &&
+    bracket.resolved_yes !== true &&
+    (bracket.p ?? 0) < QUIET_P &&
+    (bracket.market_p ?? 0) < QUIET_MARKET
+  );
+}
+
+export type LadderSegment =
+  | { kind: "row"; bracket: Bracket }
+  | { kind: "fold"; key: string; brackets: Bracket[] };
+
+/** Ladder rows in order, with each run of two or more quiet brackets folded into one segment. */
+export function foldLadder(brackets: Bracket[]): LadderSegment[] {
+  const segments: LadderSegment[] = [];
+  let run: Bracket[] = [];
+  const flush = () => {
+    if (run.length > 1) segments.push({ kind: "fold", key: run[0].market_id, brackets: run });
+    else if (run.length) segments.push({ kind: "row", bracket: run[0] });
+    run = [];
+  };
+  for (const bracket of brackets) {
+    if (isQuietBracket(bracket)) {
+      run.push(bracket);
+      continue;
+    }
+    flush();
+    segments.push({ kind: "row", bracket });
+  }
+  flush();
+  return segments;
+}
+
+/** `11°C or higher` -> `≥11°C`, `43°F or below` -> `≤43°F`; other labels unchanged. */
+export function shortBracketLabel(label: string): string {
+  const match = /^(.*?)\s+or\s+(higher|above|below|lower)$/i.exec(label.trim());
+  if (!match) return label;
+  return `${/higher|above/i.test(match[2]) ? "≥" : "≤"}${match[1]}`;
+}
+
 export interface Opportunity {
   key: string;
   event: EngineEvent;

@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 import type { Bracket, EngineEvent, Summary, TodayEventExtra } from "@/api/types";
 import { CardClock } from "@/components/today/Clock";
-import { disagrees as bracketDisagrees, mapStations } from "@/components/today/model";
+import {
+  disagrees as bracketDisagrees,
+  foldLadder,
+  mapStations,
+  QUIET_MARKET,
+  QUIET_P,
+  shortBracketLabel,
+} from "@/components/today/model";
 import { Opportunities } from "@/components/today/Opportunities";
 import { TempPanel } from "@/components/today/TempChart";
 import { WorldMap } from "@/components/today/WorldMap";
@@ -42,6 +49,32 @@ import {
 import { useMode } from "@/lib/mode";
 
 const STALE_CYCLE_S = 10 * 60;
+const MIN_CHART_HEIGHT = 200;
+
+/**
+ * Gives a chart the height its card is stretched to (the overview row matches
+ * the map card), never less than MIN_CHART_HEIGHT. The chart sits absolutely
+ * inside the measured box, so its own height never feeds back into the row.
+ */
+function FillChart({ children }: { children: (height: number) => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(MIN_CHART_HEIGHT);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.max(MIN_CHART_HEIGHT, Math.floor(entries[0]?.contentRect.height ?? 0));
+      setHeight((current) => (current === next ? current : next));
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="fill-chart" ref={ref}>
+      <div className="fill-chart-inner">{children(height)}</div>
+    </div>
+  );
+}
 
 function SummaryStrip({ summary }: { summary: Summary }) {
   const { kpis, last_cycle: cycle } = summary;
@@ -101,15 +134,18 @@ function SummaryStrip({ summary }: { summary: Summary }) {
   );
 }
 
+/** Bid / ask in fixed slots so the slashes line up down the column. */
 function Quote({ bid, ask }: { bid: number | null; ask: number | null }) {
   return (
-    <>
+    <span className="quote-pair">
       <span className="bid">{centsValue(bid)}</span>
       <span className="sep">/</span>
       <span className="ask">{centsValue(ask)}</span>
-    </>
+    </span>
   );
 }
+
+const barWidth = (value: number | null) => `${Math.min(100, Math.max(0, (value ?? 0) * 100))}%`;
 
 function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold: number }) {
   const classes = [
@@ -122,7 +158,6 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
     .join(" ");
   const resolved = bracket.resolved_yes !== null && bracket.resolved_yes !== undefined;
   const disagrees = bracketDisagrees(bracket, gapThreshold);
-  const width = (value: number | null) => `${Math.min(100, Math.max(0, (value ?? 0) * 100))}%`;
   return (
     <tr className={classes}>
       <td className="ladder-label" title={bracket.label}>
@@ -131,7 +166,7 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
             {bracket.resolved_yes ? "YES" : "NO"}
           </span>
         ) : null}
-        {bracket.label}
+        {shortBracketLabel(bracket.label)}
       </td>
       <td
         className={`bars-cell${disagrees ? " disagree" : ""}`}
@@ -141,17 +176,19 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
         }
       >
         <div className="pbars">
-          <span className="pbar model">
-            <i style={{ width: width(bracket.p) }} />
+          <span className="pbar-stack" aria-hidden="true">
+            <span className="pbar model">
+              <i style={{ width: barWidth(bracket.p) }} />
+            </span>
+            <span className="pbar market">
+              <i style={{ width: barWidth(bracket.market_p) }} />
+            </span>
           </span>
-          <span className="v mono">{prob(bracket.p)}</span>
-          <span className="pbar market">
-            <i style={{ width: width(bracket.market_p) }} />
-          </span>
-          <span className="v market mono">{prob(bracket.market_p)}</span>
+          <span className="v model">{prob(bracket.p)}</span>
+          <span className="v market">{prob(bracket.market_p)}</span>
         </div>
       </td>
-      <td className="num muted lcb-cell">{prob(bracket.p_lcb)}</td>
+      <td className="num lcb-cell">{prob(bracket.p_lcb)}</td>
       <td className="num quote">
         <Quote bid={bracket.yes_bid} ask={bracket.yes_ask} />
       </td>
@@ -176,6 +213,95 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
         )}
       </td>
     </tr>
+  );
+}
+
+/** One muted row standing in for a run of out-of-play brackets; click to show them. */
+function FoldRow({ brackets, open, onToggle }: { brackets: Bracket[]; open: boolean; onToggle: () => void }) {
+  const first = shortBracketLabel(brackets[0].label);
+  const last = shortBracketLabel(brackets[brackets.length - 1].label);
+  return (
+    <tr className={`fold-row${open ? " open" : ""}`}>
+      <td colSpan={6}>
+        <button
+          type="button"
+          className="fold-toggle"
+          aria-expanded={open}
+          onClick={onToggle}
+          title={`Model below ${pct(QUIET_P)} and market below ${pct(QUIET_MARKET, 0)}, no position, not the bracket holding the high`}
+        >
+          <span className="fold-caret" aria-hidden="true">
+            ▸
+          </span>
+          <span>
+            {open ? "Hide " : ""}
+            {brackets.length} brackets below {pct(QUIET_MARKET, 0)}
+          </span>
+          <span className="fold-range">
+            {first} – {last}
+          </span>
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+function LadderTable({ brackets, gapThreshold }: { brackets: Bracket[]; gapThreshold: number }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const segments = useMemo(() => foldLadder(brackets), [brackets]);
+  const toggle = (key: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  return (
+    <table className="ladder">
+      <thead>
+        <tr>
+          <th className="col-label">Bracket</th>
+          <th
+            className="num col-bars"
+            title={`Model probability (blue) vs market-implied YES probability (%): mid of the YES bid/ask, else 1 − mid of the NO bid/ask. Amber when they disagree by ≥ ${Math.round(gapThreshold * 100)} points.`}
+          >
+            <span className="bars-head">
+              <span className="v model">Model</span>
+              <span className="v market">Mkt</span>
+            </span>
+          </th>
+          <th className="num col-lcb lcb-cell" title="Lower confidence bound of the model probability (%)">
+            lcb
+          </th>
+          <th className="num col-quote" title="YES best bid / best ask, in cents">
+            YES b/a
+          </th>
+          <th className="num col-quote" title="NO best bid / best ask, in cents">
+            NO b/a
+          </th>
+          <th className="num col-position">Position</th>
+        </tr>
+      </thead>
+      <tbody>
+        {segments.map((segment) => {
+          if (segment.kind === "row") {
+            return (
+              <BracketRow key={segment.bracket.market_id} bracket={segment.bracket} gapThreshold={gapThreshold} />
+            );
+          }
+          const isOpen = open.has(segment.key);
+          return (
+            <Fragment key={segment.key}>
+              <FoldRow brackets={segment.brackets} open={isOpen} onToggle={() => toggle(segment.key)} />
+              {isOpen
+                ? segment.brackets.map((bracket) => (
+                    <BracketRow key={bracket.market_id} bracket={bracket} gapThreshold={gapThreshold} />
+                  ))
+                : null}
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -222,8 +348,10 @@ function EventCard({
     >
       <header className="ladder-head">
         <div className="ladder-title">
-          <span className="ladder-city">{event.city}</span>
-          <span className="mono muted">{event.icao}</span>
+          <span className="ladder-name">
+            <span className="ladder-city">{event.city}</span>
+            <span className="ladder-icao">{event.icao}</span>
+          </span>
           <span className="ladder-date">{day(event.target_date)}</span>
           <CardClock
             timeZone={extra?.timezone}
@@ -246,54 +374,30 @@ function EventCard({
           <EventStatusPill status={event.status} />
         </div>
       </header>
-      <div className="ladder-facts">
-        <span>
-          High <strong className="mono">{temp(event.max_so_far, event.unit)}</strong>
-        </span>
-        <span>
-          Now <strong className="mono">{temp(event.current_temp, event.unit)}</strong>
-        </span>
-        <span className={obsTone === "neutral" ? "" : `${obsTone}-text`}>
-          Obs <span className="mono">{ago(event.obs_age_s)}</span>
-        </span>
-        <span>
-          Analogs <span className="mono">{event.analog_days}</span>
-        </span>
-        {event.exposure > 0 ? (
-          <span>
-            Exposure <strong className="mono">{money(event.exposure)}</strong>
-          </span>
-        ) : null}
-      </div>
+      <dl className="ladder-facts">
+        <div>
+          <dt>High</dt>
+          <dd>{temp(event.max_so_far, event.unit)}</dd>
+        </div>
+        <div>
+          <dt>Now</dt>
+          <dd>{temp(event.current_temp, event.unit)}</dd>
+        </div>
+        <div className={obsTone === "neutral" ? "" : `${obsTone}-text`}>
+          <dt>Obs age</dt>
+          <dd>{ago(event.obs_age_s)}</dd>
+        </div>
+        <div>
+          <dt>Analogs</dt>
+          <dd>{event.analog_days}</dd>
+        </div>
+        <div>
+          <dt>Exposure</dt>
+          <dd className={event.exposure > 0 ? "" : "muted"}>{event.exposure > 0 ? money(event.exposure) : "—"}</dd>
+        </div>
+      </dl>
       {event.brackets.length ? (
-        <table className="ladder">
-          <thead>
-            <tr>
-              <th>Bracket</th>
-              <th
-                className="num col-bars"
-                title={`Model probability (blue) vs market-implied YES probability (%): mid of the YES bid/ask, else 1 − mid of the NO bid/ask. Amber when they disagree by ≥ ${Math.round(gapThreshold * 100)} points.`}
-              >
-                Model · Mkt %
-              </th>
-              <th className="num col-lcb lcb-cell" title="Lower confidence bound of the model probability (%)">
-                lcb
-              </th>
-              <th className="num col-quote" title="YES best bid / best ask, in cents">
-                YES b/a
-              </th>
-              <th className="num col-quote" title="NO best bid / best ask, in cents">
-                NO b/a
-              </th>
-              <th className="num col-position">Position</th>
-            </tr>
-          </thead>
-          <tbody>
-            {event.brackets.map((bracket) => (
-              <BracketRow key={bracket.market_id ?? bracket.label} bracket={bracket} gapThreshold={gapThreshold} />
-            ))}
-          </tbody>
-        </table>
+        <LadderTable brackets={event.brackets} gapThreshold={gapThreshold} />
       ) : (
         <Empty title="No brackets" />
       )}
@@ -426,16 +530,20 @@ export function TodayPage() {
         }}
       />
       <div className="today-overview">
-        <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush>
-          <LineChart
-            label="Equity curve"
-            series={series}
-            height={200}
-            yFormat={(value) => money(value)}
-            xFormat={xFormat}
-            reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-            empty="The engine has not recorded any cycles in this mode yet."
-          />
+        <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush className="equity-card">
+          <FillChart>
+            {(height) => (
+              <LineChart
+                label="Equity curve"
+                series={series}
+                height={height}
+                yFormat={(value) => money(value)}
+                xFormat={xFormat}
+                reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
+                empty="The engine has not recorded any cycles in this mode yet."
+              />
+            )}
+          </FillChart>
         </Card>
         <Card title="Stations" sub="Most actionable state per station; click a dot to show only that city" flush>
           <WorldMap
@@ -449,23 +557,25 @@ export function TodayPage() {
       <div className="section-bar">
         <div className="section-title">
           <h2>Events</h2>
-          <span className="muted">
-            {events.data ? `${events.data.events.length} events · ${events.data.cities} cities` : "loading…"}
-          </span>
-          {statusCounts.map(([status, count]) => (
-            <span key={status} className="status-count">
-              {eventStatusLabel(status)} <strong className="mono">{count}</strong>
+          <div className="section-counts">
+            <span className="muted">
+              {events.data ? `${events.data.events.length} events · ${events.data.cities} cities` : "loading…"}
             </span>
-          ))}
-          <span
-            className="status-count"
-            title={`The engine only opens positions when the open tail is ≤ ${pct(threshold)}`}
-          >
-            Anchored <strong className="mono">{anchoredCount}</strong>
-            <span className="muted">(tail ≤ {pct(threshold, 0)})</span>
-          </span>
+            {statusCounts.map(([status, count]) => (
+              <span key={status} className="status-count">
+                {eventStatusLabel(status)} <strong className="mono">{count}</strong>
+              </span>
+            ))}
+            <span
+              className="status-count"
+              title={`The engine only opens positions when the open tail is ≤ ${pct(threshold)}`}
+            >
+              Anchored <strong className="mono">{anchoredCount}</strong>
+              <span className="muted">(tail ≤ {pct(threshold, 0)})</span>
+            </span>
+          </div>
         </div>
-        <div className="filters">
+        <div className="filters events-toolbar">
           {city ? (
             <span className="city-chip">
               {city}
@@ -478,13 +588,16 @@ export function TodayPage() {
             className="input"
             type="search"
             placeholder="Search city or ICAO"
+            aria-label="Search events by city or ICAO"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Held only" />
-          <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Anchored only" />
-          <Toggle checked={hideClosed} onChange={setHideClosed} label="Hide closed" />
-          <Toggle checked={showInactive} onChange={setShowInactive} label={`Show inactive (${inactiveCount})`} />
+          <div className="toggle-group">
+            <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Held only" />
+            <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Anchored only" />
+            <Toggle checked={hideClosed} onChange={setHideClosed} label="Hide closed" />
+            <Toggle checked={showInactive} onChange={setShowInactive} label={`Show inactive (${inactiveCount})`} />
+          </div>
         </div>
       </div>
       {events.isError ? (
