@@ -41,6 +41,8 @@ All notable changes to PolyWeather are documented here. The format follows
 - Orders groups orders by day with daily totals, shows the signal behind each
   order as chips (model p, lower bound, edge or exit route), a signed cash
   flow, full details on click, and stacked cards on mobile.
+- Today keeps the city filter in the URL (`/?city=London`); position cards
+  and order details link to their city on Today.
 
 ### Fixed
 
