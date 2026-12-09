@@ -16,6 +16,7 @@ from scripts.check_commit_messages import problems
         "fix(admin): show `ENGINE_MODE` in the header",
         "feat(brand): PolyWeather identity for README and dashboard",
         "fixup! feat(engine): add a re-entry cooldown",
+        "build(deps): bump the python group across 1 directory with 5 updates (#11)",
     ],
 )
 def test_valid_subjects(subject: str) -> None:

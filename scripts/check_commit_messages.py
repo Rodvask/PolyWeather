@@ -23,12 +23,15 @@ _HEADER = re.compile(
     r"(?P<breaking>!)?: (?P<description>\S.*)$"
 )
 _EXEMPT = re.compile(r"^(fixup!|squash!|amend!) ")
+# GitHub appends " (#123)" to squash-merged titles; it does not count.
+_PR_SUFFIX = re.compile(r" \(#\d+\)$")
 
 
 def problems(subject: str) -> list[str]:
     """Return why ``subject`` breaks the rules; empty when it is valid."""
     if _EXEMPT.match(subject):
         return []
+    subject = _PR_SUFFIX.sub("", subject)
     match = _HEADER.match(subject)
     if match is None:
         return [
