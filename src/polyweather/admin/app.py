@@ -359,6 +359,13 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown event")
         return _send(payload)
 
+    @app.get("/api/v1/strategy", tags=["read"])
+    def strategy(
+        mode: Mode = "paper",
+        store: AdminStore = Depends(store_dependency),  # noqa: B008
+    ) -> JSONResponse:
+        return _send(store.strategy(mode, datetime.now(UTC)))
+
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str) -> Response:
         if full_path.startswith("api/"):

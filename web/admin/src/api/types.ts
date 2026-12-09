@@ -280,6 +280,28 @@ export interface Performance {
   daily: DailyPnl[];
   by_city: (GroupStats & { city: string })[];
   by_side: (GroupStats & { side: Side })[];
+  equity_split: EquitySplit;
+}
+
+export interface EquitySplitPoint {
+  at: string;
+  realized: number | null;
+  marked: number | null;
+  drawdown: number | null;
+  drawdown_pct: number | null;
+  marked_drawdown: number | null;
+  marked_drawdown_pct: number | null;
+}
+
+/** Realized equity (cash + open cost basis) against marked equity (cash + bids). */
+export interface EquitySplit {
+  points: EquitySplitPoint[];
+  realized: number | null;
+  marked: number | null;
+  max_drawdown: number | null;
+  max_drawdown_pct: number | null;
+  marked_max_drawdown: number | null;
+  marked_max_drawdown_pct: number | null;
 }
 
 export type JournalExit = "open" | "settled_won" | "settled_lost" | "sold";
@@ -379,6 +401,72 @@ export interface SystemView {
   event_status: Record<string, number>;
   metar: MetarFreshness[];
   data_health: DataHealthRow[];
+}
+
+export interface EnginePolicy {
+  min_prob: number;
+  min_edge: number;
+  fee_rate: number;
+  kelly_fraction: number;
+  max_order_fraction: number;
+  max_event_fraction: number;
+  max_total_fraction: number;
+  take_profit: number;
+  exit_margin: number;
+  min_notional: number;
+}
+
+/** The public engine configuration a cycle records (older cycles may lack keys). */
+export interface EngineConfigView {
+  mode?: Mode;
+  bankroll?: number;
+  policy?: Partial<EnginePolicy>;
+  interval_s?: number;
+  stations?: string[] | null;
+  window_days?: number;
+  min_analogs?: number;
+  max_open_tail?: number;
+  max_obs_age_min?: number;
+  daily_loss_limit?: number;
+  rebuy_cooldown_min?: number;
+  notifications?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ConfigChange {
+  key: string;
+  kind: "added" | "removed" | "changed";
+  old: unknown;
+  new: unknown;
+}
+
+export interface ConfigHistoryEntry {
+  cycle_id: number;
+  at: string;
+  initial: boolean;
+  changes: ConfigChange[];
+}
+
+export interface StrategyStation {
+  icao: string;
+  station_id: string;
+  cities: string;
+  unit: string;
+  events: number;
+  priced: number;
+}
+
+export interface StrategyView {
+  mode: Mode;
+  now: string;
+  account: Account | null;
+  config: EngineConfigView | null;
+  config_cycle_id: number | null;
+  config_at: string | null;
+  defaults: EngineConfigView;
+  stations: StrategyStation[];
+  station_days: number;
+  history: ConfigHistoryEntry[];
 }
 
 /** Quantiles of the final daily high, in the ladder unit. */
