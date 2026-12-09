@@ -34,10 +34,13 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
-          if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            range="origin/main..$AFTER"
-          else
+          # A new or force-pushed (rebased) branch has no usable "before":
+          # check what it adds on top of main instead.
+          if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null \
+             && git merge-base --is-ancestor "$BEFORE" "$AFTER"; then
             range="$BEFORE..$AFTER"
+          else
+            range="origin/main..$AFTER"
           fi
           python scripts/check_commit_messages.py --range "$range"
 
