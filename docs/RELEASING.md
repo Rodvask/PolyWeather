@@ -1,8 +1,9 @@
 # Releasing PolyWeather
 
 PolyWeather uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are cut by a
-maintainer by hand; every merged change already lives on `main`.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A maintainer starts a
+release with one button; the version, CHANGELOG, tag and GitHub Release are
+produced by workflows. Every merged change already lives on `main`.
 
 ## Version policy
 
@@ -50,35 +51,46 @@ how the code changed.
 
 ## Release checklist
 
+1. Check that `## [Unreleased]` in `CHANGELOG.md` reads well: it becomes the
+   release notes.
+2. Open **Actions → Prepare release → Run workflow** on `main` (or
+   `gh workflow run prepare-release.yml -f name="Short name" -f summary="..."`)
+   with:
+   - **name**: short release name; the release is titled `vX.Y.Z: <name>`;
+   - **summary**: one or two sentences on what the release is about;
+   - **bump**: `auto` reads the Unreleased sections: only `Fixed`,
+     `Security` or `Notes` is a PATCH, anything else a MINOR. Choose `major`
+     explicitly;
+   - **dry_run**: shows the version, the CHANGELOG diff and the release body in
+     the run summary without changing anything.
+3. The workflow opens a `chore(release): vX.Y.Z` pull request that bumps
+   `pyproject.toml` and `uv.lock` and moves the Unreleased entries into
+   `## [X.Y.Z] - YYYY-MM-DD`, and starts CI on it. Add `### Upgrade notes` or
+   edit the notes on that branch if needed.
+4. Squash-merge it when CI is green. `tag-release.yml` tags the merge commit
+   `vX.Y.Z` with the release name and calls `release.yml`, which checks that
+   the tag matches `pyproject.toml`, runs lint and tests, builds the packages
+   and publishes the release. Check it with `gh release view vX.Y.Z`.
+
+If the release workflow fails before publishing, fix forward on `main` and
+release the next PATCH; never move the tag.
+
+### By hand
+
+The workflows only automate these steps; without them a release is:
+
 ```bash
-# 1. Start from a green, up-to-date, clean main.
-git switch main
-git pull --ff-only
-git status --short            # must be empty
-make check
-
-# 2. Bump the version (updates pyproject.toml and uv.lock).
-uv version --bump minor       # or: --bump patch
-uv version                    # confirm X.Y.Z
-
-# 3. In CHANGELOG.md, move the Unreleased entries into
-#    "## [X.Y.Z] - YYYY-MM-DD", add the summary sentence (and Upgrade notes),
-#    leave an empty "## [Unreleased]" above it, and update the compare links.
-make release-notes VERSION=X.Y.Z   # preview the release body
-git add pyproject.toml uv.lock CHANGELOG.md
-git commit -m "chore(release): vX.Y.Z"
-git push origin main
-
-# 4. When CI on that commit is green, tag it with a short release name.
-git tag -a vX.Y.Z -m "Short release name"
-git push origin vX.Y.Z
+git switch main && git pull --ff-only && make check
+uv version --bump minor                   # or: --bump patch
+# Move the Unreleased entries into "## [X.Y.Z] - YYYY-MM-DD" with a summary
+# (scripts/prepare_release.py does this) and update the compare links.
+make release-notes VERSION=X.Y.Z          # preview the release body
+git commit -am "chore(release): vX.Y.Z" -m "Release-Name: Short release name"
+git push origin main                      # tag-release.yml tags and publishes
 ```
 
-Pushing the tag runs `.github/workflows/release.yml`: it checks that the tag
-matches `pyproject.toml`, runs lint and tests, builds the packages, and
-publishes the release. Watch it with `gh run watch` and check the result with
-`gh release view vX.Y.Z`. If the workflow fails before publishing, fix forward
-on `main` and release the next PATCH; never move the tag.
+A tag pushed by hand (`git tag -a vX.Y.Z -m "Short release name"`,
+`git push origin vX.Y.Z`) also publishes through `release.yml`.
 
 ## Deploying a release
 
@@ -117,7 +129,15 @@ updates and private vulnerability reporting are enabled.
 
 ## Automation
 
-Releases stay manual while the project has one maintainer. When outside
-contributions make that a bottleneck, adopt release-please: it builds release
-pull requests from Conventional Commits and the `Unreleased` section without
-changing these rules.
+| Workflow | Trigger | Does |
+|---|---|---|
+| `prepare-release.yml` | Run workflow (manual) | Bumps the version, cuts the CHANGELOG section, opens the release pull request and dispatches CI on it |
+| `tag-release.yml` | `chore(release): vX.Y.Z` commit on `main` | Creates the annotated tag from the `Release-Name:` line and calls `release.yml` |
+| `release.yml` | `vX.Y.Z` tag pushed, or called | Verifies, tests, builds and publishes the GitHub Release |
+
+Pushes and pull requests made with `GITHUB_TOKEN` start no other workflows,
+so the release pull request gets CI through `workflow_dispatch` and the tag is
+published by calling `release.yml` directly. The repository setting *Allow
+GitHub Actions to create and approve pull requests* must stay enabled.
+release-please was not adopted: it writes the changelog from commit subjects,
+while this project keeps a curated changelog with summaries and upgrade notes.

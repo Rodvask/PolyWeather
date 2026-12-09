@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  # Release pull requests are opened by GITHUB_TOKEN, which starts no push or
+  # pull_request runs; prepare-release.yml dispatches CI on their branch.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -43,6 +46,10 @@ jobs:
             range="origin/main..$AFTER"
           fi
           python scripts/check_commit_messages.py --range "$range"
+
+      - name: Dispatched branch
+        if: github.event_name == 'workflow_dispatch'
+        run: python scripts/check_commit_messages.py --range "origin/main..$GITHUB_SHA"
 
   test:
     runs-on: ubuntu-latest

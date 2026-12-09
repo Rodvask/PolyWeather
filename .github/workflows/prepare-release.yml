@@ -1,0 +1,99 @@
+name: Prepare release
+
+# Actions → "Prepare release" → Run workflow. Opens a "chore(release): vX.Y.Z"
+# pull request that bumps the version and moves the Unreleased CHANGELOG
+# entries into the new version. Merging it tags and publishes the release
+# (tag-release.yml). With dry_run it only shows the changes.
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Short release name (becomes "vX.Y.Z: <name>")
+        required: true
+        type: string
+      summary:
+        description: One or two sentences on what the release is about
+        required: true
+        type: string
+      bump:
+        description: Version bump; auto reads the Unreleased sections
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      dry_run:
+        description: Only show the version and the changes
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: prepare-release
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Cut the CHANGELOG and bump the version
+        id: cut
+        env:
+          SUMMARY: ${{ inputs.summary }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          current="$(uv version --short)"
+          version="$(python3 scripts/prepare_release.py --current "$current" \
+            --summary "$SUMMARY" --bump "$BUMP" --date "$(date -u +%F)")"
+          uv version "$version" --no-sync
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "### v$current → v$version"
+            echo
+            echo '```diff'
+            git diff
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release notes preview
+        env:
+          VERSION: ${{ steps.cut.outputs.version }}
+        run: python3 scripts/release_notes.py "$VERSION" | tee notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open the release pull request
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.cut.outputs.version }}
+          NAME: ${{ inputs.name }}
+        run: |
+          branch="release/v$VERSION"
+          title="chore(release): v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add CHANGELOG.md pyproject.toml uv.lock
+          git commit -m "$title" -m "Release-Name: $NAME"
+          git push origin "$branch"
+          {
+            echo "Merging this pull request tags \`v$VERSION\` and publishes the release **v$VERSION: $NAME**."
+            echo "Edit CHANGELOG.md on this branch to adjust the notes before merging."
+            echo
+            echo "Release-Name: $NAME"
+            echo
+            echo "---"
+            echo
+            cat notes.md
+          } > body.md
+          gh pr create --base main --head "$branch" --title "$title" --body-file body.md
+          # Pushes made with GITHUB_TOKEN do not start CI; run it on the branch
+          # so the required checks report on the pull request.
+          gh workflow run ci.yml --ref "$branch"

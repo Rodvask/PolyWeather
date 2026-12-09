@@ -6,6 +6,13 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- One-button releases: **Actions → Prepare release** picks the next version
+  from the changelog, cuts the release section and opens a
+  `chore(release): vX.Y.Z` pull request; merging it tags and publishes the
+  release (`docs/RELEASING.md`).
+
 ## [0.4.0] - 2026-12-09
 
 The first day of paper trading showed where the engine lost money: it bought

@@ -1,0 +1,58 @@
+name: Tag release
+
+# A "chore(release): vX.Y.Z" commit on main (normally the merged pull request
+# from prepare-release.yml) is tagged with the name from its "Release-Name:"
+# line and published. Tags pushed by hand keep publishing through release.yml.
+on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    if: startsWith(github.event.head_commit.message, 'chore(release): v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Create the tag
+        id: tag
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          tag="v$(uv version --short)"
+          subject="$(printf '%s\n' "$MESSAGE" | head -n1)"
+          case "$subject" in
+            "chore(release): $tag"|"chore(release): $tag (#"*) ;;
+            *) echo "subject '$subject' does not match $tag"; exit 1 ;;
+          esac
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; it was published when it was pushed"
+            exit 0
+          fi
+          python3 scripts/release_notes.py "${tag#v}" > /dev/null
+          name="$(printf '%s\n' "$MESSAGE" | sed -n 's/^Release-Name: //p' | head -n1)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "${name:-PolyWeather $tag}" "$GITHUB_SHA"
+          git push origin "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # A tag pushed with GITHUB_TOKEN does not start release.yml; call it.
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
