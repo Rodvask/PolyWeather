@@ -121,6 +121,27 @@ def test_take_profit_sells_at_or_above_the_threshold() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("holding_shares", "bids", "sold"),
+    [
+        # Only 0.02 shares clear the model value: wait for depth, no dust sell.
+        (1.31, ((0.79, 0.02), (0.70, 100.0)), None),
+        # A partial sell above the exchange minimum and min_notional goes ahead.
+        (20.0, ((0.79, 6.0), (0.70, 100.0)), 6.0),
+        # The whole (small) remainder is sold even below the minimum.
+        (1.31, ((0.79, 5.0),), 1.31),
+    ],
+)
+def test_fair_value_exit_skips_dust_partial_sells(holding_shares, bids, sold) -> None:
+    holding = Holding("n", NO, "m1", shares=holding_shares, cost=holding_shares * 0.8)
+    contract = _contract("n", side=NO, p=0.737, p_lcb=0.69)
+    action = plan_exit(holding, contract, _book("n", bids=bids), POLICY)
+    if sold is None:
+        assert action is None
+    else:
+        assert action is not None and action.shares == pytest.approx(sold)
+
+
 def test_decide_event_exits_still_run_when_entries_are_paused() -> None:
     holding = Holding("y", YES, "m1", shares=10.0, cost=9.0)
     books = {"y": _book("y", bids=((0.995, 100.0),), asks=((0.996, 100.0),))}

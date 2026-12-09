@@ -44,6 +44,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Exits no longer sell a position in dust: a partial sell below the exchange
+  minimum or $1 waits for more depth; selling the whole holding is always
+  allowed.
 - The engine no longer enters a position from shortly before the next routine
   METAR is due until that report arrives (`ENGINE_REPORT_GUARD_MIN`, default
   5 minutes). Most losing paper trades were bought in that window, on a

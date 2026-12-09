@@ -222,7 +222,10 @@ def plan_exit(
     ``fair_value``: the bid net of fee is at least ``p + exit_margin``, so
     holding is worth less than selling. ``take_profit``: the bid reached the
     take-profit price. Only levels meeting the same test are consumed, and the
-    exchange limit is the worst level consumed.
+    exchange limit is the worst level consumed. A partial sell smaller than the
+    exchange minimum or ``min_notional`` waits for more depth instead of
+    dribbling the position out in dust; selling the whole holding is always
+    allowed.
     """
     if holding.shares < _EPS or book.best_bid is None:
         return None
@@ -240,6 +243,9 @@ def plan_exit(
 
     fill = walk(book.bids, holding.shares, ok, policy.fee_rate)
     if fill.shares < _EPS:
+        return None
+    partial = fill.shares < holding.shares - _EPS
+    if partial and (fill.shares < book.min_order_size or fill.notional < policy.min_notional):
         return None
     return Action(
         action=SELL,
