@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 import type { Bracket, EngineEvent, Summary, TodayEventExtra } from "@/api/types";
@@ -329,7 +330,22 @@ export function TodayPage() {
   const [onlyAnchored, setOnlyAnchored] = useState(false);
   const [hideClosed, setHideClosed] = useState(true);
   const [showInactive, setShowInactive] = useState(false);
-  const [city, setCity] = useState<string | null>(null);
+  // The city filter lives in the URL (?city=London) so other pages can link to it.
+  const [params, setParams] = useSearchParams();
+  const city = params.get("city");
+  const setCity = useCallback(
+    (next: string | null) =>
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current);
+          if (next) updated.set("city", next);
+          else updated.delete("city");
+          return updated;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
   const [focusId, setFocusId] = useState<string | null>(null);
   const today = useQuery({ queryKey: queryKeys.today, queryFn: api.today });
 
@@ -425,7 +441,7 @@ export function TodayPage() {
           <WorldMap
             stations={stations}
             selectedCity={city}
-            onSelect={(next) => setCity((current) => (current === next ? null : next))}
+            onSelect={(next) => setCity(city === next ? null : next)}
           />
         </Card>
       </div>

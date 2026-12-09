@@ -97,9 +97,9 @@ export function OpenPositionCard({
 
   return (
     <Link
-      to={`/orders?city=${encodeURIComponent(position.city)}`}
+      to={`/?city=${encodeURIComponent(position.city)}`}
       className={`pos-card${atRisk ? " at-risk" : ""}`}
-      title={`Show the orders for ${position.city}`}
+      title={`Show ${position.city} on Today`}
     >
       <header className="pos-head">
         <div className="pos-title">
@@ -186,7 +186,7 @@ export function OpenPositionCard({
       </dl>
       <footer className="pos-foot">
         <span>{position.mark_at ? `Marked ${ago(markAge)}` : "Unmarked: no bid yet"}</span>
-        <span className="pos-foot-link">Orders →</span>
+        <span className="pos-foot-link">Today →</span>
       </footer>
     </Link>
   );

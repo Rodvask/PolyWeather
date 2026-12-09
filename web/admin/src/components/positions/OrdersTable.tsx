@@ -150,6 +150,9 @@ function Detail({ order, onCity }: { order: Order; onCity: (city: string) => voi
         </div>
       </dl>
       <div className="order-links">
+        <Link className="button" to={`/?city=${encodeURIComponent(order.city)}`}>
+          {order.city} on Today
+        </Link>
         <Link className="button" to={`/positions?q=${encodeURIComponent(order.city)}`}>
           Positions in {order.city}
         </Link>
