@@ -22,6 +22,17 @@ All notable changes to PolyWeather are documented here. The format follows
 - Performance has a trade journal (entry probability, price, exit route,
   P&L per position) and a calibration table of our own closed trades by
   entry probability (`/api/v1/journal`).
+- Today has an Opportunities panel (best edges on anchored days), a world map
+  of the stations by state, a temperature chart per city with today's METARs
+  and the p10–p90 outlook of the final high, model-versus-market bars, and a
+  countdown to the end of each local day (migration `0037`).
+- A Strategy page explains the active configuration in plain English and
+  lists every configuration change over time (`/api/v1/strategy`).
+- Performance separates realized equity from equity marked at the best bid,
+  and computes drawdown on realized equity.
+- Light theme (follows the operating system, toggle in the header),
+  self-hosted Inter and JetBrains Mono fonts, a mobile layout with a bottom
+  tab bar, and automatic refresh every 30 s with an "updated X ago" indicator.
 
 ### Changed
 

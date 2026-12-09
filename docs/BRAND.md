@@ -68,7 +68,8 @@ else.
 body text. Use Deep Blue for small blue text on light backgrounds and Sky on
 dark ones.
 
-**The dashboard.** It keeps its dark theme. `--accent` is Sky. The P&L and
+**The dashboard.** It has a dark and a light theme; the default follows the
+operating system. `--accent` is Sky on dark and Deep Blue on light. The P&L and
 status colours (`--up` green, `--down` red, `--warn`, `--live`) are functional,
 not part of the brand, so do not recolour them to match it.
 
@@ -78,8 +79,9 @@ The wordmark is set in **Inter Display Bold**, 36 px on the 64 px logo grid,
 with the font's own kerning. "Poly" is drawn in Ink or Paper and "Weather" in
 Poly Blue or Sky. The glyphs are converted to outlines, so the logo looks the
 same everywhere. Inter is © Rasmus Andersson and licensed under the SIL Open
-Font License 1.1. UI text uses the dashboard's system stack (`Inter,
-ui-sans-serif, -apple-system, …`).
+Font License 1.1. The dashboard self-hosts Inter for text and tabular numbers
+and JetBrains Mono for codes and timestamps (both OFL, licenses next to the
+files in `web/admin/src/assets/fonts/`).
 
 ## Clear space and minimum size
 
