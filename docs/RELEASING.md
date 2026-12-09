@@ -86,15 +86,24 @@ Migrations run automatically and can drop data (for example `0035`); take a
 
 ## Hotfix
 
-Branch from the released tag, make the smallest fix with a PATCH changelog
-entry, merge it into `main`, and release from `main`:
+Fix the bug on `main` with the smallest change and a PATCH changelog entry,
+then release from `main` with `--bump patch`. `main` requires a linear
+history, so a fix first made on a branch from the released tag is
+cherry-picked, never merged:
 
 ```bash
 git switch -c hotfix/vX.Y.Z+1 vX.Y.Z
-# fix + test + changelog
-git switch main && git merge --no-ff hotfix/vX.Y.Z+1
+# fix + test + changelog, commit
+git switch main && git cherry-pick hotfix/vX.Y.Z+1
 # then follow the release checklist with --bump patch
 ```
+
+## Repository settings
+
+`main` is protected: CI jobs `test`, `frontend` and `docker` must pass, force
+pushes and deletion are blocked, and history must be linear. Pull requests are
+squash-merged only. Secret scanning with push protection, Dependabot security
+updates and private vulnerability reporting are enabled.
 
 ## Automation
 
