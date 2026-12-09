@@ -38,6 +38,24 @@ def test_build_traces_uses_t_group_rounds_half_up_and_drops_speci() -> None:
     assert build_traces(rows, TZ, Unit.C)[date(2026, 7, 1)].values == (21, 20)
 
 
+def test_half_hourly_reports_labelled_speci_count_but_scattered_speci_do_not() -> None:
+    # 10 days of :00 routine + :30 "speci" (IEM's label for half-hourly METARs)
+    # and one genuine SPECI at :12 that is warmer than anything else.
+    rows = []
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    warm = start + timedelta(days=2, hours=7, minutes=30)
+    for half_hour in range(10 * 48):
+        at = start + timedelta(minutes=30 * half_hour)
+        kind = "routine" if at.minute == 0 else "speci"
+        temp = 13 if at == warm else 12
+        rows.append(_row(at, f"ZUUU {at:%d%H%M}Z CAVOK {temp:02d}/00 Q1020", kind=kind))
+    speci_at = start + timedelta(days=2, hours=7, minutes=12)
+    rows.append(_row(speci_at, "ZUUU 030712Z 20/00 Q1020", kind="speci"))
+    day = build_traces(rows, "UTC", Unit.C)[date(2026, 12, 3)]
+    assert len(day.values) == 48
+    assert max(day.values) == 13  # the :30 report counts, the :12 SPECI does not
+
+
 def _day(day: date, values: list[int]) -> DayTrace:
     # Hourly reports at hh:53, 24 per day, so every analog is complete.
     return DayTrace(day=day, minutes=tuple(h * 60 + 53 for h in range(24)), values=tuple(values))

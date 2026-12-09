@@ -158,6 +158,21 @@ class EngineStore:
         ).fetchall()
         return frozenset(row[0] for row in rows)
 
+    def last_buys(self, mode: str) -> dict[str, datetime]:
+        """Latest filled BUY per event, for events with open positions."""
+        rows = self.conn.execute(
+            """
+            SELECT o.event_id, max(o.created_at)
+            FROM engine_orders o
+            JOIN engine_positions p ON p.mode = o.mode AND p.event_id = o.event_id
+            WHERE o.mode = %s AND o.action = 'BUY' AND o.filled_shares > 0
+              AND p.status = 'open'
+            GROUP BY o.event_id
+            """,
+            (mode,),
+        ).fetchall()
+        return {event_id: at for event_id, at in rows}
+
     def insert_cycle(self, mode: str, started_at: datetime) -> int:
         row = self.conn.execute(
             """

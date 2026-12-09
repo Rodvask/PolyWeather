@@ -336,6 +336,7 @@ class Engine:
         blocked = self.store.recent_sells(
             mode, now - timedelta(minutes=self.config.rebuy_cooldown_min)
         )
+        last_buys = self.store.last_buys(mode)
         for view in views:
             if not view.priced:
                 continue
@@ -357,6 +358,12 @@ class Engine:
                 for row in positions.values()
                 if row.status == "open" and row.event_id == view.ladder.event_id
             )
+            # Add to an event only after a new observation: buying again on
+            # the same information only concentrates risk at a worse price.
+            last_buy = last_buys.get(view.ladder.event_id)
+            fresh = last_buy is None or (
+                view.last_obs_at is not None and view.last_obs_at > last_buy
+            )
             budget = Budget(
                 equity=equity,
                 cash=cash,
@@ -365,6 +372,7 @@ class Engine:
                 # Entries only once the day is anchored by what was observed;
                 # exits are always allowed.
                 allow_entries=allow_entries
+                and fresh
                 and view.open_tail is not None
                 and view.open_tail <= self.config.max_open_tail,
             )
@@ -372,6 +380,8 @@ class Engine:
                 view.contracts, books, holdings, self.config.policy, budget,
                 blocked_tokens=blocked,
             )
+            if any(action.action == BUY for action in actions):
+                last_buys[view.ladder.event_id] = now
             for action in actions:
                 delta = self._execute(view, action, positions, now, cycle_id)
                 report.orders += 1

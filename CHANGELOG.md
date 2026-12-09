@@ -20,6 +20,16 @@ All notable changes to PolyWeather are documented here. The format follows
 - The README explains the strategy with a worked example and a flow diagram,
   shows the dashboard, and covers quick start, configuration and going live.
 
+### Fixed
+
+- Half-hourly METARs that the IEM archive labels "speci" (the :20/:30
+  reports of most non-US stations) now count as routine reports, so the
+  station history used by the model is complete. Genuine SPECIs, scattered
+  across the hour, are still excluded.
+- The engine adds to a position only after a new observation arrives;
+  previously it could buy the same contract every cycle on unchanged
+  information up to the event cap.
+
 ## [0.3.0] - 2026-12-09
 
 PolyWeather is now a trading engine instead of a research pipeline. The

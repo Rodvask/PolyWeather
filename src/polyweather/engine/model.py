@@ -19,7 +19,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -32,6 +32,7 @@ ROUTINE_TYPES = frozenset({"METAR", "ROUTINE"})
 # enough reports overall that a missing hour cannot hide it.
 MIN_DAY_REPORTS = 20
 LAST_REPORT_MINUTE = 22 * 60
+MIN_SCHEDULE_REPEATS = 6
 # A day is "anchored" when the high is unlikely to climb this much further;
 # before that the outcome depends on today's weather, which the model ignores.
 OPEN_RISE = {Unit.F: 3, Unit.C: 2}
@@ -65,9 +66,9 @@ class DayTrace:
         return max(seen), seen[-1]
 
 
-def settlement_unit_value(row: ObservationRow, unit: Unit) -> int | None:
+def settlement_unit_value(row: ObservationRow, unit: Unit, *, routine: bool) -> int | None:
     """Return the rounded settlement value of one routine report, else ``None``."""
-    if row.report_type.upper() not in ROUTINE_TYPES:
+    if not routine:
         return None
     temp_c = parse_metar(row.raw).temp_c
     if temp_c is None:
@@ -77,16 +78,48 @@ def settlement_unit_value(row: ObservationRow, unit: Unit) -> int | None:
     return int(round_half_up(temperature_for_unit(Decimal(temp_c), unit)))
 
 
+def scheduled_reports(rows: Iterable[ObservationRow]) -> frozenset[tuple[date, int]]:
+    """``(UTC date, minute past the hour)`` pairs on the station's schedule.
+
+    Many stations issue routine METARs every 30 minutes (for example :20 and
+    :50 at EGLC). The IEM archive labels the second of each pair "speci", but
+    they are routine reports and count for settlement. Schedules change over
+    time (ZUUU went from hourly to half-hourly in late 2026), so the schedule
+    is inferred per day: a minute is on schedule when it repeats at least
+    ``MIN_SCHEDULE_REPEATS`` times that day and at least half as often as the
+    day's busiest minute. Genuine SPECIs are scattered across the hour.
+    """
+    counts: dict[date, Counter[int]] = {}
+    for row in rows:
+        at = row.observed_at_utc.astimezone(UTC)
+        counts.setdefault(at.date(), Counter())[at.minute] += 1
+    scheduled: set[tuple[date, int]] = set()
+    for day, minutes in counts.items():
+        busiest = max(minutes.values())
+        for minute, count in minutes.items():
+            if count >= MIN_SCHEDULE_REPEATS and count * 2 >= busiest:
+                scheduled.add((day, minute))
+    return frozenset(scheduled)
+
+
 def build_traces(rows: Iterable[ObservationRow], timezone: str, unit: Unit) -> dict[date, DayTrace]:
     """Group routine reports into local days.
 
-    Reports from several sources can describe the same observation; one value
-    per observation timestamp is kept (they are equal after rounding).
+    A report is routine when its source says so or when it falls on the
+    station's reporting schedule (see :func:`scheduled_reports`). Reports from
+    several sources can describe the same observation; one value per
+    observation timestamp is kept (they are equal after rounding).
     """
+    rows = list(rows)
+    schedule = scheduled_reports(rows)
     tz = ZoneInfo(timezone)
     by_day: dict[date, dict[int, int]] = {}
     for row in rows:
-        value = settlement_unit_value(row, unit)
+        at = row.observed_at_utc.astimezone(UTC)
+        routine = (
+            row.report_type.upper() in ROUTINE_TYPES or (at.date(), at.minute) in schedule
+        )
+        value = settlement_unit_value(row, unit, routine=routine)
         if value is None:
             continue
         local = row.observed_at_utc.astimezone(tz)
