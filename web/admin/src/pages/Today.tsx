@@ -315,12 +315,23 @@ function OpenTailPill({ event, threshold }: { event: EngineEvent; threshold: num
   }
   const title =
     `Open tail: ${pct(event.open_tail)} of analog days still rose ≥3 °F / ≥2 °C after this local time. ` +
-    `The engine only opens positions when the open tail is ≤ ${pct(threshold)} (anchored day).`;
-  return event.anchored ? (
-    <Pill tone="ok" title={title}>
-      Anchored {pct(event.open_tail, 0)}
-    </Pill>
-  ) : (
+    `The engine only opens positions when the open tail is ≤ ${pct(threshold)} (anchored day) and the latest ` +
+    "report is below the day's high.";
+  if (event.anchored) {
+    return (
+      <Pill tone="ok" title={title}>
+        Anchored {pct(event.open_tail, 0)}
+      </Pill>
+    );
+  }
+  if (event.open_tail <= threshold && event.high_turned === false) {
+    return (
+      <Pill tone="warning" title={title}>
+        At high
+      </Pill>
+    );
+  }
+  return (
     <Pill tone="warning" title={title}>
       Open {pct(event.open_tail, 0)}
     </Pill>

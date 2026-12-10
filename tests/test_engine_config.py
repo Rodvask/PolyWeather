@@ -11,6 +11,7 @@ def test_defaults_are_paper_with_user_parameters() -> None:
     assert config.bankroll == 100.0
     assert config.policy.min_prob == 0.80
     assert config.policy.min_edge == 0.05
+    assert config.min_drop == 1
     assert "private_key" not in config.public()
 
 
@@ -21,6 +22,7 @@ def test_defaults_are_paper_with_user_parameters() -> None:
         {"ENGINE_MODE": "live", "ENGINE_LIVE_CONFIRM": "yes", "POLYMARKET_PRIVATE_KEY": "0xabc"},
         {"ENGINE_MODE": "live", "ENGINE_LIVE_CONFIRM": LIVE_CONFIRMATION},
         {"ENGINE_MODE": "real"},
+        {"ENGINE_MIN_DROP": "-1"},
     ],
 )
 def test_live_requires_explicit_confirmation_and_key(env: dict[str, str]) -> None:

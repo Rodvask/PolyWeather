@@ -120,6 +120,9 @@ export interface EngineEvent {
   updated_age_s: number | null;
   analog_days: number;
   open_tail: number | null;
+  /** The latest report is below the day's high (or the day is over); null while not priced. */
+  high_turned: boolean | null;
+  /** The engine may enter: open tail within the gate and the high has turned. */
   anchored: boolean;
   /** Anchored event with an open bracket whose |gap| reaches the disagreement threshold. */
   disagreement: boolean;
@@ -444,6 +447,7 @@ export interface EngineConfigView {
   max_open_tail?: number;
   max_obs_age_min?: number;
   report_guard_min?: number;
+  min_drop?: number;
   daily_loss_limit?: number;
   rebuy_cooldown_min?: number;
   notifications?: boolean;

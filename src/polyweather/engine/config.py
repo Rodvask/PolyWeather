@@ -35,6 +35,7 @@ class EngineConfig:
     max_open_tail: float = 0.10
     max_obs_age_min: float = 90.0
     report_guard_min: float = 5.0
+    min_drop: int = 1
     daily_loss_limit: float = 0.15
     rebuy_cooldown_min: float = 30.0
     halt_file: Path = Path(DEFAULT_HALT_FILE)
@@ -53,6 +54,8 @@ class EngineConfig:
             raise ConfigError("ENGINE_INTERVAL_S must be at least 10")
         if not 0.0 < self.daily_loss_limit <= 1.0:
             raise ConfigError("ENGINE_DAILY_LOSS_LIMIT must be in (0, 1]")
+        if self.min_drop < 0:
+            raise ConfigError("ENGINE_MIN_DROP must be zero or positive")
 
     @property
     def halted(self) -> bool:
@@ -111,6 +114,7 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         max_open_tail=_float(env, "ENGINE_MAX_OPEN_TAIL", 0.10),
         max_obs_age_min=_float(env, "ENGINE_MAX_OBS_AGE_MIN", 90.0),
         report_guard_min=_float(env, "ENGINE_REPORT_GUARD_MIN", 5.0),
+        min_drop=int(_float(env, "ENGINE_MIN_DROP", 1)),
         daily_loss_limit=_float(env, "ENGINE_DAILY_LOSS_LIMIT", 0.15),
         rebuy_cooldown_min=_float(env, "ENGINE_REBUY_COOLDOWN_MIN", 30.0),
         halt_file=Path(env.get("ENGINE_HALT_FILE", DEFAULT_HALT_FILE)),

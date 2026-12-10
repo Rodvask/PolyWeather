@@ -6,6 +6,20 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `0038` adds `engine_event_state.high_turned` and applies on start.
+- New setting `ENGINE_MIN_DROP` (default 1); `0` restores the old entries.
+
+### Changed
+
+- The engine no longer enters while the temperature is still at the day's
+  high: the latest routine METAR must be at least `ENGINE_MIN_DROP` degrees
+  below it. Every paper loss so far was entered at the high. In three years of
+  November–December history, the high stayed put 98–99% of the time once a
+  cooler report followed it, against about 91% at the high, where the market
+  also knows the forecast. Today shows such events as **At high**.
+
 ### Added
 
 - One-button releases: **Actions → Prepare release** picks the next version

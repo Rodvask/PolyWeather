@@ -62,6 +62,10 @@ class EventView:
     # When the next routine report is due; until it is published the market
     # may already know it, so no entries close to or after this time.
     next_report_at: datetime | None = None
+    # The latest report sits at least ``min_drop`` below the day's high, or the
+    # day is over. While the temperature is still at its high the rest of the
+    # day depends on weather the model does not see, and the market does.
+    high_turned: bool = False
     analog_days: int = 0
     open_tail: float | None = None
     estimate: RiseEstimate | None = None
@@ -202,6 +206,7 @@ class Engine:
             if trace.minutes[-1] < FINAL_REPORT_MINUTE:
                 view.status = "stale_obs"
                 return view
+            view.high_turned = True
         else:
             minute = local_now.hour * 60 + local_now.minute
             age = (now - view.last_obs_at).total_seconds() / 60.0
@@ -209,6 +214,7 @@ class Engine:
                 view.status = "stale_obs"
                 return view
             view.next_report_at = view.last_obs_at + timedelta(minutes=trace.cadence())
+            view.high_turned = view.max_so_far - view.latest >= self.config.min_drop
         estimate = estimate_rise(
             self._history_traces(ladder),
             target=ladder.target_date,
@@ -397,11 +403,12 @@ class Engine:
                 cash=cash,
                 total_exposure=exposure,
                 event_exposure=event_exposure,
-                # Entries only once the day is anchored by what was observed;
-                # exits are always allowed.
+                # Entries only once the day is anchored by what was observed
+                # and the high has turned; exits are always allowed.
                 allow_entries=allow_entries
                 and fresh
                 and not awaiting_report
+                and view.high_turned
                 and view.open_tail is not None
                 and view.open_tail <= self.config.max_open_tail,
             )
@@ -654,6 +661,7 @@ class Engine:
                 "last_obs_at": view.last_obs_at,
                 "analog_days": view.analog_days,
                 "open_tail": view.open_tail,
+                "high_turned": view.high_turned if view.priced else None,
                 "status": view.status,
                 "brackets": brackets,
                 "outlook": Jsonb(outlook) if outlook is not None else None,

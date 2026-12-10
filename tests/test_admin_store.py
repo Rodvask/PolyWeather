@@ -249,9 +249,9 @@ def book(conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
         """
         INSERT INTO engine_event_state (event_id, updated_at, event_slug, station_id, icao,
             city, target_date, unit, local_time, max_so_far, current_temp, last_obs_at,
-            analog_days, open_tail, status, brackets)
+            analog_days, open_tail, high_turned, status, brackets)
         VALUES ('evt-chi', %s, 'chicago-high', 'st', 'ZTST', 'Chicago', %s, 'F', '12:00',
-                64, 63, %s, 40, 0.05, 'ok', %s)
+                64, 63, %s, 40, 0.05, true, 'ok', %s)
         """,
         (NOW, TODAY, NOW - timedelta(hours=1), Jsonb(brackets)),
     )
@@ -493,6 +493,13 @@ def test_events_mark_dead_brackets_and_join_positions(book: psycopg.Connection[A
     assert live["events"][0]["anchored"] is True
     assert [len(b["positions"]) for b in live["events"][0]["brackets"]] == [0, 0, 1, 0]
     assert live["events"][0]["disagreement"] is True
+
+    # Still at the day's high: the engine waits, so the event is not tradable.
+    book.execute("UPDATE engine_event_state SET high_turned = false")
+    (rising,) = AdminStore(book).events("live", NOW)["events"]
+    assert rising["high_turned"] is False
+    assert rising["anchored"] is False
+    assert rising["disagreement"] is False
 
 
 def test_positions_split_open_and_history_with_roi(book: psycopg.Connection[Any]) -> None:

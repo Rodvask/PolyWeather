@@ -532,7 +532,7 @@ class AdminStore:
             """
             SELECT event_id, updated_at, event_slug, station_id, icao, city, target_date,
                    unit, local_time, max_so_far, current_temp, last_obs_at, analog_days,
-                   open_tail, status, brackets
+                   open_tail, high_turned, status, brackets
             FROM engine_event_state
             WHERE target_date >= %(since)s
                OR event_id IN (
@@ -604,7 +604,12 @@ class AdminStore:
                         "positions": holding,
                     },
                 )
-            anchored = row["open_tail"] is not None and float(row["open_tail"]) <= max_open_tail
+            # The engine enters only when the day is anchored and its high has turned.
+            anchored = (
+                row["open_tail"] is not None
+                and float(row["open_tail"]) <= max_open_tail
+                and row["high_turned"] is True
+            )
             events.append(
                 {
                     "event_id": row["event_id"],
@@ -623,6 +628,7 @@ class AdminStore:
                     "updated_age_s": _age(now, row["updated_at"]),
                     "analog_days": row["analog_days"],
                     "open_tail": _f(row["open_tail"]),
+                    "high_turned": row["high_turned"],
                     "anchored": anchored,
                     # An open bracket of a tradable (anchored) event is priced far from the model.
                     "disagreement": anchored and row["status"] != "closed" and disagreement,

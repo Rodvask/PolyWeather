@@ -67,7 +67,9 @@ function steps(cfg: EffectiveConfig): Step[] {
       copy: (
         <>
           Enter only once the day is anchored: at most <b>{p(cfg.max_open_tail ?? 0)}</b> of analog days still rose 3 °F
-          (2 °C) or more from here.
+          (2 °C) or more from here, and the latest report is at least <b>{num(cfg.min_drop ?? 0)}°</b> below the day's
+          high. While the temperature is still at its high, the rest of the day depends on forecasts the market sees and
+          the model does not.
         </>
       ),
       tone: "warn",
@@ -139,6 +141,17 @@ function rules(cfg: EffectiveConfig, defaults: EffectiveConfig): Rules {
         <>
           Largest share of analog days whose high still rose 3 °F (2 °C) or more after this time of day. Above it the day is
           still open and no new entry is made; exits stay allowed.
+        </>,
+      ),
+      rule(
+        "High turned",
+        "min_drop",
+        cfg.min_drop ?? 0,
+        defaults.min_drop ?? 0,
+        (value) => `${num(value)}°`,
+        <>
+          No entry until the latest routine report is this many degrees (settlement unit) below the day's high. Entries
+          made at the high lost most of the paper bankroll; 0 disables the rule.
         </>,
       ),
       rule(
