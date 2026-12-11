@@ -15,6 +15,8 @@ All notable changes to PolyWeather are documented here. The format follows
 - New settings `ENGINE_SKILL_MIN_N` (default 200, `0` disables the gate) and
   `ENGINE_SKILL_DAYS` (default 14). With the gate on, new installs make no
   entries until enough predictions have resolved.
+- Migration `0040` adds `feed_observations`; the container runs a new
+  `feeds` process.
 
 ### Changed
 
@@ -34,6 +36,10 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Added
 
+- A probe of high-frequency station feeds (FMI 10-minute data for Helsinki,
+  JMA AMeDAS for Tokyo-Haneda) records when each reading and each METAR first
+  appears; `scripts/feed_latency_report.py` shows whether they report a new
+  daily high before the METAR and before the market moves.
 - One-button releases: **Actions → Prepare release** picks the next version
   from the changelog, cuts the release section and opens a
   `chore(release): vX.Y.Z` pull request; merging it tags and publishes the

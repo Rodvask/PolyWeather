@@ -10,6 +10,7 @@ The `app` container runs migrations at startup, then supervises these processes:
 |---|---|
 | engine | `scripts/engine.py` (mode from `.env`, paper by default) |
 | wss | `scripts/collect_wss.py` (restarted every 6 h) |
+| feeds | `scripts/probe_feeds.py` (records when high-frequency station feeds and METARs first appear) |
 | admin | `scripts/admin_server.py` (exits cleanly without `ADMIN_PASSWORD`) |
 | scheduler | `supercronic` running `docker/crontab` |
 
