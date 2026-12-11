@@ -45,6 +45,20 @@ export interface Cycle {
   mark_value: number | null;
   equity: number | null;
   errors: string[];
+  /** Model against market measured at the start of the cycle; null before it was recorded. */
+  skill: Skill | null;
+}
+
+export interface Skill {
+  n: number;
+  events: number;
+  /** Mean log loss over resolved tradable predictions; lower is better. */
+  model_loss: number | null;
+  market_loss: number | null;
+  min_n: number;
+  min_events: number;
+  proven: boolean;
+  allows_entries: boolean;
 }
 
 export interface Summary {
@@ -448,6 +462,8 @@ export interface EngineConfigView {
   max_obs_age_min?: number;
   report_guard_min?: number;
   min_drop?: number;
+  skill_min_n?: number;
+  skill_days?: number;
   daily_loss_limit?: number;
   rebuy_cooldown_min?: number;
   notifications?: boolean;
@@ -484,6 +500,7 @@ export interface StrategyView {
   config: EngineConfigView | null;
   config_cycle_id: number | null;
   config_at: string | null;
+  skill: Skill | null;
   defaults: EngineConfigView;
   stations: StrategyStation[];
   station_days: number;

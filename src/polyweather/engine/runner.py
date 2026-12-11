@@ -36,6 +36,13 @@ from polyweather.engine.model import (
 )
 from polyweather.engine.notify import Fill as FillNotice
 from polyweather.engine.notify import Notifier, format_fill, format_settlement
+from polyweather.engine.skill import (
+    MAX_SPREAD,
+    Skill,
+    in_play,
+    market_probability,
+    sample_slot,
+)
 from polyweather.engine.store import EngineStore, PositionRow
 from polyweather.storage.postgres import PostgresStore
 
@@ -47,6 +54,8 @@ FINAL_REPORT_MINUTE = 23 * 60 + 30
 _EPS = 1e-9
 # Quantiles of the final daily high published with the event state.
 OUTLOOK_QUANTILES = (0.1, 0.5, 0.9)
+# Resolved predictions are kept this long; the skill window is shorter.
+PREDICTION_RETENTION = timedelta(days=60)
 
 
 @dataclass(slots=True)
@@ -270,6 +279,8 @@ class Engine:
             self.pg.conn.rollback()
 
         self._settle(relevant, positions, now, report)
+        skill = self.store.skill(now - timedelta(days=self.config.skill_days),
+                                 self.config.skill_min_n)
         views = [self.price(ladder, now) for ladder in relevant]
         report.events = len(views)
         tokens = {c.token_id for view in views if view.priced for c in view.contracts}
@@ -291,11 +302,14 @@ class Engine:
 
         halted = self.config.halted
         if not halted and (live_cash is not None or not isinstance(self.executor, LiveExecutor)):
-            self._trade(views, books, positions, now, report, cycle_id, live_cash, wallet_shares)
+            self._trade(views, books, positions, now, report, cycle_id, live_cash, wallet_shares,
+                        skill)
         self._mark(positions, books, now)
         for view in views:
             self._write_state(view, books, now)
+        self._record_predictions(views, books, now)
         self.store.prune_event_state(now.date() - timedelta(days=3))
+        self.store.prune_predictions(now - PREDICTION_RETENTION)
 
         cash, exposure, mark_value = self._account(positions, live_cash)
         self.store.finish_cycle(
@@ -310,6 +324,7 @@ class Engine:
             mark_value=mark_value,
             errors=report.errors,
             config=self.config.public(),
+            skill=skill.public(),
         )
         self.pg.commit()
         return report
@@ -344,6 +359,7 @@ class Engine:
         cycle_id: int,
         live_cash: float | None,
         wallet_shares: dict[str, float] | None,
+        skill: Skill,
     ) -> None:
         mode = self.config.mode
         cash, exposure, mark_value = self._account(positions, live_cash)
@@ -353,6 +369,9 @@ class Engine:
         day_open = self.store.equity_at(mode, now.replace(hour=0, minute=0, second=0,
                                                           microsecond=0))
         allow_entries = day_open is None or equity >= day_open * (1 - self.config.daily_loss_limit)
+        # Every entry bets the model against the market price: only while the
+        # model has proven the better forecaster where the engine trades.
+        skilled = skill.allows_entries
         if not allow_entries:
             report.errors.append("daily loss limit reached: entries paused")
             if self._loss_limit_notified != now.date():
@@ -406,11 +425,10 @@ class Engine:
                 # Entries only once the day is anchored by what was observed
                 # and the high has turned; exits are always allowed.
                 allow_entries=allow_entries
+                and skilled
                 and fresh
                 and not awaiting_report
-                and view.high_turned
-                and view.open_tail is not None
-                and view.open_tail <= self.config.max_open_tail,
+                and self._tradable(view),
             )
             actions = decide_event(
                 view.contracts, books, holdings, self.config.policy, budget,
@@ -423,6 +441,51 @@ class Engine:
                 report.orders += 1
                 cash += delta
                 exposure = sum(r.cost for r in positions.values() if r.status == "open")
+
+    def _tradable(self, view: EventView) -> bool:
+        """The day is anchored and its high has turned: the states the engine enters."""
+        return (
+            view.high_turned
+            and view.open_tail is not None
+            and view.open_tail <= self.config.max_open_tail
+        )
+
+    def _record_predictions(
+        self, views: list[EventView], books: dict[str, Book], now: datetime
+    ) -> None:
+        """Model and market probability of every in-play bracket of an open day."""
+        slot = sample_slot(now)
+        rows = []
+        for view in views:
+            if not view.priced or view.next_report_at is None:
+                continue
+            tradable = self._tradable(view)
+            for item in view.ladder.brackets:
+                probability = view.probabilities.get(item.market_id)
+                yes, no = books.get(item.yes_token), books.get(item.no_token)
+                if probability is None or (yes is None and no is None):
+                    continue
+                market_p = market_probability(
+                    yes.best_bid if yes else None,
+                    yes.best_ask if yes else None,
+                    no.best_bid if no else None,
+                    no.best_ask if no else None,
+                    max_spread=MAX_SPREAD,
+                )
+                if market_p is None or not in_play(market_p):
+                    continue
+                rows.append(
+                    {
+                        "market_id": item.market_id,
+                        "slot": slot,
+                        "event_id": view.ladder.event_id,
+                        "target_date": view.ladder.target_date,
+                        "p": probability[0],
+                        "market_p": market_p,
+                        "tradable": tradable,
+                    }
+                )
+        self.store.record_predictions(rows)
 
     def _bracket(self, ladder: Ladder, market_id: str) -> LadderBracket:
         return next(item for item in ladder.brackets if item.market_id == market_id)
@@ -571,6 +634,9 @@ class Engine:
             for item in ladder.brackets:
                 if item.resolved_yes is not None:
                     resolved[item.market_id] = item
+        self.store.resolve_predictions(
+            {market_id: bool(item.resolved_yes) for market_id, item in resolved.items()}
+        )
         for token, row in list(positions.items()):
             item = resolved.get(row.market_id)
             if row.status != "open" or item is None:

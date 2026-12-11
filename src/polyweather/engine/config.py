@@ -36,6 +36,10 @@ class EngineConfig:
     max_obs_age_min: float = 90.0
     report_guard_min: float = 5.0
     min_drop: int = 1
+    # Entries need the model to beat the market's log loss over at least this
+    # many resolved tradable predictions of the last ``skill_days``; 0 disables.
+    skill_min_n: int = 200
+    skill_days: int = 14
     daily_loss_limit: float = 0.15
     rebuy_cooldown_min: float = 30.0
     halt_file: Path = Path(DEFAULT_HALT_FILE)
@@ -56,6 +60,10 @@ class EngineConfig:
             raise ConfigError("ENGINE_DAILY_LOSS_LIMIT must be in (0, 1]")
         if self.min_drop < 0:
             raise ConfigError("ENGINE_MIN_DROP must be zero or positive")
+        if self.skill_min_n < 0:
+            raise ConfigError("ENGINE_SKILL_MIN_N must be zero or positive")
+        if self.skill_days < 1:
+            raise ConfigError("ENGINE_SKILL_DAYS must be at least 1")
 
     @property
     def halted(self) -> bool:
@@ -115,6 +123,8 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         max_obs_age_min=_float(env, "ENGINE_MAX_OBS_AGE_MIN", 90.0),
         report_guard_min=_float(env, "ENGINE_REPORT_GUARD_MIN", 5.0),
         min_drop=int(_float(env, "ENGINE_MIN_DROP", 1)),
+        skill_min_n=int(_float(env, "ENGINE_SKILL_MIN_N", 200)),
+        skill_days=int(_float(env, "ENGINE_SKILL_DAYS", 14)),
         daily_loss_limit=_float(env, "ENGINE_DAILY_LOSS_LIMIT", 0.15),
         rebuy_cooldown_min=_float(env, "ENGINE_REBUY_COOLDOWN_MIN", 30.0),
         halt_file=Path(env.get("ENGINE_HALT_FILE", DEFAULT_HALT_FILE)),

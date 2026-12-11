@@ -11,6 +11,13 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from polyweather.engine.model import ObservationRow
+from polyweather.engine.skill import CLIP, Skill
+
+# Clipped log loss of a probability column against the outcome, in SQL.
+_LOSS_SQL = (
+    "-ln(CASE WHEN outcome THEN greatest(least({col}, 1 - {clip}), {clip}) "
+    "ELSE 1 - greatest(least({col}, 1 - {clip}), {clip}) END)"
+)
 
 
 @dataclass(slots=True)
@@ -211,12 +218,13 @@ class EngineStore:
         mark_value: float,
         errors: list[str],
         config: dict[str, Any],
+        skill: dict[str, Any] | None = None,
     ) -> None:
         self.conn.execute(
             """
             UPDATE engine_cycles SET finished_at = %s, events = %s, candidates = %s,
                 orders = %s, halted = %s, cash = %s, exposure = %s, mark_value = %s,
-                equity = %s, errors = %s, config = %s
+                equity = %s, errors = %s, config = %s, skill = %s
             WHERE cycle_id = %s
             """,
             (
@@ -231,6 +239,7 @@ class EngineStore:
                 cash + mark_value,
                 Jsonb(errors),
                 Jsonb(config),
+                Jsonb(skill) if skill is not None else None,
                 cycle_id,
             ),
         )
@@ -256,3 +265,54 @@ class EngineStore:
 
     def prune_event_state(self, before: date) -> None:
         self.conn.execute("DELETE FROM engine_event_state WHERE target_date < %s", (before,))
+
+    def record_predictions(self, rows: list[dict[str, Any]]) -> None:
+        """One row per bracket and sample slot; a slot already recorded is kept."""
+        if not rows:
+            return
+        with self.conn.cursor() as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO engine_predictions
+                    (market_id, slot, event_id, target_date, p, market_p, tradable)
+                VALUES (%(market_id)s, %(slot)s, %(event_id)s, %(target_date)s, %(p)s,
+                        %(market_p)s, %(tradable)s)
+                ON CONFLICT (market_id, slot) DO NOTHING
+                """,
+                rows,
+            )
+
+    def resolve_predictions(self, outcomes: dict[str, bool]) -> None:
+        """Store the resolution of every recorded prediction of these markets."""
+        if not outcomes:
+            return
+        with self.conn.cursor() as cursor:
+            cursor.executemany(
+                "UPDATE engine_predictions SET outcome = %s "
+                "WHERE market_id = %s AND outcome IS NULL",
+                [(outcome, market_id) for market_id, outcome in outcomes.items()],
+            )
+
+    def skill(self, since: datetime, min_n: int) -> Skill:
+        """Model against market over resolved tradable predictions since ``since``."""
+        model = _LOSS_SQL.format(col="p", clip=CLIP)
+        market = _LOSS_SQL.format(col="market_p", clip=CLIP)
+        row = self.conn.execute(
+            f"""
+            SELECT count(*), count(DISTINCT event_id), avg({model}), avg({market})
+            FROM engine_predictions
+            WHERE outcome IS NOT NULL AND tradable AND slot >= %s
+            """,
+            (since,),
+        ).fetchone()
+        n, events, model_loss, market_loss = row if row else (0, 0, None, None)
+        return Skill(
+            n=int(n),
+            events=int(events),
+            model_loss=_f(model_loss),
+            market_loss=_f(market_loss),
+            min_n=min_n,
+        )
+
+    def prune_predictions(self, before: datetime) -> None:
+        self.conn.execute("DELETE FROM engine_predictions WHERE slot < %s", (before,))

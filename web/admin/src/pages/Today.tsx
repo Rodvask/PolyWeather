@@ -13,6 +13,7 @@ import {
   shortBracketLabel,
 } from "@/components/today/model";
 import { Opportunities } from "@/components/today/Opportunities";
+import { SkillKpi } from "@/components/SkillKpi";
 import { TempPanel } from "@/components/today/TempChart";
 import { WorldMap } from "@/components/today/WorldMap";
 import "@/styles/today.css";
@@ -130,6 +131,7 @@ function SummaryStrip({ summary }: { summary: Summary }) {
         sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills today`}
       />
       <Kpi label="Last cycle" value={cycle ? ago(cycle.age_s) : "—"} tone={cycleTone} sub={cycleSub} />
+      <SkillKpi skill={cycle?.skill} />
     </KpiStrip>
   );
 }

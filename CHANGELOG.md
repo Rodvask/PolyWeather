@@ -10,6 +10,11 @@ All notable changes to PolyWeather are documented here. The format follows
 
 - Migration `0038` adds `engine_event_state.high_turned` and applies on start.
 - New setting `ENGINE_MIN_DROP` (default 1); `0` restores the old entries.
+- Migration `0039` adds the `engine_predictions` table and
+  `engine_cycles.skill`.
+- New settings `ENGINE_SKILL_MIN_N` (default 200, `0` disables the gate) and
+  `ENGINE_SKILL_DAYS` (default 14). With the gate on, new installs make no
+  entries until enough predictions have resolved.
 
 ### Changed
 
@@ -19,6 +24,13 @@ All notable changes to PolyWeather are documented here. The format follows
   November–December history, the high stayed put 98–99% of the time once a
   cooler report followed it, against about 91% at the high, where the market
   also knows the forecast. Today shows such events as **At high**.
+- Entries now need the model to forecast better than the market. Scored on
+  4,160 bracket readings of 92 events (Dec 9–10), the market's log loss was
+  0.20 against the model's 0.33, and 0.14 against 0.22 in the states the
+  engine trades, so every "edge" the engine took was a model error. The engine
+  records both probabilities every half hour and enters only once the model
+  has the lower log loss over `ENGINE_SKILL_MIN_N` resolved predictions.
+  Today and Strategy show the comparison as **Model vs market**.
 
 ### Added
 

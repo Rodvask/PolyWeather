@@ -1,0 +1,20 @@
+import type { Skill } from "@/api/types";
+import { Kpi } from "@/components/ui";
+
+/** Model against market on resolved tradable predictions; entries need the model ahead. */
+export function SkillKpi({ skill }: { skill: Skill | null | undefined }) {
+  if (!skill) return <Kpi label="Model vs market" value="—" sub="not measured yet" />;
+  if (skill.min_n === 0) return <Kpi label="Model vs market" value="Gate off" tone="warn" sub="entries ignore skill" />;
+  const losses =
+    skill.model_loss !== null && skill.market_loss !== null
+      ? `loss ${skill.model_loss.toFixed(3)} vs ${skill.market_loss.toFixed(3)}`
+      : "no resolved predictions";
+  return (
+    <Kpi
+      label="Model vs market"
+      value={skill.allows_entries ? "Ahead" : "Entries paused"}
+      tone={skill.allows_entries ? "up" : "warn"}
+      sub={`${losses} · ${skill.n}/${skill.min_n} predictions · ${skill.events}/${skill.min_events} events`}
+    />
+  );
+}

@@ -9,7 +9,6 @@ from polyweather.admin.store import (
     _calibration,
     _disagrees,
     _journal_entry,
-    _market_p,
     _position,
     _risk_reward,
 )
@@ -50,13 +49,6 @@ def _row(**overrides: Any) -> dict[str, Any]:
     }
     row.update(overrides)
     return row
-
-
-def test_market_p_uses_the_yes_mid_then_the_no_book() -> None:
-    assert _market_p(0.40, 0.44, 0.50, 0.60) == pytest.approx(0.42)
-    assert _market_p(None, 0.44, 0.80, 0.84) == pytest.approx(0.18)
-    # One-sided books on both tokens carry no mid.
-    assert _market_p(0.40, None, 0.80, None) is None
 
 
 def test_disagreement_threshold_is_inclusive_despite_float_noise() -> None:

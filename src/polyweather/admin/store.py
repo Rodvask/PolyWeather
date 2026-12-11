@@ -18,6 +18,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from polyweather.engine.config import EngineConfig
+from polyweather.engine.skill import market_probability
 
 Mode = Literal["paper", "live"]
 OrderAction = Literal["BUY", "SELL"]
@@ -87,7 +88,7 @@ ORDER BY p.opened_at DESC, p.token_id
 
 _CYCLE_COLUMNS = """
     cycle_id, started_at, finished_at, events, candidates, orders, halted,
-    cash, exposure, mark_value, equity, errors
+    cash, exposure, mark_value, equity, errors, skill
 """
 
 
@@ -232,24 +233,6 @@ def _risk_reward(trades: Iterable[dict[str, Any]]) -> dict[str, Any]:
 def _bracket_sort_key(bracket: dict[str, Any]) -> tuple[float, str]:
     lower = _f(bracket.get("lower"))
     return (float("-inf") if lower is None else lower, str(bracket.get("label", "")))
-
-
-def _mid(bid: float | None, ask: float | None) -> float | None:
-    return (bid + ask) / 2 if bid is not None and ask is not None else None
-
-
-def _market_p(
-    yes_bid: float | None,
-    yes_ask: float | None,
-    no_bid: float | None,
-    no_ask: float | None,
-) -> float | None:
-    """Market-implied YES probability: the YES mid, else one minus the NO mid."""
-    yes = _mid(yes_bid, yes_ask)
-    if yes is not None:
-        return yes
-    no = _mid(no_bid, no_ask)
-    return None if no is None else 1.0 - no
 
 
 def _disagrees(gap: float | None) -> bool:
@@ -426,6 +409,7 @@ class AdminStore:
             "mark_value": _f(row["mark_value"]),
             "equity": _f(row["equity"]),
             "errors": errors,
+            "skill": row["skill"],
         }
 
     def event_status_counts(self, since: date) -> dict[str, int]:
@@ -580,7 +564,7 @@ class AdminStore:
                 exposure += sum(position["cost"] for position in holding)
                 p = _f(raw.get("p"))
                 quotes = {key: _f(raw.get(key)) for key in _QUOTE_KEYS}
-                market_p = _market_p(**quotes)
+                market_p = market_probability(**quotes)
                 gap = p - market_p if p is not None and market_p is not None else None
                 resolved_yes = raw.get("resolved_yes")
                 if not dead and resolved_yes is None and _disagrees(gap):

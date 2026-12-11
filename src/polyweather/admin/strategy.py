@@ -91,7 +91,7 @@ def config_history(
 def strategy(store: AdminStore, mode: Mode, now: datetime) -> dict[str, Any]:
     latest = store.conn.execute(
         """
-        SELECT cycle_id, finished_at, config FROM engine_cycles
+        SELECT cycle_id, finished_at, config, skill FROM engine_cycles
         WHERE mode = %(mode)s AND finished_at > started_at
         ORDER BY started_at DESC, cycle_id DESC LIMIT 1
         """,
@@ -117,6 +117,8 @@ def strategy(store: AdminStore, mode: Mode, now: datetime) -> dict[str, Any]:
         "config": latest["config"] if latest else None,
         "config_cycle_id": latest["cycle_id"] if latest else None,
         "config_at": _utc(latest["finished_at"]) if latest else None,
+        # Model against market at the latest cycle (engine/skill.py); entries need it proven.
+        "skill": latest["skill"] if latest else None,
         "defaults": EngineConfig(mode=mode).public(),
         "stations": [
             {

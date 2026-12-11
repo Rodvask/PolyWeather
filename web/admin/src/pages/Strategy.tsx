@@ -10,6 +10,7 @@ import {
   type Rule,
   type Step,
 } from "@/components/performance/strategy";
+import { SkillKpi } from "@/components/SkillKpi";
 import { Card, EmptyRow, ErrorPanel, Kpi, KpiStrip, LoadingPage, PageHead, Pill } from "@/components/ui";
 import { dt, money, num, pct } from "@/lib/format";
 import { useMode } from "@/lib/mode";
@@ -152,6 +153,19 @@ function rules(cfg: EffectiveConfig, defaults: EffectiveConfig): Rules {
         <>
           No entry until the latest routine report is this many degrees (settlement unit) below the day's high. Entries
           made at the high lost most of the paper bankroll; 0 disables the rule.
+        </>,
+      ),
+      rule(
+        "Model ahead of market",
+        "skill_min_n",
+        cfg.skill_min_n ?? 0,
+        defaults.skill_min_n ?? 0,
+        (value) => (value ? `${num(value)} predictions` : "off"),
+        <>
+          Every entry bets the model against the price, so it only pays if the model forecasts better. Each half hour the
+          engine records both probabilities for in-play brackets; entries need a lower log loss than the market over at
+          least this many resolved predictions of tradable states (and 20 events) in the last{" "}
+          <b>{cfg.skill_days ?? 0} days</b>. 0 disables the rule.
         </>,
       ),
       rule(
@@ -313,6 +327,7 @@ export function StrategyPage() {
           tone={cfg.notifications ? "up" : ""}
           sub={cfg.notifications ? "trades and limits are sent" : "nothing is sent"}
         />
+        <SkillKpi skill={data.skill} />
       </KpiStrip>
 
       <Card
