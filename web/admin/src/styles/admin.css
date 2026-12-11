@@ -330,7 +330,7 @@ select.input { padding-right: 6px; }
 
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 0;
   margin-bottom: var(--sp-3);
   border: 1px solid var(--border);
