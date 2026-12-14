@@ -175,6 +175,8 @@ value). The settings you are most likely to change:
 | `ENGINE_STRATEGY` | `edge` | `edge` bets the model against the market; `consensus` backs the market's favourite only when the model agrees |
 | `ENGINE_CONSENSUS_MIN_MARKET` / `_MIN_MODEL` / `_MAX_PRICE` | `0.85` / `0.95` / `0.95` | Consensus entry: market probability, model probability and highest price |
 | `ENGINE_CONSENSUS_STAKE` | `0.05` | Share of equity per consensus entry (one per city and day) |
+| `ENGINE_CONSENSUS_BRAKE_LOSSES` | `3` | Pause consensus entries after this many losses in the last 10 finished, or a negative net over the last 20 (`0` disables) |
+| `ENGINE_CONSENSUS_RESET_AT` | empty | Count only consensus positions closed after this time (restarts a tripped brake) |
 | `ENGINE_KELLY_FRACTION` | `0.25` | Fraction of Kelly used to size orders |
 | `ENGINE_MAX_EVENT_FRACTION` | `0.10` | Maximum share of equity in one city and day |
 | `ENGINE_DAILY_LOSS_LIMIT` | `0.15` | Pause new entries after this daily loss |

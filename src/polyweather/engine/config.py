@@ -10,10 +10,11 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from polyweather.engine.consensus import ConsensusRule
+from polyweather.engine.consensus import ConsensusBrake, ConsensusRule
 from polyweather.engine.decide import Policy
 
 LIVE_CONFIRMATION = "I-UNDERSTAND-REAL-MONEY"
@@ -34,6 +35,9 @@ class EngineConfig:
     policy: Policy = field(default_factory=Policy)
     strategy: str = "edge"
     consensus: ConsensusRule = field(default_factory=ConsensusRule)
+    consensus_brake: ConsensusBrake = field(default_factory=ConsensusBrake)
+    # Consensus positions closed before this do not count for the brake.
+    consensus_reset_at: datetime | None = None
     interval_s: float = 60.0
     stations: frozenset[str] | None = None
     window_days: int = 30
@@ -85,6 +89,8 @@ class EngineConfig:
         data["notifications"] = bool(self.notify_webhook_url or self.telegram_bot_token)
         data["halt_file"] = str(self.halt_file)
         data["stations"] = sorted(self.stations) if self.stations else None
+        reset = self.consensus_reset_at
+        data["consensus_reset_at"] = reset.isoformat() if reset else None
         return data
 
 
@@ -115,8 +121,20 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
             max_price=_float(env, "ENGINE_CONSENSUS_MAX_PRICE", 0.95),
             stake=_float(env, "ENGINE_CONSENSUS_STAKE", 0.05),
         )
+        brake = ConsensusBrake(
+            max_losses=int(_float(env, "ENGINE_CONSENSUS_BRAKE_LOSSES", 3)),
+            recent=int(_float(env, "ENGINE_CONSENSUS_BRAKE_RECENT", 10)),
+            window=int(_float(env, "ENGINE_CONSENSUS_BRAKE_WINDOW", 20)),
+        )
     except ValueError as exc:
         raise ConfigError(f"ENGINE_CONSENSUS_*: {exc}") from exc
+    reset_raw = env.get("ENGINE_CONSENSUS_RESET_AT", "").strip()
+    try:
+        reset_at = datetime.fromisoformat(reset_raw) if reset_raw else None
+    except ValueError as exc:
+        raise ConfigError(f"ENGINE_CONSENSUS_RESET_AT must be an ISO time: {exc}") from exc
+    if reset_at is not None and reset_at.tzinfo is None:
+        raise ConfigError("ENGINE_CONSENSUS_RESET_AT needs a UTC offset, e.g. ...Z or +00:00")
     policy = Policy(
         min_prob=_float(env, "ENGINE_MIN_PROB", 0.80),
         min_edge=_float(env, "ENGINE_MIN_EDGE", 0.05),
@@ -136,6 +154,8 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         policy=policy,
         strategy=strategy,
         consensus=consensus,
+        consensus_brake=brake,
+        consensus_reset_at=reset_at,
         interval_s=_float(env, "ENGINE_INTERVAL_S", 60.0),
         stations=stations,
         window_days=int(_float(env, "ENGINE_WINDOW_DAYS", 30)),

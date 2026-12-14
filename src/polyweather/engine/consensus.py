@@ -18,7 +18,7 @@ held to resolution (or the take-profit bid), not sold on the model's value.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from polyweather.engine.decide import (
@@ -123,3 +123,40 @@ def plan_consensus_entry(
         ):
             best = action
     return best
+
+
+@dataclass(frozen=True, slots=True)
+class ConsensusBrake:
+    """Stop consensus entries once its own results contradict the backtest.
+
+    The backtest lost one event in 38; a loss costs about ten wins. Entries
+    pause when ``max_losses`` of the last ``recent`` finished positions lost,
+    or when the last ``window`` (once at least half of it has finished) net
+    negative. Only positions closed after ``reset_at`` count, so a review can
+    restart the count; until then a tripped brake stays on.
+    """
+
+    max_losses: int = 3
+    recent: int = 10
+    window: int = 20
+
+    def __post_init__(self) -> None:
+        if self.max_losses < 0 or self.recent < 1 or self.window < 1:
+            raise ValueError("brake sizes must be positive (max_losses 0 disables)")
+
+    @property
+    def enabled(self) -> bool:
+        return self.max_losses > 0
+
+    def reason(self, pnls: Sequence[float]) -> str | None:
+        """Why entries stop, given realized P&L most recent first, or ``None``."""
+        if not self.enabled:
+            return None
+        recent = pnls[: self.recent]
+        losses = sum(1 for pnl in recent if pnl < 0)
+        if losses >= self.max_losses:
+            return f"{losses} losses in the last {len(recent)} consensus positions"
+        window = pnls[: self.window]
+        if len(window) * 2 >= self.window and sum(window) < 0:
+            return f"net {sum(window):+.2f} USD over the last {len(window)} consensus positions"
+        return None

@@ -17,6 +17,10 @@ All notable changes to PolyWeather are documented here. The format follows
   entries until enough predictions have resolved.
 - Migration `0040` adds `feed_observations`; the container runs a new
   `feeds` process.
+- Migration `0041` adds `yes_ask` and `no_ask` to `engine_predictions`.
+- New settings `ENGINE_CONSENSUS_BRAKE_LOSSES` (default 3),
+  `ENGINE_CONSENSUS_BRAKE_RECENT` (10), `ENGINE_CONSENSUS_BRAKE_WINDOW` (20)
+  and `ENGINE_CONSENSUS_RESET_AT`.
 
 ### Changed
 
@@ -27,6 +31,10 @@ All notable changes to PolyWeather are documented here. The format follows
   or take-profit. On Dec 9–13 predictions at recorded asks the rule won 37 of
   38 events (+8.9% per dollar staked); with a 0.90 model threshold it lost.
   The default stays `edge`.
+- A brake stops consensus entries when its own results contradict the
+  backtest: 3 losses in the last 10 finished consensus positions, or a
+  negative net over the last 20. It notifies once and stays on until
+  `ENGINE_CONSENSUS_RESET_AT` is moved past the review.
 
 - The engine no longer enters while the temperature is still at the day's
   high: the latest routine METAR must be at least `ENGINE_MIN_DROP` degrees
@@ -54,6 +62,10 @@ All notable changes to PolyWeather are documented here. The format follows
   the old high's bracket when a feed first showed the new high.
 
 ### Added
+
+- Predictions record the ask of both sides, and `scripts/consensus_report.py`
+  replays the consensus rule on every resolved bracket, over nearby
+  thresholds and against the engine's own consensus fills.
 
 - A probe of high-frequency station feeds (FMI 10-minute data for Helsinki,
   JMA AMeDAS for Tokyo-Haneda) records when each reading and each METAR first

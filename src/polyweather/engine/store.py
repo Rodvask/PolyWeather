@@ -169,6 +169,27 @@ class EngineStore:
         ).fetchone()
         return float(row[0]) if row else 0.0
 
+    def consensus_results(
+        self, mode: str, *, since: datetime | None = None, limit: int = 20
+    ) -> list[float]:
+        """Realized P&L of finished consensus positions, most recent first."""
+        rows = self.conn.execute(
+            """
+            SELECT p.realized_pnl FROM engine_positions p
+            WHERE p.mode = %s AND p.status IN ('closed', 'settled')
+              AND p.closed_at >= COALESCE(%s, '-infinity'::timestamptz)
+              AND EXISTS (
+                SELECT 1 FROM engine_orders o
+                WHERE o.mode = p.mode AND o.token_id = p.token_id AND o.action = 'BUY'
+                  AND o.filled_shares > 0 AND o.reason LIKE 'consensus:%%'
+              )
+            ORDER BY p.closed_at DESC
+            LIMIT %s
+            """,
+            (mode, since, limit),
+        ).fetchall()
+        return [float(row[0]) for row in rows]
+
     def recent_sells(self, mode: str, since: datetime) -> frozenset[str]:
         rows = self.conn.execute(
             "SELECT DISTINCT token_id FROM engine_orders WHERE mode = %s AND action = 'SELL' "
@@ -274,12 +295,13 @@ class EngineStore:
             cursor.executemany(
                 """
                 INSERT INTO engine_predictions
-                    (market_id, slot, event_id, target_date, p, market_p, tradable)
+                    (market_id, slot, event_id, target_date, p, market_p, tradable,
+                     yes_ask, no_ask)
                 VALUES (%(market_id)s, %(slot)s, %(event_id)s, %(target_date)s, %(p)s,
-                        %(market_p)s, %(tradable)s)
+                        %(market_p)s, %(tradable)s, %(yes_ask)s, %(no_ask)s)
                 ON CONFLICT (market_id, slot) DO NOTHING
                 """,
-                rows,
+                [{"yes_ask": None, "no_ask": None, **row} for row in rows],
             )
 
     def resolve_predictions(self, outcomes: dict[str, bool]) -> None:

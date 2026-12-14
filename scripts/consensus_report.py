@@ -1,0 +1,167 @@
+#!/usr/bin/env python
+"""How would the consensus rule have done on every bracket, and how did it do?
+
+Replay: every resolved prediction recorded with its asks (``yes_ask``,
+``no_ask``; migration 0041) is a candidate on both sides. A side qualifies
+when the market gives it at least ``--min-market``, the model at least
+``--min-model`` and its ask is at most ``--max-price``. As the engine does,
+only the first qualifying side of each event is bought, at its ask plus the
+taker fee, and held to resolution. The grid below repeats the replay over
+nearby thresholds: a rule worth trading stays positive around its setting.
+
+Fills: the engine's own consensus positions (BUY reason ``consensus:``) by
+status, with realized P&L of the finished ones.
+
+Example:
+    .venv/bin/python scripts/consensus_report.py --days 14
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+
+import psycopg
+
+from polyweather.engine.decide import fee_per_share
+from polyweather.storage import default_dsn
+
+FEE_RATE = 0.01
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    event_id: str
+    target_date: date
+    slot: datetime
+    model: float
+    market: float
+    cost: float
+    won: bool
+
+
+def candidates(rows) -> list[Candidate]:
+    """Both sides of each resolved prediction that has an ask."""
+    out: list[Candidate] = []
+    for event_id, target_date, slot, p, market_p, yes_ask, no_ask, outcome in rows:
+        for model, market, ask, won in (
+            (p, market_p, yes_ask, outcome),
+            (1.0 - p, 1.0 - market_p, no_ask, not outcome),
+        ):
+            if ask is None or ask <= 0.0 or ask >= 1.0:
+                continue
+            cost = ask + fee_per_share(ask, FEE_RATE)
+            out.append(Candidate(event_id, target_date, slot, model, market, cost, won))
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    events: int
+    losses: int
+    staked: float
+    pnl: float
+    by_day: dict[date, float]
+
+    @property
+    def roi(self) -> float:
+        return self.pnl / self.staked if self.staked else 0.0
+
+
+def replay(
+    items: list[Candidate], *, min_market: float, min_model: float, max_price: float
+) -> Result:
+    first: dict[str, Candidate] = {}
+    for item in sorted(items, key=lambda c: c.slot):
+        if (
+            item.market >= min_market
+            and item.model >= min_model
+            and item.cost - fee_per_share(item.cost, FEE_RATE) <= max_price + 1e-9
+        ):
+            first.setdefault(item.event_id, item)
+    by_day: dict[date, float] = defaultdict(float)
+    for item in first.values():
+        by_day[item.target_date] += (1.0 if item.won else 0.0) - item.cost
+    return Result(
+        events=len(first),
+        losses=sum(1 for item in first.values() if not item.won),
+        staked=sum(item.cost for item in first.values()),
+        pnl=sum(by_day.values()),
+        by_day=dict(sorted(by_day.items())),
+    )
+
+
+def _line(label: str, result: Result) -> str:
+    return (
+        f"{label:34} events={result.events:4d} lost={result.losses:3d} "
+        f"pnl/share={result.pnl / result.events if result.events else 0.0:+.3f} "
+        f"roi={result.roi:+6.1%}"
+    )
+
+
+def report(conn: psycopg.Connection, since: datetime, args: argparse.Namespace) -> None:
+    rows = conn.execute(
+        """
+        SELECT event_id, target_date, slot, p, market_p, yes_ask, no_ask, outcome
+        FROM engine_predictions
+        WHERE outcome IS NOT NULL AND slot >= %s
+          AND (yes_ask IS NOT NULL OR no_ask IS NOT NULL)
+        """,
+        (since,),
+    ).fetchall()
+    items = candidates(rows)
+    print(f"## Replay on {len(rows)} resolved predictions with asks")
+    main = replay(items, min_market=args.min_market, min_model=args.min_model,
+                  max_price=args.max_price)
+    print(_line(f"market>={args.min_market} model>={args.min_model} ask<={args.max_price}", main))
+    for day, pnl in main.by_day.items():
+        print(f"  {day}  {pnl:+.3f} per share")
+    print("\n## Nearby thresholds")
+    for min_market in (args.min_market - 0.05, args.min_market, args.min_market + 0.03):
+        for min_model in (0.90, 0.93, 0.95, 0.97):
+            for max_price in (args.max_price - 0.02, args.max_price, args.max_price + 0.02):
+                result = replay(items, min_market=min_market, min_model=min_model,
+                                max_price=max_price)
+                print(_line(f"market>={min_market:.2f} model>={min_model:.2f} "
+                            f"ask<={max_price:.2f}", result))
+
+    print("\n## Engine fills")
+    fills = conn.execute(
+        """
+        SELECT p.status, count(*), sum(p.realized_pnl),
+               count(*) FILTER (WHERE p.realized_pnl < 0)
+        FROM engine_positions p
+        WHERE p.mode = %s AND p.opened_at >= %s AND EXISTS (
+            SELECT 1 FROM engine_orders o
+            WHERE o.mode = p.mode AND o.token_id = p.token_id AND o.action = 'BUY'
+              AND o.filled_shares > 0 AND o.reason LIKE 'consensus:%%')
+        GROUP BY p.status ORDER BY p.status
+        """,
+        (args.mode, since),
+    ).fetchall()
+    if not fills:
+        print("  none")
+    for status, count, pnl, losses in fills:
+        detail = "" if status == "open" else f" realized={float(pnl):+.2f} USD losses={losses}"
+        print(f"  {status:8} {count:4d}{detail}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dsn", default=default_dsn())
+    parser.add_argument("--days", type=float, default=14.0)
+    parser.add_argument("--mode", default="paper")
+    parser.add_argument("--min-market", type=float, default=0.85)
+    parser.add_argument("--min-model", type=float, default=0.95)
+    parser.add_argument("--max-price", type=float, default=0.95)
+    args = parser.parse_args()
+    since = datetime.now(UTC) - timedelta(days=args.days)
+    with psycopg.connect(args.dsn, autocommit=True) as conn:
+        report(conn, since, args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

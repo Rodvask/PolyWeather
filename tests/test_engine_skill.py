@@ -119,3 +119,51 @@ def test_unresolved_events_lists_events_still_waiting(conn: psycopg.Connection[A
     store.record_predictions([_row("a", slot, 0.9, 0.6), _row("b", slot, 0.9, 0.6), old])
     store.resolve_predictions({"a": True})
     assert store.unresolved_events(date(2031, 3, 1)) == ["evt-b"]
+
+
+@needs_db
+def test_predictions_keep_the_asks(conn: psycopg.Connection[Any]) -> None:
+    store = EngineStore(conn)
+    slot = NOW - timedelta(hours=2)
+    store.record_predictions([dict(_row("a", slot, 0.9, 0.6), yes_ask=0.62, no_ask=0.41)])
+    assert conn.execute(
+        "SELECT yes_ask, no_ask FROM engine_predictions WHERE market_id = 'a'"
+    ).fetchone() == (0.62, 0.41)
+
+
+@needs_db
+def test_consensus_results_lists_finished_consensus_positions(
+    conn: psycopg.Connection[Any],
+) -> None:
+    conn.execute("DELETE FROM engine_orders WHERE mode = 'paper'")
+    conn.execute("DELETE FROM engine_positions WHERE mode = 'paper'")
+    for token, status, pnl, closed_h, reason in [
+        ("t1", "settled", -4.5, 3, "consensus: p=0.97"),
+        ("t2", "settled", 0.6, 1, "consensus: p=0.96"),
+        ("t3", "settled", 2.0, 2, "p=0.9 p_lcb=0.88"),  # an edge entry
+        ("t4", "open", 0.0, None, "consensus: p=0.98"),
+    ]:
+        conn.execute(
+            """
+            INSERT INTO engine_positions (mode, token_id, event_id, event_slug, station_id,
+                city, target_date, market_id, bracket_label, side, shares, cost,
+                realized_pnl, status, opened_at, updated_at, closed_at)
+            VALUES ('paper', %s, 'e', 's', 'st', 'c', '2031-03-10', 'm', 'l', 'NO', 5, 0,
+                    %s, %s, %s, %s, %s)
+            """,
+            (token, pnl, status, NOW - timedelta(hours=5), NOW,
+             None if closed_h is None else NOW - timedelta(hours=closed_h)),
+        )
+        conn.execute(
+            """
+            INSERT INTO engine_orders (mode, created_at, event_id, event_slug, station_id,
+                city, target_date, market_id, bracket_label, token_id, side, action, reason,
+                prob, prob_lcb, limit_price, requested_shares, filled_shares, status)
+            VALUES ('paper', %s, 'e', 's', 'st', 'c', '2031-03-10', 'm', 'l', %s, 'NO',
+                    'BUY', %s, 0.97, 0.95, 0.9, 5, 5, 'filled')
+            """,
+            (NOW - timedelta(hours=5), token, reason),
+        )
+    store = EngineStore(conn)
+    assert store.consensus_results("paper") == [0.6, -4.5]
+    assert store.consensus_results("paper", since=NOW - timedelta(hours=2)) == [0.6]

@@ -124,6 +124,7 @@ class Engine:
         self.clock = clock
         self.notifier = notifier
         self._loss_limit_notified: date | None = None
+        self._brake_notified: date | None = None
         self.bankroll = self.store.ensure_account(config.mode, config.bankroll)
         self.store.drop_unfinished_cycles(config.mode)
         pg.commit()
@@ -391,6 +392,24 @@ class Engine:
                     f"[{mode.upper()}] Daily loss limit reached: equity {equity:.2f} vs "
                     f"{day_open:.2f} at UTC midnight. New entries paused until tomorrow."
                 )
+        braked = None
+        if self.config.strategy == "consensus":
+            braked = self.config.consensus_brake.reason(
+                self.store.consensus_results(
+                    mode,
+                    since=self.config.consensus_reset_at,
+                    limit=max(self.config.consensus_brake.window,
+                              self.config.consensus_brake.recent),
+                )
+            )
+        if braked is not None:
+            report.errors.append(f"consensus brake: {braked}: entries paused")
+            if self._brake_notified != now.date():
+                self._brake_notified = now.date()
+                self._notify(
+                    f"[{mode.upper()}] Consensus brake: {braked}. New entries paused until "
+                    "ENGINE_CONSENSUS_RESET_AT is moved past the review."
+                )
         blocked = self.store.recent_sells(
             mode, now - timedelta(minutes=self.config.rebuy_cooldown_min)
         )
@@ -439,6 +458,7 @@ class Engine:
                 # beats the market. Consensus follows the market, so neither
                 # applies to it. Exits are always allowed.
                 allow_entries=allow_entries
+                and braked is None
                 and fresh
                 and not awaiting_report
                 and (consensus or (skilled and self._tradable(view))),
@@ -515,6 +535,8 @@ class Engine:
                         "p": probability[0],
                         "market_p": market_p,
                         "tradable": tradable,
+                        "yes_ask": yes.best_ask if yes else None,
+                        "no_ask": no.best_ask if no else None,
                     }
                 )
         self.store.record_predictions(rows)

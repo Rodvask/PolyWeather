@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
+
 import pytest
 
 from polyweather.engine.config import ConfigError, load_config
 from polyweather.engine.consensus import (
+    ConsensusBrake,
     ConsensusRule,
     plan_consensus_entry,
     side_market_probability,
@@ -18,8 +21,10 @@ from polyweather.engine.decide import (
     Holding,
     Level,
     Policy,
+    fee_per_share,
     plan_exit,
 )
+from scripts.consensus_report import candidates, replay
 
 POLICY = Policy(fair_value_exit=False)
 RULE = ConsensusRule()
@@ -94,3 +99,59 @@ def test_config_selects_consensus_and_disables_fair_value_exits() -> None:
         load_config({"ENGINE_STRATEGY": "yolo"})
     with pytest.raises(ConfigError):
         load_config({"ENGINE_CONSENSUS_MAX_PRICE": "1.5"})
+
+
+LOSSES_ONLY = ConsensusBrake(window=1000)
+
+
+@pytest.mark.parametrize(
+    ("brake", "pnls", "tripped"),
+    [
+        (ConsensusBrake(), [], False),
+        (ConsensusBrake(), [0.6] * 9 + [-4.5], False),  # one loss in ten, net positive
+        (LOSSES_ONLY, [-4.5, 0.5, -4.5, 0.5, -4.5], True),  # three losses in the last ten
+        (LOSSES_ONLY, [-4.5, -4.5] + [0.5] * 8 + [-4.5], False),  # third loss is 11th
+        (ConsensusBrake(), [0.4] * 7 + [-4.5] * 2, False),  # net negative, only 9 finished
+        (ConsensusBrake(), [0.4] * 8 + [-4.5] * 2, True),  # 10 finished, net negative
+    ],
+)
+def test_brake_trips_on_losses_or_a_negative_window(
+    brake: ConsensusBrake, pnls: list[float], tripped: bool
+) -> None:
+    assert (brake.reason(pnls) is not None) is tripped
+
+
+def test_brake_with_zero_losses_is_disabled() -> None:
+    assert ConsensusBrake(max_losses=0).reason([-1.0] * 20) is None
+
+
+def test_config_reads_the_brake_and_reset_time() -> None:
+    config = load_config(
+        {"ENGINE_CONSENSUS_BRAKE_LOSSES": "2", "ENGINE_CONSENSUS_RESET_AT": "2026-12-15T00:00Z"}
+    )
+    assert config.consensus_brake.max_losses == 2
+    assert config.consensus_reset_at == datetime(2026, 12, 15, tzinfo=UTC)
+    assert config.public()["consensus_reset_at"] == "2026-12-15T00:00:00+00:00"
+    with pytest.raises(ConfigError):
+        load_config({"ENGINE_CONSENSUS_RESET_AT": "2026-12-15T00:00"})  # no offset
+    with pytest.raises(ConfigError):
+        load_config({"ENGINE_CONSENSUS_RESET_AT": "tomorrow"})
+
+
+def test_replay_buys_the_first_qualifying_side_per_event() -> None:
+    slot = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
+    day = date(2026, 12, 14)
+    rows = [
+        # Event a: NO qualifies at 06:00 (market 0.88, model 0.97, ask 0.90) and wins.
+        ("a", day, slot, 0.03, 0.12, 0.14, 0.90, False),
+        ("a", day, slot + timedelta(minutes=30), 0.02, 0.05, 0.06, 0.96, False),
+        # Event b: the model agrees but the market does not favour it.
+        ("b", day, slot, 0.03, 0.30, 0.32, 0.72, True),
+        # Event c: qualifies on YES and loses.
+        ("c", day, slot, 0.97, 0.90, 0.92, 0.10, False),
+    ]
+    result = replay(candidates(rows), min_market=0.85, min_model=0.95, max_price=0.95)
+    assert (result.events, result.losses) == (2, 1)
+    cost_a = 0.90 + fee_per_share(0.90, 0.01)
+    cost_c = 0.92 + fee_per_share(0.92, 0.01)
+    assert result.pnl == pytest.approx((1 - cost_a) - cost_c)
