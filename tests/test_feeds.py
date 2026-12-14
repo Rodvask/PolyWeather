@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from polyweather.data.feeds import jma_blocks, parse_fmi, parse_jma
+from polyweather.data.feeds import jma_blocks, parse_fmi, parse_jma, parse_nea
 from polyweather.domain.stations import trading_stations
 from scripts.feed_latency_report import Reading, half_move, new_highs
 
@@ -80,3 +80,25 @@ def test_half_move_finds_the_midpoint_crossing_in_either_direction() -> None:
     assert half_move(times, [0.2, 0.3, 0.6, 0.8], T0, 0.2, 0.8) == times[2]
     assert half_move(times, [0.8, 0.7, 0.4, 0.2], T0, 0.8, 0.2) == times[2]
     assert half_move(times, [0.2, 0.3, 0.4, 0.45], T0, 0.2, 0.8) is None
+
+
+def test_nea_keeps_only_the_requested_station_in_utc() -> None:
+    payload = {
+        "code": 0,
+        "data": {
+            "readings": [
+                {
+                    "timestamp": "2026-12-14T12:48:00+08:00",
+                    "data": [
+                        {"stationId": "S24", "value": 33.1},
+                        {"stationId": "S109", "value": 31.0},
+                    ],
+                }
+            ]
+        },
+    }
+    (only,) = parse_nea(payload, "S24", "WSSS")
+    assert (only.source, only.station_icao) == ("nea", "WSSS")
+    assert only.observed_at == datetime(2026, 12, 14, 4, 48, tzinfo=UTC)
+    assert only.temp_c == 33.1
+    assert parse_nea({"data": {"readings": []}}, "S24", "WSSS") == []

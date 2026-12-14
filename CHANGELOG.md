@@ -51,6 +51,9 @@ All notable changes to PolyWeather are documented here. The format follows
   JMA AMeDAS for Tokyo-Haneda) records when each reading and each METAR first
   appears; `scripts/feed_latency_report.py` shows whether they report a new
   daily high before the METAR and before the market moves.
+- The feed probe also reads Singapore's NEA 1-minute temperature at Changi
+  Meteorological Station for WSSS. DWD (Munich) and IMGW (Warsaw) were checked
+  and left out: they publish 30-45 minutes after the observation.
 - One-button releases: **Actions → Prepare release** picks the next version
   from the changelog, cuts the release section and opens a
   `chore(release): vX.Y.Z` pull request; merging it tags and publishes the

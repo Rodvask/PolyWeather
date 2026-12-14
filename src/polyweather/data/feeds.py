@@ -13,6 +13,14 @@ Feeds (no registration needed):
 * FMI open data (Finland), Helsinki-Vantaa ``fmisid=100968`` for EFHK: 10-minute
   air temperature.
 * JMA AMeDAS (Japan), Haneda ``44166`` for RJTT: 10-minute air temperature.
+* NEA real-time API (Singapore), Changi Meteorological Station ``S24`` for
+  WSSS: 1-minute air temperature, only the latest reading per request. It is
+  not the METAR sensor; the latency report's same-sensor line shows how far
+  apart they read.
+
+Faster national feeds for other traded airports were checked and left out:
+DWD 10-minute data for EDDM and IMGW data for EPWA publish 30-45 minutes after
+the observation, later than the METAR.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ import httpx
 FMI_URL = "https://opendata.fmi.fi/wfs"
 JMA_URL = "https://www.jma.go.jp/bosai/amedas/data/point/{point}/{block}.json"
 JMA_TZ = ZoneInfo("Asia/Tokyo")
+NEA_URL = "https://api-open.data.gov.sg/v2/real-time/api/air-temperature"
 _BSWFS = "{http://xml.fmi.fi/schema/wfs/2.0}"
 
 
@@ -68,6 +77,25 @@ def parse_jma(payload: dict[str, Any], icao: str) -> list[FeedObservation]:
             continue
         local = datetime.strptime(key, "%Y%m%d%H%M%S").replace(tzinfo=JMA_TZ)
         out.append(FeedObservation("jma", icao, local.astimezone(UTC), float(temp[0])))
+    return out
+
+
+def parse_nea(payload: dict[str, Any], station: str, icao: str) -> list[FeedObservation]:
+    """Readings of ``station`` in an NEA real-time air-temperature response."""
+    out: list[FeedObservation] = []
+    data = payload.get("data") if isinstance(payload, dict) else None
+    for reading in (data or {}).get("readings") or []:
+        stamp = reading.get("timestamp")
+        if not stamp:
+            continue
+        for row in reading.get("data") or []:
+            if row.get("stationId") == station and row.get("value") is not None:
+                out.append(
+                    FeedObservation(
+                        "nea", icao, datetime.fromisoformat(stamp).astimezone(UTC),
+                        float(row["value"]),
+                    )
+                )
     return out
 
 
@@ -111,6 +139,14 @@ async def fetch_jma(
     return out
 
 
+async def fetch_nea(
+    http: httpx.AsyncClient, now: datetime, *, station: str, icao: str
+) -> list[FeedObservation]:
+    response = await http.get(NEA_URL)
+    response.raise_for_status()
+    return parse_nea(response.json(), station, icao)
+
+
 @dataclass(frozen=True, slots=True)
 class Feed:
     source: str
@@ -121,4 +157,5 @@ class Feed:
 FEEDS: tuple[Feed, ...] = (
     Feed("fmi", "EFHK", lambda http, now: fetch_fmi(http, now, fmisid="100968", icao="EFHK")),
     Feed("jma", "RJTT", lambda http, now: fetch_jma(http, now, point="44166", icao="RJTT")),
+    Feed("nea", "WSSS", lambda http, now: fetch_nea(http, now, station="S24", icao="WSSS")),
 )
