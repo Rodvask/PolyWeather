@@ -172,6 +172,9 @@ value). The settings you are most likely to change:
 | `ENGINE_MIN_DROP` | `1` | No entries until the latest METAR is this many degrees below the day's high (`0` disables) |
 | `ENGINE_SKILL_MIN_N` | `200` | No entries until the model beats the market's log loss over this many resolved predictions (`0` disables) |
 | `ENGINE_SKILL_DAYS` | `14` | Window of resolved predictions for that comparison |
+| `ENGINE_STRATEGY` | `edge` | `edge` bets the model against the market; `consensus` backs the market's favourite only when the model agrees |
+| `ENGINE_CONSENSUS_MIN_MARKET` / `_MIN_MODEL` / `_MAX_PRICE` | `0.85` / `0.95` / `0.95` | Consensus entry: market probability, model probability and highest price |
+| `ENGINE_CONSENSUS_STAKE` | `0.05` | Share of equity per consensus entry (one per city and day) |
 | `ENGINE_KELLY_FRACTION` | `0.25` | Fraction of Kelly used to size orders |
 | `ENGINE_MAX_EVENT_FRACTION` | `0.10` | Maximum share of equity in one city and day |
 | `ENGINE_DAILY_LOSS_LIMIT` | `0.15` | Pause new entries after this daily loss |

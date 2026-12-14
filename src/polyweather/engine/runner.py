@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from polyweather.data.gamma import GammaClient
 from polyweather.data.metar import MetarClient
 from polyweather.engine.config import EngineConfig
+from polyweather.engine.consensus import plan_consensus_entry, side_market_probability
 from polyweather.engine.decide import (
     BUY,
     NO,
@@ -427,23 +428,40 @@ class Engine:
             awaiting_report = view.next_report_at is not None and now >= (
                 view.next_report_at - timedelta(minutes=self.config.report_guard_min)
             )
+            consensus = self.config.strategy == "consensus"
             budget = Budget(
                 equity=equity,
                 cash=cash,
                 total_exposure=exposure,
                 event_exposure=event_exposure,
-                # Entries only once the day is anchored by what was observed
-                # and the high has turned; exits are always allowed.
+                # Edge entries only once the day is anchored by what was
+                # observed and the high has turned, and only while the model
+                # beats the market. Consensus follows the market, so neither
+                # applies to it. Exits are always allowed.
                 allow_entries=allow_entries
-                and skilled
                 and fresh
                 and not awaiting_report
-                and self._tradable(view),
+                and (consensus or (skilled and self._tradable(view))),
             )
             actions = decide_event(
-                view.contracts, books, holdings, self.config.policy, budget,
+                view.contracts, books, holdings, self.config.policy,
+                replace(budget, allow_entries=budget.allow_entries and not consensus),
                 blocked_tokens=blocked,
             )
+            if consensus and not actions:
+                entry = plan_consensus_entry(
+                    (
+                        (contract, self._market_p(view, contract, books))
+                        for contract in view.contracts
+                        if contract.token_id not in blocked
+                    ),
+                    books,
+                    self.config.policy,
+                    budget,
+                    self.config.consensus,
+                )
+                if entry is not None:
+                    actions = [entry]
             if any(action.action == BUY for action in actions):
                 last_buys[view.ladder.event_id] = now
             for action in actions:
@@ -451,6 +469,10 @@ class Engine:
                 report.orders += 1
                 cash += delta
                 exposure = sum(r.cost for r in positions.values() if r.status == "open")
+
+    def _market_p(self, view: EventView, contract: Contract, books: dict[str, Book]):
+        item = self._bracket(view.ladder, contract.market_id)
+        return side_market_probability(contract, books, item.yes_token, item.no_token)
 
     def _tradable(self, view: EventView) -> bool:
         """The day is anchored and its high has turned: the states the engine enters."""

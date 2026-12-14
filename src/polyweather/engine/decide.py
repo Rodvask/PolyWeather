@@ -103,6 +103,9 @@ class Policy:
     take_profit: float = 0.99
     exit_margin: float = 0.01
     min_notional: float = 1.0
+    # Sell when the bid pays the model's value. Off for strategies that do not
+    # trust the model's price, which then hold to resolution or take-profit.
+    fair_value_exit: bool = True
 
     def __post_init__(self) -> None:
         for name in ("min_prob", "kelly_fraction", "max_order_fraction",
@@ -234,6 +237,8 @@ def plan_exit(
 
         def ok(price: float) -> bool:
             return price >= policy.take_profit - _EPS
+    elif not policy.fair_value_exit:
+        return None
     else:
         reason = "fair_value"
         fair = min(1.0, contract.p + policy.exit_margin)

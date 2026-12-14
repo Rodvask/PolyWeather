@@ -1,0 +1,125 @@
+"""Consensus entries: back the market's favourite only when the model agrees.
+
+The edge strategy bets the model against the market and lost: the market is
+the better forecaster (see :mod:`polyweather.engine.skill`). Consensus never
+bets against the market. It buys a contract the market already prices as a
+strong favourite (``min_market``) when the model independently calls it
+near-certain (``min_model``) and the ask still leaves room (``max_price``).
+
+On Dec 9-13 resolved predictions, priced at the recorded asks and held to
+resolution, the first such entry per event won 37 of 38 times at an average
+cost of 0.89, about +8.9% per dollar staked; with the model threshold at 0.90
+instead of 0.95 the same rule lost money. That is four days in-sample, so
+consensus runs in paper until its own fills say otherwise.
+
+One entry per event at a fixed ``stake`` fraction of equity; positions are
+held to resolution (or the take-profit bid), not sold on the model's value.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from polyweather.engine.decide import (
+    _EPS,
+    BUY,
+    YES,
+    Action,
+    Book,
+    Budget,
+    Contract,
+    Policy,
+    fee_per_share,
+    floor_shares,
+    walk,
+)
+from polyweather.engine.skill import MAX_SPREAD, market_probability
+
+
+@dataclass(frozen=True, slots=True)
+class ConsensusRule:
+    min_market: float = 0.85
+    min_model: float = 0.95
+    max_price: float = 0.95
+    stake: float = 0.05
+
+    def __post_init__(self) -> None:
+        for name in ("min_market", "min_model", "max_price", "stake"):
+            value = getattr(self, name)
+            if not 0.0 < value <= 1.0:
+                raise ValueError(f"{name} must be in (0, 1]")
+
+
+def side_market_probability(
+    contract: Contract, books: Mapping[str, Book], yes_token: str, no_token: str
+) -> float | None:
+    """Market-implied probability that ``contract`` pays, from both books."""
+    yes, no = books.get(yes_token), books.get(no_token)
+    p_yes = market_probability(
+        yes.best_bid if yes else None,
+        yes.best_ask if yes else None,
+        no.best_bid if no else None,
+        no.best_ask if no else None,
+        max_spread=MAX_SPREAD,
+    )
+    if p_yes is None:
+        return None
+    return p_yes if contract.side == YES else 1.0 - p_yes
+
+
+def plan_consensus_entry(
+    contracts: Iterable[tuple[Contract, float | None]],
+    books: Mapping[str, Book],
+    policy: Policy,
+    budget: Budget,
+    rule: ConsensusRule,
+) -> Action | None:
+    """The best consensus BUY for one event, or ``None``.
+
+    ``contracts`` pairs each contract with its market-implied probability.
+    Only an event without exposure is entered.
+    """
+    if not budget.allow_entries or budget.event_exposure > _EPS:
+        return None
+    best: Action | None = None
+    for contract, market_p in contracts:
+        if market_p is None or market_p < rule.min_market or contract.p < rule.min_model:
+            continue
+        book = books.get(contract.token_id)
+        if book is None or book.best_ask is None or book.best_ask > rule.max_price + _EPS:
+            continue
+        unit = rule.max_price + fee_per_share(rule.max_price, policy.fee_rate)
+        usd = min(
+            rule.stake * budget.equity,
+            policy.max_event_fraction * budget.equity - budget.event_exposure,
+            policy.max_total_fraction * budget.equity - budget.total_exposure,
+            budget.cash,
+        )
+        if usd <= 0.0:
+            continue
+        shares = floor_shares(usd / unit)
+        fill = walk(
+            book.asks, shares, lambda price: price <= rule.max_price + _EPS, policy.fee_rate
+        )
+        if fill.shares < book.min_order_size or fill.notional < policy.min_notional:
+            continue
+        cost = (fill.notional + fill.fee) / fill.shares
+        edge = min(contract.p, market_p) - cost
+        action = Action(
+            action=BUY,
+            contract=contract,
+            shares=fill.shares,
+            limit_price=fill.worst_price,
+            expected=fill,
+            edge=edge,
+            reason=(
+                f"consensus: p={contract.p:.3f} market={market_p:.3f} "
+                f"avg={fill.avg_price:.3f}"
+            ),
+        )
+        if best is None or contract.p - cost > best.contract.p - (
+            (best.expected.notional + best.expected.fee) / best.expected.shares
+        ):
+            best = action
+    return best

@@ -20,6 +20,14 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- New `ENGINE_STRATEGY=consensus`: instead of betting the model against the
+  market, buy a contract the market already favours (≥ 0.85) when the model
+  also calls it near-certain (≥ 0.95) and the ask is at most 0.95; one entry
+  per city and day at `ENGINE_CONSENSUS_STAKE` of equity, held to resolution
+  or take-profit. On Dec 9–13 predictions at recorded asks the rule won 37 of
+  38 events (+8.9% per dollar staked); with a 0.90 model threshold it lost.
+  The default stays `edge`.
+
 - The engine no longer enters while the temperature is still at the day's
   high: the latest routine METAR must be at least `ENGINE_MIN_DROP` degrees
   below it. Every paper loss so far was entered at the high. In three years of

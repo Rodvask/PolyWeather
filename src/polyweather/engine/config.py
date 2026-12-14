@@ -13,9 +13,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from polyweather.engine.consensus import ConsensusRule
 from polyweather.engine.decide import Policy
 
 LIVE_CONFIRMATION = "I-UNDERSTAND-REAL-MONEY"
+# ``edge`` bets the model against the market price; ``consensus`` backs the
+# market's favourite only when the model agrees (polyweather.engine.consensus).
+STRATEGIES = frozenset({"edge", "consensus"})
 DEFAULT_HALT_FILE = ".runtime/HALT"
 
 
@@ -28,6 +32,8 @@ class EngineConfig:
     mode: str = "paper"
     bankroll: float = 100.0
     policy: Policy = field(default_factory=Policy)
+    strategy: str = "edge"
+    consensus: ConsensusRule = field(default_factory=ConsensusRule)
     interval_s: float = 60.0
     stations: frozenset[str] | None = None
     window_days: int = 30
@@ -52,6 +58,8 @@ class EngineConfig:
     def __post_init__(self) -> None:
         if self.mode not in {"paper", "live"}:
             raise ConfigError("ENGINE_MODE must be 'paper' or 'live'")
+        if self.strategy not in STRATEGIES:
+            raise ConfigError("ENGINE_STRATEGY must be 'edge' or 'consensus'")
         if self.bankroll <= 0.0:
             raise ConfigError("ENGINE_BANKROLL must be positive")
         if self.interval_s < 10.0:
@@ -99,6 +107,16 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         if stations_raw
         else None
     )
+    strategy = env.get("ENGINE_STRATEGY", "edge").strip().lower() or "edge"
+    try:
+        consensus = ConsensusRule(
+            min_market=_float(env, "ENGINE_CONSENSUS_MIN_MARKET", 0.85),
+            min_model=_float(env, "ENGINE_CONSENSUS_MIN_MODEL", 0.95),
+            max_price=_float(env, "ENGINE_CONSENSUS_MAX_PRICE", 0.95),
+            stake=_float(env, "ENGINE_CONSENSUS_STAKE", 0.05),
+        )
+    except ValueError as exc:
+        raise ConfigError(f"ENGINE_CONSENSUS_*: {exc}") from exc
     policy = Policy(
         min_prob=_float(env, "ENGINE_MIN_PROB", 0.80),
         min_edge=_float(env, "ENGINE_MIN_EDGE", 0.05),
@@ -109,12 +127,15 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         max_total_fraction=_float(env, "ENGINE_MAX_TOTAL_FRACTION", 0.90),
         take_profit=_float(env, "ENGINE_TAKE_PROFIT", 0.99),
         exit_margin=_float(env, "ENGINE_EXIT_MARGIN", 0.01),
+        fair_value_exit=strategy != "consensus",
     )
     default_bankroll = 20.0 if mode == "live" else 100.0
     config = EngineConfig(
         mode=mode,
         bankroll=_float(env, f"ENGINE_{mode.upper()}_BANKROLL", default_bankroll),
         policy=policy,
+        strategy=strategy,
+        consensus=consensus,
         interval_s=_float(env, "ENGINE_INTERVAL_S", 60.0),
         stations=stations,
         window_days=int(_float(env, "ENGINE_WINDOW_DAYS", 30)),
