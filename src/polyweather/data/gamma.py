@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -245,7 +245,9 @@ class GammaClient:
             await self._http.aclose()
             self._http = None
 
-    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+    async def _get(
+        self, path: str, params: dict[str, Any] | list[tuple[str, Any]] | None = None
+    ) -> Any:
         if self._http is None:
             raise RuntimeError("GammaClient must be used as an async context manager")
         response = await self._http.get(path, params=params)
@@ -362,6 +364,32 @@ class GammaClient:
                 if event.slug == slug:
                     return event
         return None
+
+    async def fetch_events_by_ids(
+        self,
+        event_ids: Sequence[str],
+        *,
+        batch_size: int = 50,
+    ) -> tuple[GammaEvent, ...]:
+        """Fetch events by id, open or closed, ``batch_size`` ids per request.
+
+        Unlike the listings, an id lookup still returns an event after every
+        market closed, which is how a finished day's resolution is read.
+        """
+        ids = list(dict.fromkeys(event_ids))
+        events: list[GammaEvent] = []
+        for start in range(0, len(ids), max(1, batch_size)):
+            chunk = ids[start : start + batch_size]
+            data = await self._get("/events", [("id", event_id) for event_id in chunk])
+            if not isinstance(data, list):
+                raise GammaError(f"unexpected /events payload: {type(data).__name__}")
+            wanted = set(chunk)
+            events.extend(
+                event
+                for event in (parse_gamma_event(item) for item in data if isinstance(item, dict))
+                if event.event_id in wanted
+            )
+        return tuple(events)
 
     async def fetch_events_by_slugs(
         self,

@@ -293,6 +293,15 @@ class EngineStore:
                 [(outcome, market_id) for market_id, outcome in outcomes.items()],
             )
 
+    def unresolved_events(self, since: date) -> list[str]:
+        """Events with predictions still waiting for an outcome, from ``since``."""
+        rows = self.conn.execute(
+            "SELECT DISTINCT event_id FROM engine_predictions "
+            "WHERE outcome IS NULL AND target_date >= %s ORDER BY event_id",
+            (since,),
+        ).fetchall()
+        return [row[0] for row in rows]
+
     def skill(self, since: datetime, min_n: int) -> Skill:
         """Model against market over resolved tradable predictions since ``since``."""
         model = _LOSS_SQL.format(col="p", clip=CLIP)

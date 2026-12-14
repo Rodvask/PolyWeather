@@ -143,6 +143,15 @@ class Engine:
             event = await self.gamma.fetch_event_by_slug(slug)
             if event is not None:
                 events.append(event)
+        # Listings drop an event once all of its markets close, before its
+        # predictions learn the outcome. Fetch those by id until they resolve;
+        # otherwise the skill gate only ever scores the brackets that closed
+        # while the rest of the day was still trading.
+        listed = {event.event_id for event in events}
+        since = now.date() - timedelta(days=self.config.skill_days)
+        pending = [eid for eid in self.store.unresolved_events(since) if eid not in listed]
+        if pending:
+            events.extend(await self.gamma.fetch_events_by_ids(pending))
         self._ladders = ladders_from_events(events, stations=self.config.stations)
         self._catalog_at = now
 
@@ -278,7 +287,8 @@ class Engine:
             report.errors.append(f"metar: {exc}")
             self.pg.conn.rollback()
 
-        self._settle(relevant, positions, now, report)
+        # Every known ladder resolves predictions, including closed ones.
+        self._settle(ladders, positions, now, report)
         skill = self.store.skill(now - timedelta(days=self.config.skill_days),
                                  self.config.skill_min_n)
         views = [self.price(ladder, now) for ladder in relevant]

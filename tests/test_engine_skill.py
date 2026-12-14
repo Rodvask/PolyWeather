@@ -109,3 +109,13 @@ def test_skill_scores_resolved_tradable_predictions(conn: psycopg.Connection[Any
 
     store.prune_predictions(NOW - timedelta(days=14))
     assert conn.execute("SELECT count(*) FROM engine_predictions").fetchone() == (4,)
+
+
+@needs_db
+def test_unresolved_events_lists_events_still_waiting(conn: psycopg.Connection[Any]) -> None:
+    store = EngineStore(conn)
+    slot = NOW - timedelta(hours=2)
+    old = dict(_row("old", slot, 0.5, 0.5), target_date=date(2031, 2, 1))
+    store.record_predictions([_row("a", slot, 0.9, 0.6), _row("b", slot, 0.9, 0.6), old])
+    store.resolve_predictions({"a": True})
+    assert store.unresolved_events(date(2031, 3, 1)) == ["evt-b"]

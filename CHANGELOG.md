@@ -34,6 +34,14 @@ All notable changes to PolyWeather are documented here. The format follows
   has the lower log loss over `ENGINE_SKILL_MIN_N` resolved predictions.
   Today and Strategy show the comparison as **Model vs market**.
 
+### Fixed
+
+- Predictions now learn their outcome after the event leaves Gamma's
+  listings: the engine fetches events with unresolved predictions by id.
+  Before, only brackets that closed while the rest of the day still traded
+  were scored (15 of 47 events on Dec 12), which made the **Model vs market**
+  comparison look better than it was and kept the skill gate from filling.
+
 ### Added
 
 - A probe of high-frequency station feeds (FMI 10-minute data for Helsinki,

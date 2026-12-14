@@ -195,3 +195,25 @@ async def test_fetch_all_events_passes_date_window_and_optional_active() -> None
     assert seen["start_date_min"] == "2024-12-30"
     assert seen["start_date_max"] == "2025-01-31"
     assert "active" not in seen
+
+
+async def test_fetch_events_by_ids_batches_and_keeps_closed_events() -> None:
+    seen: list[list[str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ids = request.url.params.get_list("id")
+        seen.append(ids)
+        # Gamma may return unrelated ids; only the requested ones are kept.
+        return httpx.Response(
+            200, json=[_event(i, f"slug-{i}", active=False, closed=True) for i in ids]
+            + [_event("other", "slug-other")],
+        )
+
+    client = _client(handler)
+    events = await client.fetch_events_by_ids(["1", "2", "2", "3"], batch_size=2)
+    assert seen == [["1", "2"], ["3"]]
+    assert [(event.event_id, event.closed) for event in events] == [
+        ("1", True),
+        ("2", True),
+        ("3", True),
+    ]
