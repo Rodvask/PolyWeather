@@ -41,6 +41,9 @@ All notable changes to PolyWeather are documented here. The format follows
   Before, only brackets that closed while the rest of the day still traded
   were scored (15 of 47 events on Dec 12), which made the **Model vs market**
   comparison look better than it was and kept the skill gate from filling.
+- `scripts/feed_latency_report.py` reads bracket tokens from Gamma again (the
+  market column was empty since Dec 9) and adds `no@feed`, the price of NO on
+  the old high's bracket when a feed first showed the new high.
 
 ### Added
 

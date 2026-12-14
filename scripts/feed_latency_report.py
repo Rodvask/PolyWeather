@@ -2,7 +2,7 @@
 """Do high-frequency feeds report before the METAR and before the market?
 
 Reads ``feed_observations`` (written by ``scripts/probe_feeds.py``) and, for
-the market side, ``market_snapshots`` and ``quote_ticks``. ``quote_ticks`` keeps
+the market side, Gamma (bracket tokens) and ``quote_ticks``. ``quote_ticks`` keeps
 8 days, so run the report within a week of the days it covers.
 
 Sections per station:
@@ -16,7 +16,9 @@ Sections per station:
   the YES mid of the new value's bracket had made half of its move, and
   ``done@feed`` how much of that move the market had made when the feed showed
   it. A feed is worth building on only if it often shows the value with most of
-  the move still ahead.
+  the move still ahead. ``no@feed`` is what NO on the old high's bracket cost
+  (one minus its best YES bid) when the feed showed the new value: buying it
+  then pays ``1 - no@feed`` per share if the METAR confirms the new high.
 
 Example:
     .venv/bin/python scripts/feed_latency_report.py --days 7
@@ -33,9 +35,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+import httpx
 import psycopg
 
 from polyweather.data.feeds import FEEDS
+from polyweather.data.gamma import parse_gamma_event
 from polyweather.domain.brackets import bracket_contains, parse_bracket_label
 from polyweather.domain.settlement import round_half_up, temperature_for_unit
 from polyweather.domain.slugs import weather_event_slug
@@ -134,41 +138,87 @@ def half_move(
     return None
 
 
-def _yes_quotes(
-    conn: psycopg.Connection, station: StationSpec, event: NewHigh
-) -> tuple[list[datetime], list[float]] | None:
+GAMMA_EVENTS = "https://gamma-api.polymarket.com/events"
+_LADDERS: dict[str, list[tuple[str, str]]] = {}
+
+
+def ladder_tokens(slug: str) -> list[tuple[str, str]]:
+    """``(label, YES token)`` of every bracket of an event, from Gamma.
+
+    ``market_snapshots`` stopped being written when the engine replaced the
+    research pipeline, so the tokens come from Gamma, which keeps closed events.
+    """
+    if slug not in _LADDERS:
+        response = httpx.get(GAMMA_EVENTS, params={"slug": slug}, timeout=20.0)
+        response.raise_for_status()
+        markets = [
+            market
+            for item in response.json()
+            if isinstance(item, dict)
+            for market in parse_gamma_event(item).markets
+        ]
+        _LADDERS[slug] = [
+            (market.group_item_title, market.yes_token)
+            for market in markets
+            if market.group_item_title and market.yes_token
+        ]
+    return _LADDERS[slug]
+
+
+def _token(station: StationSpec, event: NewHigh, value: int) -> str | None:
     local_day = event.at.astimezone(ZoneInfo(station.timezone)).date()
     slug = weather_event_slug("highest", station.slug_city, local_day)
-    markets = conn.execute(
-        """
-        SELECT DISTINCT ON (market_id) label, token_yes FROM market_snapshots
-        WHERE event_slug = %s ORDER BY market_id, created_at DESC
-        """,
-        (slug,),
-    ).fetchall()
-    token = next(
-        (
-            yes
-            for label, yes in markets
-            if bracket_contains(parse_bracket_label(label, station.unit), Decimal(event.value))
-        ),
-        None,
-    )
-    if token is None:
-        return None
+    for label, yes in ladder_tokens(slug):
+        try:
+            bracket = parse_bracket_label(label, station.unit)
+        except ValueError:
+            continue
+        if bracket_contains(bracket, Decimal(value)):
+            return yes
+    return None
+
+
+def _quotes(
+    conn: psycopg.Connection, token: str, event: NewHigh
+) -> list[tuple[datetime, float | None, float | None]]:
     rows = conn.execute(
         """
-        SELECT observed_at, bid_price, ask_price FROM quote_ticks
-        WHERE token_id = %s AND observed_at BETWEEN %s AND %s ORDER BY observed_at
+        SELECT received_at, bid_price, ask_price FROM quote_ticks
+        WHERE token_id = %s AND received_at BETWEEN %s AND %s ORDER BY received_at
         """,
         (token, event.at - timedelta(hours=2), event.at + timedelta(hours=1)),
     ).fetchall()
+    return [
+        (at, None if bid is None else float(bid), None if ask is None else float(ask))
+        for at, bid, ask in rows
+    ]
+
+
+def _yes_quotes(
+    conn: psycopg.Connection, station: StationSpec, event: NewHigh
+) -> tuple[list[datetime], list[float]] | None:
+    token = _token(station, event, event.value)
+    if token is None:
+        return None
     times, mids = [], []
-    for at, bid, ask in rows:
-        if bid is not None and ask is not None and float(ask) - float(bid) <= MAX_SPREAD:
+    for at, bid, ask in _quotes(conn, token, event):
+        if bid is not None and ask is not None and ask - bid <= MAX_SPREAD:
             times.append(at)
-            mids.append((float(bid) + float(ask)) / 2)
+            mids.append((bid + ask) / 2)
     return (times, mids) if times else None
+
+
+def no_ask_at(
+    conn: psycopg.Connection, station: StationSpec, event: NewHigh, at: datetime
+) -> float | None:
+    """Price of NO on the old high's bracket at ``at``: one minus its best YES bid."""
+    token = _token(station, event, event.previous)
+    if token is None:
+        return None
+    quotes = [q for q in _quotes(conn, token, event) if q[0] <= at]
+    if not quotes or quotes[-1][1] is None:
+        return None
+    return 1.0 - quotes[-1][1]
 
 
 def report(conn: psycopg.Connection, since: datetime, until: datetime) -> None:
@@ -211,7 +261,7 @@ def report(conn: psycopg.Connection, since: datetime, until: datetime) -> None:
             print(f"  feed earlier than the METAR by (minutes): {summary(leads)}")
 
         print("New highs (minutes after observation):")
-        print("  local  high   feed  metar  market  done@feed")
+        print("  local  high   feed  metar  market  done@feed  no@feed")
         for event in new_highs(readings, station):
             feed = minutes(event.feed_seen, event.at)
             metar_seen = minutes(event.metar_seen, event.at)
@@ -232,9 +282,14 @@ def report(conn: psycopg.Connection, since: datetime, until: datetime) -> None:
             def fmt(value: float | None) -> str:
                 return "  -  " if value is None else f"{value:+5.1f}"
 
+            no_ask = (
+                None if event.feed_seen is None
+                else no_ask_at(conn, station, event, event.feed_seen)
+            )
             local = event.at.astimezone(ZoneInfo(station.timezone)).strftime("%m-%d %H:%M")
             print(f"  {local} {event.previous:>3}->{event.value:<3} {fmt(feed)} {fmt(metar_seen)} "
-                  f"{fmt(market)}  {'  -' if done is None else f'{done:4.0%}'}")
+                  f"{fmt(market)}  {'  -' if done is None else f'{done:4.0%}'}"
+                  f"     {'  -' if no_ask is None else f'{no_ask:.3f}'}")
 
 
 def main() -> int:
