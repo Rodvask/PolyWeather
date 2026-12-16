@@ -181,8 +181,8 @@ export function TempChart({ data }: { data: EventObservations }) {
 }
 
 /** Collapsible temperature chart; observations load only once opened. */
-export function TempPanel({ eventId }: { eventId: string }) {
-  const [open, setOpen] = useState(false);
+export function TempPanel({ eventId, defaultOpen = false }: { eventId: string; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const query = useQuery({
     queryKey: queryKeys.observations(eventId),
     queryFn: () => api.observations(eventId),

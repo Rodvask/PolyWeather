@@ -181,6 +181,29 @@ export function eventState(event: EngineEvent): StationState {
   return "none";
 }
 
+export type RailTab = "held" | "anchored" | "all";
+
+/** The rail filter that shows an event, preferring its most actionable group. */
+export function railTabFor(event: EngineEvent): RailTab {
+  if (event.positions) return "held";
+  if (event.anchored) return "anchored";
+  return "all";
+}
+
+export function tabIncludes(tab: RailTab, event: EngineEvent): boolean {
+  if (tab === "all") return true;
+  if (tab === "held") return event.positions > 0;
+  return event.anchored && event.positions === 0;
+}
+
+/** Held first, then anchored, then live events; newest day first within a city. */
+export function sortTodayEvents(events: EngineEvent[]): EngineEvent[] {
+  const rank = (event: EngineEvent) => (event.positions ? 0 : event.anchored ? 1 : event.status === "closed" ? 3 : 2);
+  return [...events].sort(
+    (a, b) => rank(a) - rank(b) || a.city.localeCompare(b.city) || b.target_date.localeCompare(a.target_date),
+  );
+}
+
 export interface MapStation extends TodayStation {
   state: StationState;
   events: EngineEvent[];

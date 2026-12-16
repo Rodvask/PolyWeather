@@ -4,16 +4,21 @@ import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 import type { Bracket, EngineEvent, Summary, TodayEventExtra } from "@/api/types";
 import { CardClock } from "@/components/today/Clock";
+import { CityRail } from "@/components/today/CityRail";
+import { StatusBanner } from "@/components/today/StatusBanner";
 import {
   disagrees as bracketDisagrees,
   foldLadder,
   mapStations,
   QUIET_MARKET,
   QUIET_P,
+  railTabFor,
   shortBracketLabel,
+  sortTodayEvents,
+  tabIncludes,
+  type RailTab,
 } from "@/components/today/model";
 import { Opportunities } from "@/components/today/Opportunities";
-import { SkillKpi } from "@/components/SkillKpi";
 import { TempPanel } from "@/components/today/TempChart";
 import { WorldMap } from "@/components/today/WorldMap";
 import "@/styles/today.css";
@@ -29,6 +34,7 @@ import {
   PageHead,
   Pill,
   Pnl,
+  Segmented,
   SideTag,
   Toggle,
   eventStatusLabel,
@@ -38,7 +44,6 @@ import {
   cents,
   centsValue,
   day,
-  duration,
   money,
   pct,
   pnlClass,
@@ -49,8 +54,8 @@ import {
 } from "@/lib/format";
 import { useMode } from "@/lib/mode";
 
-const STALE_CYCLE_S = 10 * 60;
 const MIN_CHART_HEIGHT = 200;
+type View = "focus" | "all";
 
 /**
  * Gives a chart the height its card is stretched to (the overview row matches
@@ -78,15 +83,8 @@ function FillChart({ children }: { children: (height: number) => ReactNode }) {
 }
 
 function SummaryStrip({ summary }: { summary: Summary }) {
-  const { kpis, last_cycle: cycle } = summary;
-  const cycleTone = !cycle ? "warn" : cycle.halted ? "alert" : (cycle.age_s ?? 0) > STALE_CYCLE_S ? "warn" : "";
-  const cycleSub = !cycle
-    ? "no cycles recorded"
-    : cycle.halted
-      ? "HALTED"
-      : cycle.errors.length
-        ? `${cycle.errors.length} error${cycle.errors.length === 1 ? "" : "s"} · #${cycle.cycle_id}`
-        : `#${cycle.cycle_id} · ${duration(cycle.duration_s)}`;
+  const { kpis } = summary;
+  const cycle = summary.last_cycle;
   return (
     <KpiStrip>
       <Kpi
@@ -128,10 +126,8 @@ function SummaryStrip({ summary }: { summary: Summary }) {
       <Kpi
         label="Open positions"
         value={kpis.open_positions}
-        sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills today`}
+        sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills today${cycle ? ` · cycle #${cycle.cycle_id}` : ""}`}
       />
-      <Kpi label="Last cycle" value={cycle ? ago(cycle.age_s) : "—"} tone={cycleTone} sub={cycleSub} />
-      <SkillKpi skill={cycle?.skill} />
     </KpiStrip>
   );
 }
@@ -258,52 +254,54 @@ function LadderTable({ brackets, gapThreshold }: { brackets: Bracket[]; gapThres
       return next;
     });
   return (
-    <table className="ladder">
-      <thead>
-        <tr>
-          <th className="col-label">Bracket</th>
-          <th
-            className="num col-bars"
-            title={`Model probability (blue) vs market-implied YES probability (%): mid of the YES bid/ask, else 1 − mid of the NO bid/ask. Amber when they disagree by ≥ ${Math.round(gapThreshold * 100)} points.`}
-          >
-            <span className="bars-head">
-              <span className="v model">Model</span>
-              <span className="v market">Mkt</span>
-            </span>
-          </th>
-          <th className="num col-lcb lcb-cell" title="Lower confidence bound of the model probability (%)">
-            lcb
-          </th>
-          <th className="num col-quote" title="YES best bid / best ask, in cents">
-            YES b/a
-          </th>
-          <th className="num col-quote" title="NO best bid / best ask, in cents">
-            NO b/a
-          </th>
-          <th className="num col-position">Position</th>
-        </tr>
-      </thead>
-      <tbody>
-        {segments.map((segment) => {
-          if (segment.kind === "row") {
+    <div className="table-wrap ladder-wrap">
+      <table className="ladder">
+        <thead>
+          <tr>
+            <th className="col-label">Bracket</th>
+            <th
+              className="num col-bars"
+              title={`Model probability (blue) vs market-implied YES probability (%): mid of the YES bid/ask, else 1 − mid of the NO bid/ask. Amber when they disagree by ≥ ${Math.round(gapThreshold * 100)} points.`}
+            >
+              <span className="bars-head">
+                <span className="v model">Model</span>
+                <span className="v market">Mkt</span>
+              </span>
+            </th>
+            <th className="num col-lcb lcb-cell" title="Lower confidence bound of the model probability (%)">
+              lcb
+            </th>
+            <th className="num col-quote" title="YES best bid / best ask, in cents">
+              YES b/a
+            </th>
+            <th className="num col-quote" title="NO best bid / best ask, in cents">
+              NO b/a
+            </th>
+            <th className="num col-position">Position</th>
+          </tr>
+        </thead>
+        <tbody>
+          {segments.map((segment) => {
+            if (segment.kind === "row") {
+              return (
+                <BracketRow key={segment.bracket.market_id} bracket={segment.bracket} gapThreshold={gapThreshold} />
+              );
+            }
+            const isOpen = open.has(segment.key);
             return (
-              <BracketRow key={segment.bracket.market_id} bracket={segment.bracket} gapThreshold={gapThreshold} />
+              <Fragment key={segment.key}>
+                <FoldRow brackets={segment.brackets} open={isOpen} onToggle={() => toggle(segment.key)} />
+                {isOpen
+                  ? segment.brackets.map((bracket) => (
+                      <BracketRow key={bracket.market_id} bracket={bracket} gapThreshold={gapThreshold} />
+                    ))
+                  : null}
+              </Fragment>
             );
-          }
-          const isOpen = open.has(segment.key);
-          return (
-            <Fragment key={segment.key}>
-              <FoldRow brackets={segment.brackets} open={isOpen} onToggle={() => toggle(segment.key)} />
-              {isOpen
-                ? segment.brackets.map((bracket) => (
-                    <BracketRow key={bracket.market_id} bracket={bracket} gapThreshold={gapThreshold} />
-                  ))
-                : null}
-            </Fragment>
-          );
-        })}
-      </tbody>
-    </table>
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -340,24 +338,64 @@ function OpenTailPill({ event, threshold }: { event: EngineEvent; threshold: num
   );
 }
 
+function FocusHeld({ event }: { event: EngineEvent }) {
+  const held = event.brackets.flatMap((bracket) =>
+    bracket.positions.map((position) => ({ bracket, position })),
+  );
+  if (!held.length) return null;
+  return (
+    <div className="focus-held-wrap">
+      {held.map(({ bracket, position }) => {
+        const sideP = bracket.p === null ? null : position.side === "YES" ? bracket.p : 1 - bracket.p;
+        return (
+          <div key={`${bracket.market_id}-${position.side}`} className="focus-held">
+            <div className="focus-held-main">
+              <SideTag side={position.side} />
+              <b className="mono">{shortBracketLabel(bracket.label)}</b>
+              <span className="muted">
+                {shares(position.shares)} sh @ {cents(position.avg_cost)} · bid {cents(position.mark_bid)}
+              </span>
+            </div>
+            <div className="focus-held-right">
+              <span className="muted">
+                Model <b className="mono">{prob(sideP)}</b>
+              </span>
+              <span className={`pnl strong ${pnlClass(position.unrealized_pnl)}`}>
+                {signedMoney(position.unrealized_pnl)}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function EventCard({
   event,
   threshold,
   gapThreshold,
   extra,
   focused,
+  focusMode = false,
 }: {
   event: EngineEvent;
   threshold: number;
   gapThreshold: number;
   extra: TodayEventExtra | undefined;
   focused: boolean;
+  focusMode?: boolean;
 }) {
   const obsTone = event.obs_age_s === null ? "critical" : event.obs_age_s > 3 * 3600 ? "warning" : "neutral";
+  const ladder = event.brackets.length ? (
+    <LadderTable brackets={event.brackets} gapThreshold={gapThreshold} />
+  ) : (
+    <Empty title="No brackets" />
+  );
   return (
     <article
       id={`event-${event.event_id}`}
-      className={`ladder-card status-${event.status} ${event.positions ? "has-position" : ""}${focused ? " focused" : ""}`}
+      className={`ladder-card status-${event.status} ${event.positions ? "has-position" : ""}${focused ? " focused" : ""}${focusMode ? " focus-card" : ""}`}
     >
       <header className="ladder-head">
         <div className="ladder-title">
@@ -409,12 +447,18 @@ function EventCard({
           <dd className={event.exposure > 0 ? "" : "muted"}>{event.exposure > 0 ? money(event.exposure) : "—"}</dd>
         </div>
       </dl>
-      {event.brackets.length ? (
-        <LadderTable brackets={event.brackets} gapThreshold={gapThreshold} />
+      {focusMode ? (
+        <>
+          <FocusHeld event={event} />
+          <TempPanel eventId={event.event_id} defaultOpen />
+          {ladder}
+        </>
       ) : (
-        <Empty title="No brackets" />
+        <>
+          {ladder}
+          <TempPanel eventId={event.event_id} />
+        </>
       )}
-      <TempPanel eventId={event.event_id} />
     </article>
   );
 }
@@ -442,6 +486,10 @@ export function TodayPage() {
     queryFn: () => api.events(mode),
     refetchInterval: 30_000,
   });
+  const [view, setView] = useState<View>("focus");
+  const [railTab, setRailTab] = useState<RailTab>("held");
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const railInit = useRef(false);
   const [search, setSearch] = useState("");
   const [onlyHeld, setOnlyHeld] = useState(false);
   const [onlyAnchored, setOnlyAnchored] = useState(false);
@@ -466,12 +514,50 @@ export function TodayPage() {
   const [focusId, setFocusId] = useState<string | null>(null);
   const today = useQuery({ queryKey: queryKeys.today, queryFn: api.today });
 
+  const sortedEvents = useMemo(() => sortTodayEvents(events.data?.events ?? []), [events.data]);
+  const selectedEvent = useMemo(() => {
+    if (!sortedEvents.length) return undefined;
+    if (selectedEventId) {
+      const byId = sortedEvents.find((event) => event.event_id === selectedEventId);
+      if (byId && (!city || byId.city === city)) return byId;
+    }
+    if (city) {
+      const byCity = sortedEvents.find((event) => event.city === city);
+      if (byCity) return byCity;
+    }
+    return sortedEvents[0];
+  }, [sortedEvents, selectedEventId, city]);
+
+  useEffect(() => {
+    if (railInit.current || !events.data) return;
+    railInit.current = true;
+    const list = events.data.events;
+    const cityEvent = city ? sortTodayEvents(list).find((event) => event.city === city) : undefined;
+    if (cityEvent) {
+      setRailTab(railTabFor(cityEvent));
+      return;
+    }
+    if (list.some((event) => event.positions > 0)) setRailTab("held");
+    else if (list.some((event) => event.anchored && event.positions === 0)) setRailTab("anchored");
+    else setRailTab("all");
+  }, [events.data, city]);
+
   useEffect(() => {
     if (!focusId) return;
     document.getElementById(`event-${focusId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
     const timer = window.setTimeout(() => setFocusId(null), 2500);
     return () => window.clearTimeout(timer);
   }, [focusId]);
+
+  const selectEvent = useCallback(
+    (event: EngineEvent, clearSearch = false) => {
+      if (clearSearch) setSearch("");
+      setSelectedEventId(event.event_id);
+      setCity(event.city);
+      if (!tabIncludes(railTab, event)) setRailTab(railTabFor(event));
+    },
+    [railTab, setCity],
+  );
 
   const stations = useMemo(
     () => mapStations(today.data?.stations ?? [], events.data?.events ?? []),
@@ -498,150 +584,245 @@ export function TodayPage() {
       }
       list.push(event);
     }
-    // Held events first, then the ones the engine can trade (anchored), then the rest; newest day first per city.
-    const rank = (event: EngineEvent) => (event.positions ? 0 : event.anchored ? 1 : isInactive(event) ? 3 : 2);
-    list.sort(
-      (a, b) =>
-        rank(a) - rank(b) || a.city.localeCompare(b.city) || b.target_date.localeCompare(a.target_date),
-    );
-    return { visible: list, inactiveCount: inactive };
+    return { visible: sortTodayEvents(list), inactiveCount: inactive };
   }, [events.data, search, onlyHeld, onlyAnchored, hideClosed, showInactive, city]);
 
   if (summary.isPending) return <LoadingPage cards={3} />;
   if (summary.isError) return <ErrorPanel message={summary.error.message} onRetry={() => void summary.refetch()} />;
 
-  const bankroll = summary.data.kpis.bankroll;
+  const kpis = summary.data.kpis;
+  const bankroll = kpis.bankroll;
   const statusCounts = Object.entries(events.data?.status_counts ?? {}).sort((a, b) => b[1] - a[1]);
   const anchoredCount = events.data?.events.filter((event) => event.anchored && event.status !== "closed").length ?? 0;
   const threshold = events.data?.max_open_tail ?? 0.1;
   const gapThreshold = events.data?.disagreement_gap ?? 0.25;
+  const updated = summary.dataUpdatedAt ? new Date(summary.dataUpdatedAt).toISOString().slice(11, 19) : "—";
 
   return (
-    <>
+    <div className="today-page">
       <PageHead
         title="Today"
         sub="Engine status, equity and bracket ladders per event."
         right={
-          <span className="muted">
-            Updated {summary.dataUpdatedAt ? new Date(summary.dataUpdatedAt).toISOString().slice(11, 19) : "—"} UTC
-          </span>
+          <>
+            <span className="muted">Updated {updated} UTC</span>
+            <Segmented
+              label="Today view"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "focus", label: "Focus" },
+                { value: "all", label: "All cities" },
+              ]}
+            />
+          </>
         }
       />
+      <StatusBanner summary={summary.data} />
       <SummaryStrip summary={summary.data} />
-      <Opportunities
-        events={events.data?.events ?? []}
-        gapThreshold={gapThreshold}
-        maxOpenTail={threshold}
-        onSelect={(eventId) => {
-          if (!visible.some((event) => event.event_id === eventId)) {
-            setCity(null);
-            setSearch("");
-            setOnlyHeld(false);
-            setShowInactive(true);
-          }
-          setFocusId(eventId);
-        }}
-      />
-      <div className="today-overview">
-        <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush className="equity-card">
-          <FillChart>
-            {(height) => (
-              <LineChart
-                label="Equity curve"
-                series={series}
-                height={height}
-                yFormat={(value) => money(value)}
-                xFormat={xFormat}
-                reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-                empty="The engine has not recorded any cycles in this mode yet."
-              />
-            )}
-          </FillChart>
-        </Card>
-        <Card title="Stations" sub="Most actionable state per station; click a dot to show only that city" flush>
-          <WorldMap
-            stations={stations}
-            selectedCity={city}
-            onSelect={(next) => setCity(city === next ? null : next)}
-          />
-        </Card>
-      </div>
 
-      <div className="section-bar">
-        <div className="section-title">
-          <h2>Events</h2>
-          <div className="section-counts">
-            <span className="muted">
-              {events.data ? `${events.data.events.length} events · ${events.data.cities} cities` : "loading…"}
-            </span>
-            {statusCounts.map(([status, count]) => (
-              <span key={status} className="status-count">
-                {eventStatusLabel(status)} <strong className="mono">{count}</strong>
-              </span>
-            ))}
-            <span
-              className="status-count"
-              title={`The engine only opens positions when the open tail is ≤ ${pct(threshold)}`}
-            >
-              Anchored <strong className="mono">{anchoredCount}</strong>
-              <span className="muted">(tail ≤ {pct(threshold, 0)})</span>
-            </span>
-          </div>
-        </div>
-        <div className="filters events-toolbar">
-          {city ? (
-            <span className="city-chip">
-              {city}
-              <button type="button" aria-label="Clear city filter" onClick={() => setCity(null)}>
-                ×
-              </button>
-            </span>
-          ) : null}
-          <input
-            className="input"
-            type="search"
-            placeholder="Search city or ICAO"
-            aria-label="Search events by city or ICAO"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <div className="toggle-group">
-            <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Held only" />
-            <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Anchored only" />
-            <Toggle checked={hideClosed} onChange={setHideClosed} label="Hide closed" />
-            <Toggle checked={showInactive} onChange={setShowInactive} label={`Show inactive (${inactiveCount})`} />
-          </div>
-        </div>
-      </div>
-      {events.isError ? (
-        <ErrorPanel message={events.error.message} onRetry={() => void events.refetch()} />
-      ) : events.isPending ? (
-        <LoadingPage cards={2} />
-      ) : visible.length ? (
-        <div className="ladder-grid">
-          {visible.map((event) => (
-            <EventCard
-              key={event.event_id}
-              event={event}
-              threshold={threshold}
-              gapThreshold={gapThreshold}
-              extra={today.data?.events[event.event_id]}
-              focused={event.event_id === focusId}
+      {view === "focus" ? (
+        events.isError ? (
+          <ErrorPanel message={events.error.message} onRetry={() => void events.refetch()} />
+        ) : events.isPending ? (
+          <LoadingPage cards={2} />
+        ) : (
+          <div className="today-workspace">
+            <CityRail
+              events={sortedEvents}
+              extras={today.data?.events}
+              selectedEventId={selectedEvent?.event_id}
+              search={search}
+              onSearch={setSearch}
+              tab={railTab}
+              onTabChange={setRailTab}
+              onSelect={(event) => selectEvent(event)}
             />
-          ))}
-        </div>
+            <div className="focus-col">
+              {selectedEvent ? (
+                <EventCard
+                  key={selectedEvent.event_id}
+                  event={selectedEvent}
+                  threshold={threshold}
+                  gapThreshold={gapThreshold}
+                  extra={today.data?.events[selectedEvent.event_id]}
+                  focused={false}
+                  focusMode
+                />
+              ) : (
+                <Card>
+                  <Empty
+                    title="No events to show"
+                    copy={
+                      sortedEvents.length
+                        ? "No event matches the filters."
+                        : "The engine has not published any event state yet."
+                    }
+                  />
+                </Card>
+              )}
+            </div>
+            <div className="today-side">
+              <Card
+                title="Equity"
+                sub={`End of each cycle · bankroll ${money(bankroll)}`}
+                className="side-equity-card"
+              >
+                <div className="side-equity-top">
+                  <strong>{money(kpis.equity)}</strong>
+                  <Pnl value={kpis.total_return} kind="pct" />
+                </div>
+                <LineChart
+                  label="Equity curve"
+                  series={series}
+                  height={158}
+                  yFormat={(value) => money(value)}
+                  xFormat={xFormat}
+                  reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
+                  empty="The engine has not recorded any cycles in this mode yet."
+                />
+              </Card>
+              <Opportunities
+                events={events.data?.events ?? []}
+                gapThreshold={gapThreshold}
+                maxOpenTail={threshold}
+                compact
+                onSelect={(eventId) => {
+                  const event = sortedEvents.find((item) => item.event_id === eventId);
+                  if (event) selectEvent(event, true);
+                }}
+              />
+              <Card title="Stations" sub="Most actionable state per station; click a dot to focus it" flush>
+                <WorldMap
+                  stations={stations}
+                  selectedCity={selectedEvent?.city ?? null}
+                  onSelect={(next) => {
+                    const event = sortedEvents.find((item) => item.city === next);
+                    if (event) selectEvent(event, true);
+                  }}
+                />
+              </Card>
+            </div>
+          </div>
+        )
       ) : (
-        <Card>
-          <Empty
-            title="No events to show"
-            copy={
-              events.data.events.length
-                ? "No event matches the filters."
-                : "The engine has not published any event state yet."
-            }
+        <>
+          <Opportunities
+            events={events.data?.events ?? []}
+            gapThreshold={gapThreshold}
+            maxOpenTail={threshold}
+            onSelect={(eventId) => {
+              if (!visible.some((event) => event.event_id === eventId)) {
+                setCity(null);
+                setSearch("");
+                setOnlyHeld(false);
+                setShowInactive(true);
+              }
+              setFocusId(eventId);
+            }}
           />
-        </Card>
+          <div className="today-overview">
+            <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush className="equity-card">
+              <FillChart>
+                {(height) => (
+                  <LineChart
+                    label="Equity curve"
+                    series={series}
+                    height={height}
+                    yFormat={(value) => money(value)}
+                    xFormat={xFormat}
+                    reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
+                    empty="The engine has not recorded any cycles in this mode yet."
+                  />
+                )}
+              </FillChart>
+            </Card>
+            <Card title="Stations" sub="Most actionable state per station; click a dot to show only that city" flush>
+              <WorldMap
+                stations={stations}
+                selectedCity={city}
+                onSelect={(next) => setCity(city === next ? null : next)}
+              />
+            </Card>
+          </div>
+
+          <div className="section-bar">
+            <div className="section-title">
+              <h2>Events</h2>
+              <div className="section-counts">
+                <span className="muted">
+                  {events.data ? `${events.data.events.length} events · ${events.data.cities} cities` : "loading…"}
+                </span>
+                {statusCounts.map(([status, count]) => (
+                  <span key={status} className="status-count">
+                    {eventStatusLabel(status)} <strong className="mono">{count}</strong>
+                  </span>
+                ))}
+                <span
+                  className="status-count"
+                  title={`The engine only opens positions when the open tail is ≤ ${pct(threshold)}`}
+                >
+                  Anchored <strong className="mono">{anchoredCount}</strong>
+                  <span className="muted">(tail ≤ {pct(threshold, 0)})</span>
+                </span>
+              </div>
+            </div>
+            <div className="filters events-toolbar">
+              {city ? (
+                <span className="city-chip">
+                  {city}
+                  <button type="button" aria-label="Clear city filter" onClick={() => setCity(null)}>
+                    ×
+                  </button>
+                </span>
+              ) : null}
+              <input
+                className="input"
+                type="search"
+                placeholder="Search city or ICAO"
+                aria-label="Search events by city or ICAO"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <div className="toggle-group">
+                <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Held only" />
+                <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Anchored only" />
+                <Toggle checked={hideClosed} onChange={setHideClosed} label="Hide closed" />
+                <Toggle checked={showInactive} onChange={setShowInactive} label={`Show inactive (${inactiveCount})`} />
+              </div>
+            </div>
+          </div>
+          {events.isError ? (
+            <ErrorPanel message={events.error.message} onRetry={() => void events.refetch()} />
+          ) : events.isPending ? (
+            <LoadingPage cards={2} />
+          ) : visible.length ? (
+            <div className="ladder-grid">
+              {visible.map((event) => (
+                <EventCard
+                  key={event.event_id}
+                  event={event}
+                  threshold={threshold}
+                  gapThreshold={gapThreshold}
+                  extra={today.data?.events[event.event_id]}
+                  focused={event.event_id === focusId}
+                />
+              ))}
+            </div>
+          ) : (
+            <Card>
+              <Empty
+                title="No events to show"
+                copy={
+                  events.data.events.length
+                    ? "No event matches the filters."
+                    : "The engine has not published any event state yet."
+                }
+              />
+            </Card>
+          )}
+        </>
       )}
-    </>
+    </div>
   );
 }

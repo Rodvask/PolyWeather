@@ -26,6 +26,12 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- Today opens in a focus workspace: a city rail (held, anchored, all) beside
+  the selected city's temperature chart, held position and bracket ladder,
+  with equity, top edges and the station map in a side column. An engine
+  status banner promotes paused entries, cycle errors and stale data. The old
+  all-cities view stays under **All cities**. The light theme now uses warm
+  paper and serif headings; the dark theme keeps the trading-terminal look.
 - New `ENGINE_STRATEGY=consensus`: instead of betting the model against the
   market, buy a contract the market already favours (≥ 0.85) when the model
   also calls it near-certain (≥ 0.95) and the ask is at most 0.95; one entry
