@@ -131,24 +131,28 @@ class ConsensusBrake:
 
     The backtest lost one event in 38; a loss costs about ten wins. Entries
     pause when ``max_losses`` of the last ``recent`` finished positions lost,
-    or when the last ``window`` (once at least half of it has finished) net
-    negative. Only positions closed after ``reset_at`` count, so a review can
+    or when cumulative P&L falls ``drawdown`` (a fraction of the bankroll)
+    below its peak. A single loss among many small wins is the expected
+    pattern, so the brake looks at money lost rather than at a short window's
+    sign. Only positions closed after ``reset_at`` count, so a review can
     restart the count; until then a tripped brake stays on.
     """
 
     max_losses: int = 3
     recent: int = 10
-    window: int = 20
+    drawdown: float = 0.15
 
     def __post_init__(self) -> None:
-        if self.max_losses < 0 or self.recent < 1 or self.window < 1:
+        if self.max_losses < 0 or self.recent < 1:
             raise ValueError("brake sizes must be positive (max_losses 0 disables)")
+        if not 0.0 < self.drawdown <= 1.0:
+            raise ValueError("drawdown must be in (0, 1]")
 
     @property
     def enabled(self) -> bool:
         return self.max_losses > 0
 
-    def reason(self, pnls: Sequence[float]) -> str | None:
+    def reason(self, pnls: Sequence[float], bankroll: float) -> str | None:
         """Why entries stop, given realized P&L most recent first, or ``None``."""
         if not self.enabled:
             return None
@@ -156,7 +160,13 @@ class ConsensusBrake:
         losses = sum(1 for pnl in recent if pnl < 0)
         if losses >= self.max_losses:
             return f"{losses} losses in the last {len(recent)} consensus positions"
-        window = pnls[: self.window]
-        if len(window) * 2 >= self.window and sum(window) < 0:
-            return f"net {sum(window):+.2f} USD over the last {len(window)} consensus positions"
+        total = peak = 0.0
+        for pnl in reversed(pnls):
+            total += pnl
+            peak = max(peak, total)
+        if peak - total >= self.drawdown * bankroll - 1e-9:
+            return (
+                f"consensus P&L {total:+.2f} USD is {peak - total:.2f} below its peak "
+                f"{peak:+.2f} (limit {self.drawdown * bankroll:.2f})"
+            )
         return None

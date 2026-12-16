@@ -124,7 +124,7 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         brake = ConsensusBrake(
             max_losses=int(_float(env, "ENGINE_CONSENSUS_BRAKE_LOSSES", 3)),
             recent=int(_float(env, "ENGINE_CONSENSUS_BRAKE_RECENT", 10)),
-            window=int(_float(env, "ENGINE_CONSENSUS_BRAKE_WINDOW", 20)),
+            drawdown=_float(env, "ENGINE_CONSENSUS_BRAKE_DRAWDOWN", 0.15),
         )
     except ValueError as exc:
         raise ConfigError(f"ENGINE_CONSENSUS_*: {exc}") from exc
@@ -143,7 +143,7 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         max_order_fraction=_float(env, "ENGINE_MAX_ORDER_FRACTION", 0.10),
         max_event_fraction=_float(env, "ENGINE_MAX_EVENT_FRACTION", 0.10),
         max_total_fraction=_float(env, "ENGINE_MAX_TOTAL_FRACTION", 0.90),
-        take_profit=_float(env, "ENGINE_TAKE_PROFIT", 0.99),
+        take_profit=_float(env, "ENGINE_TAKE_PROFIT", 0.98),
         exit_margin=_float(env, "ENGINE_EXIT_MARGIN", 0.01),
         fair_value_exit=strategy != "consensus",
     )

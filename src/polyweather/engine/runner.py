@@ -398,9 +398,8 @@ class Engine:
                 self.store.consensus_results(
                     mode,
                     since=self.config.consensus_reset_at,
-                    limit=max(self.config.consensus_brake.window,
-                              self.config.consensus_brake.recent),
-                )
+                ),
+                self.bankroll,
             )
         if braked is not None:
             report.errors.append(f"consensus brake: {braked}: entries paused")

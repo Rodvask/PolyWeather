@@ -100,7 +100,7 @@ class Policy:
     max_order_fraction: float = 0.10
     max_event_fraction: float = 0.10
     max_total_fraction: float = 0.90
-    take_profit: float = 0.99
+    take_profit: float = 0.98
     exit_margin: float = 0.01
     min_notional: float = 1.0
     # Sell when the bid pays the model's value. Off for strategies that do not

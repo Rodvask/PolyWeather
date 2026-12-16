@@ -19,8 +19,10 @@ All notable changes to PolyWeather are documented here. The format follows
   `feeds` process.
 - Migration `0041` adds `yes_ask` and `no_ask` to `engine_predictions`.
 - New settings `ENGINE_CONSENSUS_BRAKE_LOSSES` (default 3),
-  `ENGINE_CONSENSUS_BRAKE_RECENT` (10), `ENGINE_CONSENSUS_BRAKE_WINDOW` (20)
-  and `ENGINE_CONSENSUS_RESET_AT`.
+  `ENGINE_CONSENSUS_BRAKE_RECENT` (10), `ENGINE_CONSENSUS_BRAKE_DRAWDOWN`
+  (0.15) and `ENGINE_CONSENSUS_RESET_AT`.
+- `ENGINE_TAKE_PROFIT` now defaults to 0.98 instead of 0.99; set it to 0.99
+  to keep the old exit.
 
 ### Changed
 
@@ -32,9 +34,13 @@ All notable changes to PolyWeather are documented here. The format follows
   38 events (+8.9% per dollar staked); with a 0.90 model threshold it lost.
   The default stays `edge`.
 - A brake stops consensus entries when its own results contradict the
-  backtest: 3 losses in the last 10 finished consensus positions, or a
-  negative net over the last 20. It notifies once and stays on until
-  `ENGINE_CONSENSUS_RESET_AT` is moved past the review.
+  backtest: 3 losses in the last 10 finished consensus positions, or
+  consensus P&L since the reset 15% of the bankroll below its peak. A single
+  expected loss among small wins no longer trips it. It notifies once and
+  stays on until `ENGINE_CONSENSUS_RESET_AT` is moved past the review.
+- Take-profit defaults to 0.98. On the Dec 14–16 consensus positions replayed
+  from recorded quotes it earned +9.69 USD against +6.23 at 0.99; stop-losses
+  at any level lost money because thin books dip on winners too.
 
 - The engine no longer enters while the temperature is still at the day's
   high: the latest routine METAR must be at least `ENGINE_MIN_DROP` degrees

@@ -101,35 +101,42 @@ def test_config_selects_consensus_and_disables_fair_value_exits() -> None:
         load_config({"ENGINE_CONSENSUS_MAX_PRICE": "1.5"})
 
 
-LOSSES_ONLY = ConsensusBrake(window=1000)
+LOSSES_ONLY = ConsensusBrake(drawdown=1.0)
 
 
 @pytest.mark.parametrize(
     ("brake", "pnls", "tripped"),
     [
         (ConsensusBrake(), [], False),
-        (ConsensusBrake(), [0.6] * 9 + [-4.5], False),  # one loss in ten, net positive
+        (ConsensusBrake(), [0.6] * 9 + [-4.5], False),  # one loss in ten
+        (ConsensusBrake(), [-5.0] + [0.4] * 8, False),  # net negative, drawdown 5 < 15
         (LOSSES_ONLY, [-4.5, 0.5, -4.5, 0.5, -4.5], True),  # three losses in the last ten
         (LOSSES_ONLY, [-4.5, -4.5] + [0.5] * 8 + [-4.5], False),  # third loss is 11th
-        (ConsensusBrake(), [0.4] * 7 + [-4.5] * 2, False),  # net negative, only 9 finished
-        (ConsensusBrake(), [0.4] * 8 + [-4.5] * 2, True),  # 10 finished, net negative
+        (ConsensusBrake(), [-10.5] + [0.5] * 10 + [-10.5] + [0.5] * 20, True),  # 16 off peak
+        (ConsensusBrake(), [-8.0] + [0.5] * 20 + [-8.0], False),  # recovered in between
     ],
 )
-def test_brake_trips_on_losses_or_a_negative_window(
+def test_brake_trips_on_losses_or_a_drawdown(
     brake: ConsensusBrake, pnls: list[float], tripped: bool
 ) -> None:
-    assert (brake.reason(pnls) is not None) is tripped
+    assert (brake.reason(pnls, bankroll=100.0) is not None) is tripped
 
 
 def test_brake_with_zero_losses_is_disabled() -> None:
-    assert ConsensusBrake(max_losses=0).reason([-1.0] * 20) is None
+    assert ConsensusBrake(max_losses=0).reason([-1.0] * 20, bankroll=10.0) is None
 
 
 def test_config_reads_the_brake_and_reset_time() -> None:
     config = load_config(
-        {"ENGINE_CONSENSUS_BRAKE_LOSSES": "2", "ENGINE_CONSENSUS_RESET_AT": "2026-12-15T00:00Z"}
+        {
+            "ENGINE_CONSENSUS_BRAKE_LOSSES": "2",
+            "ENGINE_CONSENSUS_BRAKE_DRAWDOWN": "0.2",
+            "ENGINE_CONSENSUS_RESET_AT": "2026-12-15T00:00Z",
+        }
     )
     assert config.consensus_brake.max_losses == 2
+    assert config.consensus_brake.drawdown == 0.2
+    assert load_config({}).policy.take_profit == 0.98
     assert config.consensus_reset_at == datetime(2026, 12, 15, tzinfo=UTC)
     assert config.public()["consensus_reset_at"] == "2026-12-15T00:00:00+00:00"
     with pytest.raises(ConfigError):

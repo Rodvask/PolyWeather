@@ -112,12 +112,12 @@ def test_hold_when_bid_is_below_model_value() -> None:
 
 def test_take_profit_sells_at_or_above_the_threshold() -> None:
     holding = Holding("y", YES, "m1", shares=10.0, cost=9.0)
-    book = _book("y", bids=((0.995, 4.0), (0.99, 3.0), (0.98, 100.0)))
+    book = _book("y", bids=((0.995, 4.0), (0.98, 3.0), (0.97, 100.0)))
     action = plan_exit(holding, _contract("y", p=0.999, p_lcb=0.99), book, POLICY)
     assert action is not None and action.reason.startswith("take_profit")
     assert action.shares == pytest.approx(7.0)
     assert action.expected.fee == pytest.approx(
-        4 * fee_per_share(0.995, 0.01) + 3 * fee_per_share(0.99, 0.01)
+        4 * fee_per_share(0.995, 0.01) + 3 * fee_per_share(0.98, 0.01)
     )
 
 

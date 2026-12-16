@@ -170,9 +170,12 @@ class EngineStore:
         return float(row[0]) if row else 0.0
 
     def consensus_results(
-        self, mode: str, *, since: datetime | None = None, limit: int = 20
+        self, mode: str, *, since: datetime | None = None, limit: int | None = None
     ) -> list[float]:
-        """Realized P&L of finished consensus positions, most recent first."""
+        """Realized P&L of finished consensus positions, most recent first.
+
+        ``limit=None`` returns every position closed since ``since``.
+        """
         rows = self.conn.execute(
             """
             SELECT p.realized_pnl FROM engine_positions p
