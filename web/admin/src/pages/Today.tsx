@@ -654,7 +654,7 @@ export function TodayPage() {
         ) : events.isPending ? (
           <LoadingPage cards={2} />
         ) : (
-          <div className="today-workspace">
+          <div className="today-focus-layout">
             <CityRail
               events={sortedEvents}
               extras={today.data?.events}
@@ -665,48 +665,50 @@ export function TodayPage() {
               onTabChange={setRailTab}
               onSelect={(event) => selectEvent(event)}
             />
-            <div className="focus-col">
-              {selectedEvent ? (
-                <EventCard
-                  key={selectedEvent.event_id}
-                  event={selectedEvent}
-                  threshold={threshold}
-                  gapThreshold={gapThreshold}
-                  extra={today.data?.events[selectedEvent.event_id]}
-                />
-              ) : (
-                <Card>
-                  <Empty
-                    title="No events to show"
-                    copy={
-                      sortedEvents.length
-                        ? "No event matches the filters."
-                        : "The engine has not published any event state yet."
-                    }
+            <div className="today-workspace">
+              <div className="focus-col">
+                {selectedEvent ? (
+                  <EventCard
+                    key={selectedEvent.event_id}
+                    event={selectedEvent}
+                    threshold={threshold}
+                    gapThreshold={gapThreshold}
+                    extra={today.data?.events[selectedEvent.event_id]}
+                  />
+                ) : (
+                  <Card>
+                    <Empty
+                      title="No events to show"
+                      copy={
+                        sortedEvents.length
+                          ? "No event matches the filters."
+                          : "The engine has not published any event state yet."
+                      }
+                    />
+                  </Card>
+                )}
+              </div>
+              <div className="today-side">
+                <Card title="Stations" sub="Click a dot to focus that city" className="stations-card" flush>
+                  <WorldMap
+                    stations={stations}
+                    selectedCity={selectedEvent?.city ?? null}
+                    onSelect={(next) => {
+                      const event = sortedEvents.find((item) => item.city === next);
+                      if (event) selectEvent(event, true);
+                    }}
                   />
                 </Card>
-              )}
-            </div>
-            <div className="today-side">
-              <Opportunities
-                events={events.data?.events ?? []}
-                gapThreshold={gapThreshold}
-                maxOpenTail={threshold}
-                onSelect={(eventId) => {
-                  const event = sortedEvents.find((item) => item.event_id === eventId);
-                  if (event) selectEvent(event, true);
-                }}
-              />
-              <Card title="Stations" sub="Click a dot to focus that city" className="stations-card" flush>
-                <WorldMap
-                  stations={stations}
-                  selectedCity={selectedEvent?.city ?? null}
-                  onSelect={(next) => {
-                    const event = sortedEvents.find((item) => item.city === next);
+                <Opportunities
+                  events={events.data?.events ?? []}
+                  gapThreshold={gapThreshold}
+                  maxOpenTail={threshold}
+                  onSelect={(eventId) => {
+                    const event = sortedEvents.find((item) => item.event_id === eventId);
                     if (event) selectEvent(event, true);
                   }}
                 />
-              </Card>
+              </div>
             </div>
           </div>
         )
