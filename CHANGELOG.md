@@ -26,6 +26,12 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- Today redesigned as a trading desk: a dark overview band combines equity and
+  its curve, today's P&L, exposure, positions, cash, realised P&L and the
+  engine status; below it the city rail, event sheet and side column stay
+  aligned. The event sheet promotes the temperature path to an open chart and
+  reorganises the conditions, held position and bracket ladder; top edges are
+  now a compact ranked list.
 - Dashboard layout polish: KPI strips pack into balanced rows with even cells
   and no wrapped labels; Today's equity, opportunities and station map move
   below the ladder on mid-size screens so the ladder keeps its columns; the

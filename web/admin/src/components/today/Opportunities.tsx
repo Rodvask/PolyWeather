@@ -29,51 +29,36 @@ export function Opportunities({
       ) : !rows.length ? (
         <Empty title="No edge" copy={`${tradable} anchored events, but no open bracket is within ${Math.round(-NEAR_EDGE * 100)} points of an edge.`} />
       ) : (
-        <div className="table-wrap">
-          <table className="data opp-table">
-            <thead>
-              <tr>
-                <th className="opp-market">City · bracket</th>
-                <th className="opp-side">Side</th>
-                <th className="num opp-p" title="Model probability of the side (point estimate)">
-                  Model
-                </th>
-                <th className="num opp-ask" title="Best ask for the side">
-                  Ask
-                </th>
-                <th className="num opp-edge" title="lcb − ask − fee, per share">
-                  Edge
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={row.key}
-                  className="opp-row"
-                  onClick={() => onSelect(row.event.event_id)}
-                  tabIndex={0}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") onSelect(row.event.event_id);
-                  }}
-                >
-                  <td className="opp-market">
-                    <span className="strong">{row.event.city}</span>{" "}
-                    <span className="mono muted">{shortBracketLabel(row.bracket.label)}</span>
-                  </td>
-                  <td>
-                    <SideTag side={row.side} />
-                  </td>
-                  <td className="num mono">{prob(row.p)}</td>
-                  <td className="num mono">{cents(row.ask)}</td>
-                  <td className={`num mono strong ${row.edge > 0 ? "up" : "warn-text"}`}>
-                    {row.edge > 0 ? "+" : ""}
-                    {(row.edge * 100).toFixed(1)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="opp-list">
+          {rows.map((row) => (
+            <button
+              key={row.key}
+              type="button"
+              className="opp-item"
+              onClick={() => onSelect(row.event.event_id)}
+              title={`${row.event.city} ${shortBracketLabel(row.bracket.label)} · model ${prob(row.p)} · ask ${cents(row.ask)} · edge ${row.edge > 0 ? "+" : ""}${(row.edge * 100).toFixed(1)}`}
+            >
+              <span className="opp-main">
+                <span className="opp-city">
+                  <strong>{row.event.city}</strong>
+                  <em>{shortBracketLabel(row.bracket.label)}</em>
+                </span>
+                <span className="opp-meta">
+                  <SideTag side={row.side} />
+                  <span className="mono">{prob(row.p)}</span>
+                  <span className="opp-meta-sep">@</span>
+                  <span className="mono">{cents(row.ask)}</span>
+                </span>
+              </span>
+              <span className={`opp-edge ${row.edge > 0 ? "up" : "warn-text"}`}>
+                <b>
+                  {row.edge > 0 ? "+" : ""}
+                  {(row.edge * 100).toFixed(1)}
+                </b>
+                <small>edge</small>
+              </span>
+            </button>
+          ))}
         </div>
       )}
     </Card>

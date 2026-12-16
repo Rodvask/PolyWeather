@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
@@ -25,16 +25,12 @@ import { Opportunities } from "@/components/today/Opportunities";
 import { TempPanel } from "@/components/today/TempChart";
 import { WorldMap } from "@/components/today/WorldMap";
 import "@/styles/today.css";
-import { curveSeries, LineChart, timeAxisFormat } from "@/components/charts";
 import {
   Card,
   Empty,
   ErrorPanel,
   EventStatusPill,
-  Kpi,
-  KpiStrip,
   LoadingPage,
-  PageHead,
   Pill,
   Pnl,
   Segmented,
@@ -58,52 +54,160 @@ import { useMode } from "@/lib/mode";
 
 type View = "focus" | "all";
 
-function SummaryStrip({ summary }: { summary: Summary }) {
+function HeroStat({
+  label,
+  value,
+  sub,
+  tone,
+}: {
+  label: string;
+  value: ReactNode;
+  sub?: ReactNode;
+  tone?: string;
+}) {
+  return (
+    <div className="hero-stat">
+      <span className="hero-stat-label">{label}</span>
+      <span className={`hero-stat-value ${tone ?? ""}`.trim()}>{value}</span>
+      <span className="hero-stat-sub">{sub ?? "\u00a0"}</span>
+    </div>
+  );
+}
+
+function EquitySparkline({ curve, bankroll }: { curve: Summary["curve"]; bankroll: number | null }) {
+  const values = useMemo(() => curve.flatMap((point) => (point.equity === null ? [] : [point.equity])), [curve]);
+  if (!values.length) return <div className="hero-spark-empty">No cycles yet</div>;
+  const reference = bankroll === null ? values : [...values, bankroll];
+  let low = Math.min(...reference);
+  let high = Math.max(...reference);
+  if (high - low < 1e-9) {
+    low -= 1;
+    high += 1;
+  }
+  const pad = (high - low) * 0.1;
+  low -= pad;
+  high += pad;
+  const width = 220;
+  const height = 56;
+  const x = (index: number) => (values.length === 1 ? width / 2 : (index / (values.length - 1)) * width);
+  const y = (value: number) => height - ((value - low) / (high - low)) * height;
+  const line = values.map((value, index) => `${index ? "L" : "M"}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join(" ");
+  const area = values.length > 1 ? `${line} L${width} ${height} L0 ${height} Z` : "";
+  const last = values.length - 1;
+  return (
+    <svg
+      className="equity-spark"
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label={`Equity curve ending at ${money(values[last])}`}
+    >
+      <defs>
+        <linearGradient id="equity-spark-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.3" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {bankroll !== null ? (
+        <line className="spark-ref" x1="0" x2={width} y1={y(bankroll)} y2={y(bankroll)} vectorEffect="non-scaling-stroke" />
+      ) : null}
+      {area ? <path className="spark-area" d={area} /> : null}
+      {values.length > 1 ? <path className="spark-line" d={line} vectorEffect="non-scaling-stroke" /> : null}
+      <circle className="spark-dot" cx={x(last)} cy={y(values[last])} r="2.5" />
+    </svg>
+  );
+}
+
+function TodayHero({
+  summary,
+  view,
+  onView,
+}: {
+  summary: Summary;
+  view: View;
+  onView: (view: View) => void;
+}) {
   const { kpis } = summary;
   return (
-    <KpiStrip>
-      <Kpi
-        label="Equity"
-        value={money(kpis.equity)}
-        sub={
-          kpis.total_pnl === null ? (
-            "no account recorded"
-          ) : (
-            <>
-              <Pnl value={kpis.total_pnl} /> <Pnl value={kpis.total_return} kind="pct" />
-            </>
-          )
-        }
-      />
-      <Kpi label="Cash" value={money(kpis.cash)} sub={`bankroll ${money(kpis.bankroll)}`} />
-      <Kpi
-        label="Exposure"
-        value={money(kpis.exposure)}
-        sub={kpis.equity ? `${pct(kpis.exposure / kpis.equity)} of equity` : undefined}
-      />
-      <Kpi
-        label="Unrealized P&L"
-        value={signedMoney(kpis.unrealized_pnl)}
-        tone={pnlClass(kpis.unrealized_pnl)}
-        sub={kpis.unmarked_positions ? `${kpis.unmarked_positions} unmarked (at cost)` : `mark ${money(kpis.mark_value)}`}
-      />
-      <Kpi
-        label="P&L today"
-        value={signedMoney(kpis.pnl_today)}
-        tone={pnlClass(kpis.pnl_today)}
-        sub={
-          <>
-            UTC · realized <Pnl value={kpis.realized_today} />
-          </>
-        }
-      />
-      <Kpi label="Total realized" value={signedMoney(kpis.realized_pnl)} tone={pnlClass(kpis.realized_pnl)} />
-      <Kpi
-        label="Open positions"
-        value={kpis.open_positions}
-        sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills today`}
-      />
-    </KpiStrip>
+    <section className={`today-hero${summary.mode === "live" ? " is-live" : ""}`}>
+      <header className="hero-head">
+        <div className="hero-title">
+          <div className="hero-eyebrow">
+            <span className="hero-mode-dot" aria-hidden="true" />
+            {summary.mode === "live" ? "Live account" : "Paper account"}
+            <i aria-hidden="true" />
+            {day(summary.now.slice(0, 10))}
+          </div>
+          <h1>Today</h1>
+        </div>
+        <div className="hero-actions">
+          <Segmented
+            label="Today view"
+            value={view}
+            onChange={onView}
+            options={[
+              { value: "focus", label: "Focus" },
+              { value: "all", label: "All cities" },
+            ]}
+          />
+        </div>
+      </header>
+      <div className="hero-body">
+        <div className="hero-equity">
+          <div className="hero-equity-copy">
+            <span className="hero-metric-label">Equity</span>
+            <strong>{money(kpis.equity)}</strong>
+            <span className="hero-equity-delta">
+              {kpis.total_pnl === null ? (
+                <span className="muted">no account recorded</span>
+              ) : (
+                <>
+                  <Pnl value={kpis.total_pnl} />
+                  <span className="dim">·</span>
+                  <Pnl value={kpis.total_return} kind="pct" />
+                </>
+              )}
+            </span>
+          </div>
+          <EquitySparkline curve={summary.curve} bankroll={kpis.bankroll} />
+        </div>
+        <div className="hero-stats">
+          <HeroStat
+            label="P&L today"
+            value={signedMoney(kpis.pnl_today)}
+            tone={pnlClass(kpis.pnl_today)}
+            sub={
+              <>
+                UTC · realized <Pnl value={kpis.realized_today} />
+              </>
+            }
+          />
+          <HeroStat
+            label="Exposure"
+            value={money(kpis.exposure)}
+            sub={kpis.equity ? `${pct(kpis.exposure / kpis.equity)} of equity` : undefined}
+          />
+          <HeroStat
+            label="Open positions"
+            value={kpis.open_positions}
+            sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills`}
+          />
+          <HeroStat
+            label="Unrealized P&L"
+            value={signedMoney(kpis.unrealized_pnl)}
+            tone={pnlClass(kpis.unrealized_pnl)}
+            sub={kpis.unmarked_positions ? `${kpis.unmarked_positions} unmarked (at cost)` : `mark ${money(kpis.mark_value)}`}
+          />
+          <HeroStat label="Cash" value={money(kpis.cash)} sub={`bankroll ${money(kpis.bankroll)}`} />
+          <HeroStat
+            label="Total realized"
+            value={signedMoney(kpis.realized_pnl)}
+            tone={pnlClass(kpis.realized_pnl)}
+            sub="closed & settled"
+          />
+        </div>
+      </div>
+      <StatusBanner summary={summary} />
+    </section>
   );
 }
 
@@ -244,7 +348,7 @@ function LadderTable({ brackets, gapThreshold }: { brackets: Bracket[]; gapThres
               </span>
             </th>
             <th className="num col-lcb lcb-cell" title="Lower confidence bound of the model probability (%)">
-              lcb
+              LCB
             </th>
             <th className="num col-quote" title="YES best bid / best ask, in cents">
               YES b/a
@@ -292,6 +396,7 @@ function FocusHeld({ event }: { event: EngineEvent }) {
         return (
           <div key={`${bracket.market_id}-${position.side}`} className="focus-held">
             <div className="focus-held-main">
+              <span className="held-kicker">Position</span>
               <SideTag side={position.side} />
               <b className="mono">{shortBracketLabel(bracket.label)}</b>
               <span className="muted">
@@ -330,19 +435,24 @@ function EventCard({
       id={`event-${event.event_id}`}
       className={`ladder-card focus-card status-${event.status} ${event.positions ? "has-position" : ""}`}
     >
-      <header className="ladder-head">
-        <div className="ladder-title">
-          <span className="ladder-name">
-            <span className="ladder-city">{event.city}</span>
-            <span className="ladder-icao">{event.icao}</span>
-          </span>
-          <span className="ladder-date">{day(event.target_date)}</span>
-          <CardClock
-            timeZone={extra?.timezone}
-            closesAt={extra?.closes_at}
-            closed={event.status === "closed"}
-            fallbackTime={event.local_time}
-          />
+      <header className="event-head">
+        <div className="event-title-group">
+          <div className="event-title">
+            <h2 className="event-city">{event.city}</h2>
+            <span className="event-icao">{event.icao}</span>
+          </div>
+          <div className="event-subline">
+            <span className="event-date">{day(event.target_date)}</span>
+            <span className="event-sep" aria-hidden="true">
+              ·
+            </span>
+            <CardClock
+              timeZone={extra?.timezone}
+              closesAt={extra?.closes_at}
+              closed={event.status === "closed"}
+              fallbackTime={event.local_time}
+            />
+          </div>
         </div>
         <div className="ladder-pills">
           {event.positions ? <Pill tone="info">{event.positions} pos</Pill> : null}
@@ -358,32 +468,49 @@ function EventCard({
           <EventStatusPill status={event.status} />
         </div>
       </header>
-      <dl className="ladder-facts">
-        <div>
-          <dt>High</dt>
-          <dd>{temp(event.max_so_far, event.unit)}</dd>
+      <div className="event-conditions">
+        <div className="condition condition-temp">
+          <span className="condition-label">Now</span>
+          <span className="condition-value">{temp(event.current_temp, event.unit)}</span>
         </div>
-        <div>
-          <dt>Now</dt>
-          <dd>{temp(event.current_temp, event.unit)}</dd>
+        <div className="condition condition-temp">
+          <span className="condition-label">High</span>
+          <span className="condition-value">{temp(event.max_so_far, event.unit)}</span>
         </div>
-        <div className={obsTone === "neutral" ? "" : `${obsTone}-text`}>
-          <dt>Obs age</dt>
-          <dd>{ago(event.obs_age_s)}</dd>
+        <div className={`condition${obsTone === "neutral" ? "" : ` ${obsTone}`}`}>
+          <span className="condition-label">Obs age</span>
+          <span className="condition-value">{ago(event.obs_age_s)}</span>
         </div>
-        <div>
-          <dt>Analogs</dt>
-          <dd>{event.analog_days}</dd>
+        <div className="condition">
+          <span className="condition-label">Analogs</span>
+          <span className="condition-value">{event.analog_days}</span>
         </div>
-        <div>
-          <dt>Exposure</dt>
-          <dd className={event.exposure > 0 ? "" : "muted"}>{event.exposure > 0 ? money(event.exposure) : "—"}</dd>
+        <div className="condition">
+          <span className="condition-label">Exposure</span>
+          <span className={`condition-value${event.exposure > 0 ? "" : " muted"}`}>
+            {event.exposure > 0 ? money(event.exposure) : "—"}
+          </span>
         </div>
-      </dl>
+      </div>
       <FocusHeld event={event} />
-      <TempPanel eventId={event.event_id} />
+      <TempPanel eventId={event.event_id} defaultOpen />
       {event.brackets.length ? (
-        <LadderTable brackets={event.brackets} gapThreshold={gapThreshold} />
+        <>
+          <div className="ladder-caption">
+            <span className="ladder-caption-title">Bracket ladder</span>
+            <span className="ladder-caption-legend">
+              <span>
+                <i className="legend-dot model" />
+                Model
+              </span>
+              <span>
+                <i className="legend-dot market" />
+                Market
+              </span>
+            </span>
+          </div>
+          <LadderTable brackets={event.brackets} gapThreshold={gapThreshold} />
+        </>
       ) : (
         <Empty title="No brackets" />
       )}
@@ -492,10 +619,6 @@ export function TodayPage() {
     [ended, today.data, events.data],
   );
 
-  const curve = useMemo(() => curveSeries(summary.data?.curve ?? []), [summary.data]);
-  const series = useMemo(() => [{ label: "Equity", points: curve, tone: "accent" as const, area: true }], [curve]);
-  const xFormat = useMemo(() => timeAxisFormat(curve), [curve]);
-
   const { visible, inactiveCount } = useMemo(() => {
     const needle = search.trim().toLowerCase();
     const list: EngineEvent[] = [];
@@ -518,30 +641,12 @@ export function TodayPage() {
   if (summary.isPending) return <LoadingPage cards={3} />;
   if (summary.isError) return <ErrorPanel message={summary.error.message} onRetry={() => void summary.refetch()} />;
 
-  const kpis = summary.data.kpis;
-  const bankroll = kpis.bankroll;
   const threshold = events.data?.max_open_tail ?? 0.1;
   const gapThreshold = events.data?.disagreement_gap ?? 0.25;
 
   return (
     <div className="today-page">
-      <PageHead
-        title="Today"
-        sub="Engine status, equity and bracket ladders per event."
-        right={
-          <Segmented
-            label="Today view"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "focus", label: "Focus" },
-              { value: "all", label: "All cities" },
-            ]}
-          />
-        }
-      />
-      <StatusBanner summary={summary.data} />
-      <SummaryStrip summary={summary.data} />
+      <TodayHero summary={summary.data} view={view} onView={setView} />
 
       {view === "focus" ? (
         events.isError ? (
@@ -583,27 +688,6 @@ export function TodayPage() {
               )}
             </div>
             <div className="today-side">
-              <Card
-                title="Equity"
-                sub="End of each cycle"
-                className="side-equity-card"
-                actions={
-                  <div className="side-equity-value">
-                    <strong>{money(kpis.equity)}</strong>
-                    <Pnl value={kpis.total_return} kind="pct" />
-                  </div>
-                }
-              >
-                <LineChart
-                  label="Equity curve"
-                  series={series}
-                  height={132}
-                  yFormat={(value) => money(value)}
-                  xFormat={xFormat}
-                  reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-                  empty="The engine has not recorded any cycles in this mode yet."
-                />
-              </Card>
               <Opportunities
                 events={events.data?.events ?? []}
                 gapThreshold={gapThreshold}
@@ -613,7 +697,7 @@ export function TodayPage() {
                   if (event) selectEvent(event, true);
                 }}
               />
-              <Card title="Stations" sub="Click a dot to focus that city" flush>
+              <Card title="Stations" sub="Click a dot to focus that city" className="stations-card" flush>
                 <WorldMap
                   stations={stations}
                   selectedCity={selectedEvent?.city ?? null}
@@ -634,6 +718,7 @@ export function TodayPage() {
         <Card
           title="All cities"
           sub={`${events.data.events.length} events · ${events.data.cities} cities since ${day(events.data.since)} · click a city to open its ladder`}
+          className="cities-card"
           flush
         >
           <div className="cities-toolbar filters">
