@@ -3,6 +3,7 @@ import { SideTag, eventStatusLabel } from "@/components/ui";
 import { localClock } from "@/components/today/Clock";
 import {
   type RailTab,
+  eventEnded,
   eventState,
   shortBracketLabel,
   tabIncludes,
@@ -20,8 +21,9 @@ function matches(event: EngineEvent, needle: string): boolean {
   return !needle || `${event.city} ${event.icao}`.toLowerCase().includes(needle);
 }
 
-function rowMeta(event: EngineEvent): string {
+function rowMeta(event: EngineEvent, ended: boolean): string {
   if (event.positions) return "";
+  if (ended) return event.status === "closed" ? "Closed" : "Awaiting resolution";
   if (event.anchored) return event.open_tail === null ? "Anchored" : `Anchored · tail ${pct(event.open_tail, 0)}`;
   return eventStatusLabel(event.status);
 }
@@ -48,9 +50,10 @@ export function CityRail({
 }) {
   const now = useNow(30_000);
   const needle = search.trim().toLowerCase();
+  const endedFor = (event: EngineEvent) => eventEnded(event, extras?.[event.event_id], now);
   const counts: Record<RailTab, number> = {
     held: events.filter((event) => event.positions > 0).length,
-    anchored: events.filter((event) => event.anchored && event.positions === 0).length,
+    anchored: events.filter((event) => event.anchored && event.positions === 0 && !endedFor(event)).length,
     all: events.length,
   };
   const matching = events.filter((event) => matches(event, needle));
@@ -58,16 +61,20 @@ export function CityRail({
   if (tab === "all") {
     const groups: { key: string; label: string; rank: (event: EngineEvent) => boolean }[] = [
       { key: "held", label: "Positions", rank: (event) => event.positions > 0 },
-      { key: "anchored", label: "Anchored", rank: (event) => event.anchored && event.positions === 0 },
+      {
+        key: "anchored",
+        label: "Anchored",
+        rank: (event) => event.anchored && event.positions === 0 && !endedFor(event),
+      },
       {
         key: "live",
         label: "Market open",
-        rank: (event) => !event.anchored && event.positions === 0 && event.status !== "closed",
+        rank: (event) => !event.anchored && event.positions === 0 && !endedFor(event),
       },
       {
-        key: "closed",
-        label: "Closed",
-        rank: (event) => event.positions === 0 && event.status === "closed",
+        key: "ended",
+        label: "Awaiting resolution",
+        rank: (event) => event.positions === 0 && endedFor(event),
       },
     ];
     for (const group of groups) {
@@ -75,7 +82,7 @@ export function CityRail({
       if (list.length) sections.push({ key: group.key, label: group.label, count: list.length, events: list });
     }
   } else {
-    const list = matching.filter((event) => tabIncludes(tab, event));
+    const list = matching.filter((event) => tabIncludes(tab, event, endedFor(event)));
     if (list.length) {
       sections.push({
         key: tab,
@@ -154,7 +161,7 @@ export function CityRail({
                             ) : null}
                           </>
                         ) : (
-                          rowMeta(event)
+                          rowMeta(event, endedFor(event))
                         )}
                       </span>
                     </span>

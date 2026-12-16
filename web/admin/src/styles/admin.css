@@ -110,13 +110,13 @@
   --shine: rgba(11, 18, 32, 0.045);
   --shadow-1: 0 1px 2px rgba(19, 32, 57, 0.06);
   --shadow-pop: 0 10px 28px rgba(19, 32, 57, 0.14);
-  --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, "Liberation Serif", serif;
-  --status-hero-bg: linear-gradient(115deg, #10213d 0%, #152c50 55%, #1b3a68 100%);
-  --status-hero-border: transparent;
-  --status-hero-text: #ffffff;
-  --status-hero-muted: #b9c8e2;
-  --status-hero-accent: #fbbf24;
-  --status-hero-link: #ffffff;
+  --font-display: var(--font);
+  --status-hero-bg: linear-gradient(115deg, color-mix(in srgb, var(--warn) 13%, var(--surface)), color-mix(in srgb, var(--warn) 4%, var(--surface)));
+  --status-hero-border: color-mix(in srgb, var(--warn) 34%, transparent);
+  --status-hero-text: var(--text);
+  --status-hero-muted: var(--muted);
+  --status-hero-accent: var(--warn);
+  --status-hero-link: var(--text);
 }
 
 /* Derived tokens follow whichever theme is active. */
@@ -592,12 +592,6 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
 .login-note { margin-top: 18px; padding-top: var(--card-x); border-top: 1px solid var(--border); color: var(--muted-2); font-size: 11.5px; line-height: 1.6; }
 .login-note strong { color: var(--muted); }
 .login-mobile-brand { display: none; }
-
-/* Light theme leans editorial: display serif for page and card headings. */
-:root[data-theme="light"] .page-head h1 { font-family: var(--font-display); font-size: 28px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; }
-:root[data-theme="light"] .page-sub { font-size: var(--fs-base); }
-:root[data-theme="light"] .card-title { font-family: var(--font-display); font-size: 15px; font-weight: 600; }
-:root[data-theme="light"] .login-copy h1 { font-family: var(--font-display); }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1280px) {

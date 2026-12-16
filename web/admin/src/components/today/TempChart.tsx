@@ -5,7 +5,7 @@ import type { EventObservations } from "@/api/types";
 import { temp } from "@/lib/format";
 
 const DAY = 24 * 60;
-const HEIGHT = 150;
+const HEIGHT = 120;
 const PAD = { top: 8, right: 10, bottom: 18, left: 30 };
 const HOURS = [0, 6, 12, 18, 24];
 
@@ -181,8 +181,8 @@ export function TempChart({ data }: { data: EventObservations }) {
 }
 
 /** Collapsible temperature chart; observations load only once opened. */
-export function TempPanel({ eventId, defaultOpen = false }: { eventId: string; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
+export function TempPanel({ eventId }: { eventId: string }) {
+  const [open, setOpen] = useState(false);
   const query = useQuery({
     queryKey: queryKeys.observations(eventId),
     queryFn: () => api.observations(eventId),

@@ -1,13 +1,16 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
 import type { Bracket, EngineEvent, Summary, TodayEventExtra } from "@/api/types";
 import { CardClock } from "@/components/today/Clock";
+import { CitiesTable } from "@/components/today/CitiesTable";
 import { CityRail } from "@/components/today/CityRail";
+import { OpenTailPill } from "@/components/today/Pills";
 import { StatusBanner } from "@/components/today/StatusBanner";
 import {
   disagrees as bracketDisagrees,
+  eventEnded,
   foldLadder,
   mapStations,
   QUIET_MARKET,
@@ -37,7 +40,6 @@ import {
   Segmented,
   SideTag,
   Toggle,
-  eventStatusLabel,
 } from "@/components/ui";
 import {
   ago,
@@ -54,37 +56,10 @@ import {
 } from "@/lib/format";
 import { useMode } from "@/lib/mode";
 
-const MIN_CHART_HEIGHT = 200;
 type View = "focus" | "all";
-
-/**
- * Gives a chart the height its card is stretched to (the overview row matches
- * the map card), never less than MIN_CHART_HEIGHT. The chart sits absolutely
- * inside the measured box, so its own height never feeds back into the row.
- */
-function FillChart({ children }: { children: (height: number) => ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(MIN_CHART_HEIGHT);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const observer = new ResizeObserver((entries) => {
-      const next = Math.max(MIN_CHART_HEIGHT, Math.floor(entries[0]?.contentRect.height ?? 0));
-      setHeight((current) => (current === next ? current : next));
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <div className="fill-chart" ref={ref}>
-      <div className="fill-chart-inner">{children(height)}</div>
-    </div>
-  );
-}
 
 function SummaryStrip({ summary }: { summary: Summary }) {
   const { kpis } = summary;
-  const cycle = summary.last_cycle;
   return (
     <KpiStrip>
       <Kpi
@@ -126,7 +101,7 @@ function SummaryStrip({ summary }: { summary: Summary }) {
       <Kpi
         label="Open positions"
         value={kpis.open_positions}
-        sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills today${cycle ? ` · cycle #${cycle.cycle_id}` : ""}`}
+        sub={`${kpis.orders_today} orders · ${kpis.fills_today} fills today`}
       />
     </KpiStrip>
   );
@@ -305,39 +280,6 @@ function LadderTable({ brackets, gapThreshold }: { brackets: Bracket[]; gapThres
   );
 }
 
-function OpenTailPill({ event, threshold }: { event: EngineEvent; threshold: number }) {
-  if (event.open_tail === null) {
-    return (
-      <Pill tone="neutral" title="Not enough analog days to measure the open tail">
-        Tail —
-      </Pill>
-    );
-  }
-  const title =
-    `Open tail: ${pct(event.open_tail)} of analog days still rose ≥3 °F / ≥2 °C after this local time. ` +
-    `The engine only opens positions when the open tail is ≤ ${pct(threshold)} (anchored day) and the latest ` +
-    "report is below the day's high.";
-  if (event.anchored) {
-    return (
-      <Pill tone="ok" title={title}>
-        Anchored {pct(event.open_tail, 0)}
-      </Pill>
-    );
-  }
-  if (event.open_tail <= threshold && event.high_turned === false) {
-    return (
-      <Pill tone="warning" title={title}>
-        At high
-      </Pill>
-    );
-  }
-  return (
-    <Pill tone="warning" title={title}>
-      Open {pct(event.open_tail, 0)}
-    </Pill>
-  );
-}
-
 function FocusHeld({ event }: { event: EngineEvent }) {
   const held = event.brackets.flatMap((bracket) =>
     bracket.positions.map((position) => ({ bracket, position })),
@@ -376,26 +318,17 @@ function EventCard({
   threshold,
   gapThreshold,
   extra,
-  focused,
-  focusMode = false,
 }: {
   event: EngineEvent;
   threshold: number;
   gapThreshold: number;
   extra: TodayEventExtra | undefined;
-  focused: boolean;
-  focusMode?: boolean;
 }) {
   const obsTone = event.obs_age_s === null ? "critical" : event.obs_age_s > 3 * 3600 ? "warning" : "neutral";
-  const ladder = event.brackets.length ? (
-    <LadderTable brackets={event.brackets} gapThreshold={gapThreshold} />
-  ) : (
-    <Empty title="No brackets" />
-  );
   return (
     <article
       id={`event-${event.event_id}`}
-      className={`ladder-card status-${event.status} ${event.positions ? "has-position" : ""}${focused ? " focused" : ""}${focusMode ? " focus-card" : ""}`}
+      className={`ladder-card focus-card status-${event.status} ${event.positions ? "has-position" : ""}`}
     >
       <header className="ladder-head">
         <div className="ladder-title">
@@ -447,17 +380,12 @@ function EventCard({
           <dd className={event.exposure > 0 ? "" : "muted"}>{event.exposure > 0 ? money(event.exposure) : "—"}</dd>
         </div>
       </dl>
-      {focusMode ? (
-        <>
-          <FocusHeld event={event} />
-          <TempPanel eventId={event.event_id} defaultOpen />
-          {ladder}
-        </>
+      <FocusHeld event={event} />
+      <TempPanel eventId={event.event_id} />
+      {event.brackets.length ? (
+        <LadderTable brackets={event.brackets} gapThreshold={gapThreshold} />
       ) : (
-        <>
-          {ladder}
-          <TempPanel eventId={event.event_id} />
-        </>
+        <Empty title="No brackets" />
       )}
     </article>
   );
@@ -511,10 +439,13 @@ export function TodayPage() {
       ),
     [setParams],
   );
-  const [focusId, setFocusId] = useState<string | null>(null);
   const today = useQuery({ queryKey: queryKeys.today, queryFn: api.today });
 
   const sortedEvents = useMemo(() => sortTodayEvents(events.data?.events ?? []), [events.data]);
+  const ended = useCallback(
+    (event: EngineEvent) => eventEnded(event, today.data?.events[event.event_id], Date.now()),
+    [today.data],
+  );
   const selectedEvent = useMemo(() => {
     if (!sortedEvents.length) return undefined;
     if (selectedEventId) {
@@ -534,34 +465,31 @@ export function TodayPage() {
     const list = events.data.events;
     const cityEvent = city ? sortTodayEvents(list).find((event) => event.city === city) : undefined;
     if (cityEvent) {
-      setRailTab(railTabFor(cityEvent));
+      setRailTab(railTabFor(cityEvent, ended(cityEvent)));
       return;
     }
     if (list.some((event) => event.positions > 0)) setRailTab("held");
-    else if (list.some((event) => event.anchored && event.positions === 0)) setRailTab("anchored");
+    else if (list.some((event) => event.anchored && event.positions === 0 && !ended(event))) setRailTab("anchored");
     else setRailTab("all");
-  }, [events.data, city]);
-
-  useEffect(() => {
-    if (!focusId) return;
-    document.getElementById(`event-${focusId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    const timer = window.setTimeout(() => setFocusId(null), 2500);
-    return () => window.clearTimeout(timer);
-  }, [focusId]);
+  }, [events.data, city, ended]);
 
   const selectEvent = useCallback(
     (event: EngineEvent, clearSearch = false) => {
       if (clearSearch) setSearch("");
       setSelectedEventId(event.event_id);
       setCity(event.city);
-      if (!tabIncludes(railTab, event)) setRailTab(railTabFor(event));
+      if (!tabIncludes(railTab, event, ended(event))) setRailTab(railTabFor(event, ended(event)));
     },
-    [railTab, setCity],
+    [ended, railTab, setCity],
   );
 
   const stations = useMemo(
-    () => mapStations(today.data?.stations ?? [], events.data?.events ?? []),
-    [today.data, events.data],
+    () =>
+      mapStations(
+        today.data?.stations ?? [],
+        (events.data?.events ?? []).filter((event) => event.positions > 0 || !ended(event)),
+      ),
+    [ended, today.data, events.data],
   );
 
   const curve = useMemo(() => curveSeries(summary.data?.curve ?? []), [summary.data]);
@@ -592,11 +520,8 @@ export function TodayPage() {
 
   const kpis = summary.data.kpis;
   const bankroll = kpis.bankroll;
-  const statusCounts = Object.entries(events.data?.status_counts ?? {}).sort((a, b) => b[1] - a[1]);
-  const anchoredCount = events.data?.events.filter((event) => event.anchored && event.status !== "closed").length ?? 0;
   const threshold = events.data?.max_open_tail ?? 0.1;
   const gapThreshold = events.data?.disagreement_gap ?? 0.25;
-  const updated = summary.dataUpdatedAt ? new Date(summary.dataUpdatedAt).toISOString().slice(11, 19) : "—";
 
   return (
     <div className="today-page">
@@ -604,18 +529,15 @@ export function TodayPage() {
         title="Today"
         sub="Engine status, equity and bracket ladders per event."
         right={
-          <>
-            <span className="muted">Updated {updated} UTC</span>
-            <Segmented
-              label="Today view"
-              value={view}
-              onChange={setView}
-              options={[
-                { value: "focus", label: "Focus" },
-                { value: "all", label: "All cities" },
-              ]}
-            />
-          </>
+          <Segmented
+            label="Today view"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "focus", label: "Focus" },
+              { value: "all", label: "All cities" },
+            ]}
+          />
         }
       />
       <StatusBanner summary={summary.data} />
@@ -646,8 +568,6 @@ export function TodayPage() {
                   threshold={threshold}
                   gapThreshold={gapThreshold}
                   extra={today.data?.events[selectedEvent.event_id]}
-                  focused={false}
-                  focusMode
                 />
               ) : (
                 <Card>
@@ -665,17 +585,19 @@ export function TodayPage() {
             <div className="today-side">
               <Card
                 title="Equity"
-                sub={`End of each cycle · bankroll ${money(bankroll)}`}
+                sub="End of each cycle"
                 className="side-equity-card"
+                actions={
+                  <div className="side-equity-value">
+                    <strong>{money(kpis.equity)}</strong>
+                    <Pnl value={kpis.total_return} kind="pct" />
+                  </div>
+                }
               >
-                <div className="side-equity-top">
-                  <strong>{money(kpis.equity)}</strong>
-                  <Pnl value={kpis.total_return} kind="pct" />
-                </div>
                 <LineChart
                   label="Equity curve"
                   series={series}
-                  height={158}
+                  height={132}
                   yFormat={(value) => money(value)}
                   xFormat={xFormat}
                   reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
@@ -686,13 +608,12 @@ export function TodayPage() {
                 events={events.data?.events ?? []}
                 gapThreshold={gapThreshold}
                 maxOpenTail={threshold}
-                compact
                 onSelect={(eventId) => {
                   const event = sortedEvents.find((item) => item.event_id === eventId);
                   if (event) selectEvent(event, true);
                 }}
               />
-              <Card title="Stations" sub="Most actionable state per station; click a dot to focus it" flush>
+              <Card title="Stations" sub="Click a dot to focus that city" flush>
                 <WorldMap
                   stations={stations}
                   selectedCity={selectedEvent?.city ?? null}
@@ -705,123 +626,61 @@ export function TodayPage() {
             </div>
           </div>
         )
+      ) : events.isError ? (
+        <ErrorPanel message={events.error.message} onRetry={() => void events.refetch()} />
+      ) : events.isPending ? (
+        <LoadingPage cards={2} />
       ) : (
-        <>
-          <Opportunities
-            events={events.data?.events ?? []}
-            gapThreshold={gapThreshold}
-            maxOpenTail={threshold}
-            onSelect={(eventId) => {
-              if (!visible.some((event) => event.event_id === eventId)) {
-                setCity(null);
-                setSearch("");
-                setOnlyHeld(false);
-                setShowInactive(true);
-              }
-              setFocusId(eventId);
-            }}
-          />
-          <div className="today-overview">
-            <Card title="Equity curve" sub="Equity at the end of each cycle (downsampled)" flush className="equity-card">
-              <FillChart>
-                {(height) => (
-                  <LineChart
-                    label="Equity curve"
-                    series={series}
-                    height={height}
-                    yFormat={(value) => money(value)}
-                    xFormat={xFormat}
-                    reference={bankroll ? { y: bankroll, label: `bankroll ${money(bankroll)}` } : undefined}
-                    empty="The engine has not recorded any cycles in this mode yet."
-                  />
-                )}
-              </FillChart>
-            </Card>
-            <Card title="Stations" sub="Most actionable state per station; click a dot to show only that city" flush>
-              <WorldMap
-                stations={stations}
-                selectedCity={city}
-                onSelect={(next) => setCity(city === next ? null : next)}
-              />
-            </Card>
-          </div>
-
-          <div className="section-bar">
-            <div className="section-title">
-              <h2>Events</h2>
-              <div className="section-counts">
-                <span className="muted">
-                  {events.data ? `${events.data.events.length} events · ${events.data.cities} cities` : "loading…"}
-                </span>
-                {statusCounts.map(([status, count]) => (
-                  <span key={status} className="status-count">
-                    {eventStatusLabel(status)} <strong className="mono">{count}</strong>
-                  </span>
-                ))}
-                <span
-                  className="status-count"
-                  title={`The engine only opens positions when the open tail is ≤ ${pct(threshold)}`}
-                >
-                  Anchored <strong className="mono">{anchoredCount}</strong>
-                  <span className="muted">(tail ≤ {pct(threshold, 0)})</span>
-                </span>
-              </div>
-            </div>
-            <div className="filters events-toolbar">
-              {city ? (
-                <span className="city-chip">
-                  {city}
-                  <button type="button" aria-label="Clear city filter" onClick={() => setCity(null)}>
-                    ×
-                  </button>
-                </span>
-              ) : null}
-              <input
-                className="input"
-                type="search"
-                placeholder="Search city or ICAO"
-                aria-label="Search events by city or ICAO"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-              <div className="toggle-group">
-                <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Held only" />
-                <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Anchored only" />
-                <Toggle checked={hideClosed} onChange={setHideClosed} label="Hide closed" />
-                <Toggle checked={showInactive} onChange={setShowInactive} label={`Show inactive (${inactiveCount})`} />
-              </div>
+        <Card
+          title="All cities"
+          sub={`${events.data.events.length} events · ${events.data.cities} cities since ${day(events.data.since)} · click a city to open its ladder`}
+          flush
+        >
+          <div className="cities-toolbar filters">
+            {city ? (
+              <span className="city-chip">
+                {city}
+                <button type="button" aria-label="Clear city filter" onClick={() => setCity(null)}>
+                  ×
+                </button>
+              </span>
+            ) : null}
+            <input
+              className="input"
+              type="search"
+              placeholder="Search city or ICAO"
+              aria-label="Search events by city or ICAO"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <div className="toggle-group">
+              <Toggle checked={onlyHeld} onChange={setOnlyHeld} label="Held only" />
+              <Toggle checked={onlyAnchored} onChange={setOnlyAnchored} label="Anchored only" />
+              <Toggle checked={hideClosed} onChange={setHideClosed} label="Hide closed" />
+              <Toggle checked={showInactive} onChange={setShowInactive} label={`Show inactive (${inactiveCount})`} />
             </div>
           </div>
-          {events.isError ? (
-            <ErrorPanel message={events.error.message} onRetry={() => void events.refetch()} />
-          ) : events.isPending ? (
-            <LoadingPage cards={2} />
-          ) : visible.length ? (
-            <div className="ladder-grid">
-              {visible.map((event) => (
-                <EventCard
-                  key={event.event_id}
-                  event={event}
-                  threshold={threshold}
-                  gapThreshold={gapThreshold}
-                  extra={today.data?.events[event.event_id]}
-                  focused={event.event_id === focusId}
-                />
-              ))}
-            </div>
+          {visible.length ? (
+            <CitiesTable
+              events={visible}
+              extras={today.data?.events}
+              gapThreshold={gapThreshold}
+              onSelect={(event) => {
+                selectEvent(event);
+                setView("focus");
+              }}
+            />
           ) : (
-            <Card>
-              <Empty
-                title="No events to show"
-                copy={
-                  events.data.events.length
-                    ? "No event matches the filters."
-                    : "The engine has not published any event state yet."
-                }
-              />
-            </Card>
+            <Empty
+              title="No events to show"
+              copy={
+                events.data.events.length
+                  ? "No event matches the filters."
+                  : "The engine has not published any event state yet."
+              }
+            />
           )}
-        </>
+        </Card>
       )}
     </div>
   );

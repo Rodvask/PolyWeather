@@ -183,17 +183,25 @@ export function eventState(event: EngineEvent): StationState {
 
 export type RailTab = "held" | "anchored" | "all";
 
+/** Whether the event's local day has ended (or the ladder is already closed). */
+export function eventEnded(event: EngineEvent, extra: { closes_at: string | null } | undefined, now: number): boolean {
+  if (event.status === "closed") return true;
+  if (!extra?.closes_at) return false;
+  const closesAt = Date.parse(extra.closes_at);
+  return Number.isFinite(closesAt) && closesAt <= now;
+}
+
 /** The rail filter that shows an event, preferring its most actionable group. */
-export function railTabFor(event: EngineEvent): RailTab {
+export function railTabFor(event: EngineEvent, ended = false): RailTab {
   if (event.positions) return "held";
-  if (event.anchored) return "anchored";
+  if (event.anchored && !ended) return "anchored";
   return "all";
 }
 
-export function tabIncludes(tab: RailTab, event: EngineEvent): boolean {
+export function tabIncludes(tab: RailTab, event: EngineEvent, ended = false): boolean {
   if (tab === "all") return true;
   if (tab === "held") return event.positions > 0;
-  return event.anchored && event.positions === 0;
+  return event.anchored && !ended && event.positions === 0;
 }
 
 /** Held first, then anchored, then live events; newest day first within a city. */
