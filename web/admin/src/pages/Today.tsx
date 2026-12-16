@@ -88,12 +88,12 @@ function SummaryStrip({ summary }: { summary: Summary }) {
         sub={kpis.unmarked_positions ? `${kpis.unmarked_positions} unmarked (at cost)` : `mark ${money(kpis.mark_value)}`}
       />
       <Kpi
-        label="P&L today (UTC)"
+        label="P&L today"
         value={signedMoney(kpis.pnl_today)}
         tone={pnlClass(kpis.pnl_today)}
         sub={
           <>
-            realized <Pnl value={kpis.realized_today} />
+            UTC · realized <Pnl value={kpis.realized_today} />
           </>
         }
       />

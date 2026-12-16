@@ -239,16 +239,17 @@ tr[tabindex]:focus-visible { outline-offset: -2px; }
 .topbar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .topbar-mark { display: none; flex: 0 0 auto; width: 26px; height: 26px; }
 .topbar-actions { display: flex; align-items: center; gap: var(--sp-2); }
-.live-badge, .paper-badge {
+.live-badge {
   flex: 0 0 auto;
   padding: 2px 7px;
   border-radius: var(--radius-sm);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.12em;
+  background: var(--live-solid);
+  color: #fff;
+  animation: live-pulse 2s ease-in-out infinite;
 }
-.live-badge { background: var(--live-solid); color: #fff; animation: live-pulse 2s ease-in-out infinite; }
-.paper-badge { border: 1px solid var(--border-strong); color: var(--muted); }
 @keyframes live-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--live) 25%, transparent); } }
 .icon-button {
   display: inline-grid;
@@ -343,9 +344,6 @@ select.input { padding-right: 6px; }
 .page-right { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: var(--fs-sm); }
 
 .kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: 0;
   margin-bottom: var(--sp-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -353,14 +351,17 @@ select.input { padding-right: 6px; }
   box-shadow: var(--shadow-1);
   overflow: hidden;
 }
-/* Cells draw their right and bottom separators over the strip's surface; the
- * strip clips the outer ones, so a short last row leaves no grey holes. The
- * value scales with its cell and wraps between parts, so it never clips. */
+/* KpiStrip groups cells into balanced rows; each row fills the width evenly. */
+.kpi-row { display: flex; align-items: stretch; }
 .kpi {
+  flex: 1 1 0;
   padding: 10px var(--card-x) 11px;
   box-shadow: 1px 0 0 var(--border), 0 1px 0 var(--border);
   min-width: 0;
   container-type: inline-size;
+}
+@media (min-width: 1400px) {
+  .kpi.kpi-wide { flex-grow: 2; }
 }
 .kpi-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.02em; }
 .kpi-value {
@@ -420,9 +421,18 @@ select.input { padding-right: 6px; }
 
 /* ---------- tables ---------- */
 .table-wrap { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
-.table-scroll { max-height: 560px; overflow-y: auto; }
-.table-scroll.short { max-height: 380px; }
+/* Heights fit a whole number of compact rows (header 30.4 px + 16 or 10 rows
+ * of 33 px) so a clipped half row never sits at the card edge. */
+.table-scroll { max-height: 559px; overflow-y: auto; }
+.table-scroll.short { max-height: 361px; }
 .table-scroll.tall { max-height: calc(100vh - 190px); }
+.table-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.table-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--border-strong); }
+.table-scroll::-webkit-scrollbar-track { background: transparent; }
+.table-scroll.has-more {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
 table { width: 100%; border-collapse: collapse; }
 table.data { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "cv11" 1; }
 /* Header and body cells share padding and alignment so columns line up; the
@@ -599,7 +609,7 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
 }
 
 /* Tablet: the sidebar folds to an icon rail. */
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   :root { --sidebar: 60px; }
   .sidebar { align-items: center; padding: var(--sp-3) var(--sp-2); }
   .sidebar .brand { padding: 0; }
@@ -607,6 +617,9 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
   .nav-section { align-self: stretch; }
   .nav-link { justify-content: center; height: 40px; padding: 0; }
   .nav-link svg { width: 18px; height: 18px; }
+}
+
+@media (max-width: 960px) {
   .topbar { padding: 0 var(--sp-3); }
   .content { padding: var(--sp-3) var(--sp-3) var(--sp-8); }
   .grid-2 { grid-template-columns: 1fr; }
@@ -638,10 +651,12 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
     min-width: 0;
     flex-direction: column;
     justify-content: center;
-    gap: 3px;
+    gap: 2px;
     height: var(--tabbar-h);
+    padding: 0 1px;
     border-radius: 0;
-    font-size: 10.5px;
+    font-size: 9.5px;
+    letter-spacing: -0.02em;
   }
   .nav-link .nav-label { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-link:hover { background: transparent; }
@@ -649,16 +664,15 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
   .mode-live .nav-link.active { box-shadow: inset 0 2px 0 var(--live); }
   .topbar { gap: var(--sp-2); padding: 0 var(--sp-3); }
   .topbar-title { gap: var(--sp-2); }
-  .paper-badge, .topbar-name { display: none; }
+  .topbar-name { display: none; }
   .topbar-mark { display: block; }
   .topbar-actions { gap: 6px; }
-  .updated-long { display: none; }
+  .updated { display: none; }
   .segmented button { padding: 0 var(--sp-2); }
   .sign-out { width: 30px; padding: 0; border-color: var(--border); }
   .sign-out svg { display: block; }
   .sign-out span { display: none; }
   .content { padding: var(--sp-3) var(--sp-3) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--sp-6)); }
-  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi { padding: var(--sp-2) var(--sp-3) 10px; }
   .card-head { padding: 10px var(--sp-3) var(--sp-2); }
   .card-body { padding: 0 var(--sp-3) var(--sp-3); }
@@ -671,7 +685,7 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
 }
 
 @media (max-width: 380px) {
-  .updated { display: none; }
+  .nav-link { font-size: 9px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

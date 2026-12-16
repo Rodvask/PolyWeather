@@ -1,8 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
-import type { CalibrationBucket, CalibrationStats, GroupStats, Journal, JournalEntry, JournalOutcome, Mode } from "@/api/types";
+import type { CalibrationBucket, CalibrationStats, GroupStats, Journal, JournalEntry, JournalOutcome, Mode, Side } from "@/api/types";
 import { BarChart, GroupedBarChart } from "@/components/charts";
 import { EquitySplitCard } from "@/components/performance/EquitySplitCard";
 import {
@@ -16,6 +16,7 @@ import {
   PageHead,
   Pill,
   Pnl,
+  ScrollTable,
   Segmented,
   SideTag,
 } from "@/components/ui";
@@ -185,7 +186,7 @@ function TradeJournal({ journal }: { journal: Journal }) {
       }
       flush
     >
-      <div className="table-wrap table-scroll">
+      <ScrollTable>
         <table className="data compact">
           <thead>
             <tr>
@@ -246,7 +247,7 @@ function TradeJournal({ journal }: { journal: Journal }) {
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollTable>
     </Card>
   );
 }
@@ -294,7 +295,7 @@ function GroupTable({ title, rows, label }: { title: string; rows: (GroupStats &
             {rows.length ? (
               rows.map((row) => (
                 <tr key={row.name}>
-                  <td className="strong">{label === "Side" ? <SideTag side={row.name} /> : row.name}</td>
+                  <td className="strong">{row.name}</td>
                   <td className="num">{row.trades}</td>
                   <td className="num muted">
                     {row.wins}/{row.losses}
@@ -318,6 +319,54 @@ function GroupTable({ title, rows, label }: { title: string; rows: (GroupStats &
               ))
             ) : (
               <EmptyRow colSpan={10} title="No trades" />
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function SideTable({ rows }: { rows: (GroupStats & { side: Side })[] }) {
+  const metrics: { label: string; render: (row: GroupStats) => ReactNode }[] = [
+    { label: "Trades", render: (row) => row.trades },
+    { label: "W / L", render: (row) => `${row.wins} / ${row.losses}` },
+    { label: "Win rate", render: (row) => pct(row.win_rate) },
+    { label: "Invested", render: (row) => money(row.invested) },
+    { label: "Realized", render: (row) => <Pnl value={row.realized_pnl} /> },
+    { label: "ROI", render: (row) => <Pnl value={row.roi} kind="pct" /> },
+    { label: "Avg ROI", render: (row) => <Pnl value={row.avg_roi} kind="pct" /> },
+    { label: "Open", render: (row) => row.open },
+    { label: "Unrealized", render: (row) => <Pnl value={row.open ? row.unrealized_pnl : null} /> },
+  ];
+  return (
+    <Card title="By side" flush>
+      <div className="table-wrap">
+        <table className="data compact">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              {rows.map((row) => (
+                <th key={row.side} className="num">
+                  <SideTag side={row.side} />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length ? (
+              metrics.map((metric) => (
+                <tr key={metric.label}>
+                  <td className="muted">{metric.label}</td>
+                  {rows.map((row) => (
+                    <td key={row.side} className="num">
+                      {metric.render(row)}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            ) : (
+              <EmptyRow colSpan={3} title="No trades" />
             )}
           </tbody>
         </table>
@@ -365,7 +414,7 @@ export function PerformancePage() {
       />
       <KpiStrip>
         <Kpi
-          label="Equity (realized)"
+          label="Realized equity"
           value={money(split.realized)}
           sub={
             <>
@@ -403,9 +452,9 @@ export function PerformancePage() {
       </div>
 
       <div className="grid grid-2 section-gap">
-        <GroupTable title="By side" label="Side" rows={bySide.map((row) => ({ ...row, name: row.side }))} />
+        <SideTable rows={bySide} />
         <Card title="By day" flush>
-          <div className="table-wrap table-scroll short">
+          <ScrollTable short>
             <table className="data">
               <thead>
                 <tr>
@@ -436,7 +485,7 @@ export function PerformancePage() {
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollTable>
         </Card>
       </div>
 

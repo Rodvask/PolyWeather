@@ -11,7 +11,7 @@ import {
   type Step,
 } from "@/components/performance/strategy";
 import { SkillKpi } from "@/components/SkillKpi";
-import { Card, EmptyRow, ErrorPanel, Kpi, KpiStrip, LoadingPage, PageHead, Pill } from "@/components/ui";
+import { Card, EmptyRow, ErrorPanel, Kpi, KpiStrip, LoadingPage, PageHead, Pill, ScrollTable } from "@/components/ui";
 import { dt, money, num, pct } from "@/lib/format";
 import { useMode } from "@/lib/mode";
 import "@/styles/performance.css";
@@ -238,7 +238,7 @@ function Stations({ data, cfg }: { data: StrategyView; cfg: EffectiveConfig }) {
       }
       flush
     >
-      <div className="table-wrap table-scroll short">
+      <ScrollTable short>
         <table className="data compact">
           <thead>
             <tr>
@@ -273,7 +273,7 @@ function Stations({ data, cfg }: { data: StrategyView; cfg: EffectiveConfig }) {
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollTable>
     </Card>
   );
 }
@@ -293,7 +293,6 @@ export function StrategyPage() {
   const pol = cfg.policy;
   const bankroll = data.account?.bankroll ?? cfg.bankroll ?? null;
   const groups = rules(cfg, defaults);
-  const live = mode === "live";
   const example = entryLimit(0.95, cfg);
 
   return (
@@ -314,7 +313,6 @@ export function StrategyPage() {
         }
       />
       <KpiStrip>
-        <Kpi label="Mode" value={live ? "Live" : "Paper"} tone={live ? "down" : ""} sub={live ? "real money" : "simulated fills"} />
         <Kpi label="Bankroll" value={money(bankroll)} sub={data.account ? `since ${dt(data.account.started_at)}` : "no account yet"} />
         <Kpi label="Min probability" value={p(pol.min_prob)} sub="side's model p" />
         <Kpi label="Min edge" value={c(pol.min_edge)} sub="vs 90% lower bound" />
@@ -337,21 +335,25 @@ export function StrategyPage() {
         <DecisionFlow steps={steps(cfg)} />
       </Card>
 
-      <div className="grid grid-2 section-gap rule-grid">
-        <RuleCard
-          title="Entry gates"
-          sub="All must hold for a buy"
-          rules={groups.entry}
-          footer={
-            <>
-              Example: a side whose lower bound is 95% is bought at up to <b>≈ {c(example)}</b> (before tick rounding). A
-              bracket held on one side is never bought on the other.
-            </>
-          }
-        />
-        <RuleCard title="Sizing" sub="The smallest of the Kelly stake, the caps and the cash on hand" rules={groups.sizing} />
-        <RuleCard title="Exits" sub="Checked every cycle for each held contract" rules={groups.exits} />
-        <RuleCard title="Data rules" sub="When an event can be priced at all" rules={groups.data} />
+      <div className="rule-grid section-gap">
+        <div className="rule-column">
+          <RuleCard
+            title="Entry gates"
+            sub="All must hold for a buy"
+            rules={groups.entry}
+            footer={
+              <>
+                Example: a side whose lower bound is 95% is bought at up to <b>≈ {c(example)}</b> (before tick rounding). A
+                bracket held on one side is never bought on the other.
+              </>
+            }
+          />
+          <RuleCard title="Exits" sub="Checked every cycle for each held contract" rules={groups.exits} />
+        </div>
+        <div className="rule-column">
+          <RuleCard title="Sizing" sub="The smallest of the Kelly stake, the caps and the cash on hand" rules={groups.sizing} />
+          <RuleCard title="Data rules" sub="When an event can be priced at all" rules={groups.data} />
+        </div>
       </div>
 
       <div className="grid grid-2 section-gap">

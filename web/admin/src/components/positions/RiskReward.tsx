@@ -47,7 +47,7 @@ export function PositionsKpis({ data, atRisk }: { data: Positions; atRisk: numbe
         sub={`${risk.wins} won · ${risk.losses} lost`}
       />
       <Kpi
-        label="Avg win / avg loss"
+        label="Avg win / loss"
         value={
           <span className="split-value">
             <Pnl value={risk.avg_win} />
@@ -64,7 +64,7 @@ export function PositionsKpis({ data, atRisk }: { data: Positions; atRisk: numbe
         sub={`${signedMoney(risk.gross_win)} / ${signedMoney(-risk.gross_loss)}`}
       />
       <Kpi
-        label="Wins to cover a loss"
+        label="Wins per loss"
         value={isNum(winsPerLoss) ? `${num(winsPerLoss, 1)}×` : "—"}
         tone={isNum(winsPerLoss) && winsPerLoss > 1 ? "warn" : undefined}
         sub={isNum(needed) ? `break-even win rate ${pct(needed, 0)}` : "needs a win and a loss"}

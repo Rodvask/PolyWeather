@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Children, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { EventStatus, OrderStatus, PositionStatus, Side, Tone } from "@/api/types";
 import { isNum, pnlClass, signedMoney, signedPct } from "@/lib/format";
 
@@ -75,14 +75,16 @@ export function Kpi({
   value,
   sub,
   tone,
+  className,
 }: {
   label: string;
   value: ReactNode;
   sub?: ReactNode;
   tone?: string;
+  className?: string;
 }) {
   return (
-    <div className={`kpi ${tone ?? ""}`}>
+    <div className={`kpi ${tone ?? ""} ${className ?? ""}`.trim()}>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">{value}</div>
       <div className="kpi-sub">{sub ?? "\u00a0"}</div>
@@ -90,8 +92,61 @@ export function Kpi({
   );
 }
 
+/** Packs KPI cells into balanced rows: as few rows as fit, with even cell widths per row. */
 export function KpiStrip({ children }: { children: ReactNode }) {
-  return <section className="kpi-strip">{children}</section>;
+  const ref = useRef<HTMLElement>(null);
+  const items = Children.toArray(children);
+  const count = items.length;
+  const [cols, setCols] = useState(count);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !count) return;
+    const update = () => {
+      const width = el.clientWidth;
+      if (!width) return;
+      const maxCols = Math.min(
+        count,
+        width <= 540 ? 2 : width <= 760 ? 3 : Math.max(1, Math.floor(width / 120)),
+      );
+      const rows = Math.ceil(count / maxCols);
+      const minCols = Math.ceil(count / rows);
+      let best = maxCols;
+      let bestRatio = Infinity;
+      for (let candidate = minCols; candidate <= maxCols; candidate++) {
+        let narrowest = Infinity;
+        let widest = 0;
+        for (let row = 0; row < rows; row++) {
+          const rowCount = Math.min(candidate, count - row * candidate);
+          const rowWidth = width / rowCount;
+          narrowest = Math.min(narrowest, rowWidth);
+          widest = Math.max(widest, rowWidth);
+        }
+        const ratio = widest / narrowest;
+        if (ratio < bestRatio - 1e-6) {
+          bestRatio = ratio;
+          best = candidate;
+        }
+      }
+      setCols((current) => (current === best ? current : best));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [count]);
+  const rows: ReactNode[][] = [];
+  for (let index = 0; index < count; index += cols) {
+    rows.push(items.slice(index, index + cols));
+  }
+  return (
+    <section className="kpi-strip" ref={ref}>
+      {rows.map((row, index) => (
+        <div className="kpi-row" key={index}>
+          {row}
+        </div>
+      ))}
+    </section>
+  );
 }
 
 export function PageHead({ title, sub, right }: { title: string; sub?: ReactNode; right?: ReactNode }) {
@@ -181,6 +236,46 @@ export function LoadingPage({ cards = 3 }: { cards?: number }) {
       {Array.from({ length: cards }).map((_, index) => (
         <div className="skeleton" key={index} style={index === cards - 1 ? { minHeight: 260 } : undefined} />
       ))}
+    </div>
+  );
+}
+
+/** Scrollable table region; fades its bottom edge while rows remain below. */
+export function ScrollTable({
+  short = false,
+  tall = false,
+  children,
+}: {
+  short?: boolean;
+  tall?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    setMoreBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 1);
+  }, []);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      observer.disconnect();
+    };
+  }, [measure]);
+  useLayoutEffect(measure);
+  const classes = ["table-wrap", "table-scroll", short ? "short" : "", tall ? "tall" : "", moreBelow ? "has-more" : ""]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div ref={ref} className={classes}>
+      {children}
     </div>
   );
 }

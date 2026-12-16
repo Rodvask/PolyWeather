@@ -11,6 +11,7 @@ import {
   LoadingPage,
   PageHead,
   Pill,
+  ScrollTable,
   eventStatusLabel,
 } from "@/components/ui";
 import { ago, dt, duration, money, num, shortDt, temp } from "@/lib/format";
@@ -67,7 +68,7 @@ export function SystemPage() {
         }
         flush
       >
-        <div className="table-wrap table-scroll short">
+        <ScrollTable short>
           <table className="data">
             <thead>
               <tr>
@@ -120,12 +121,12 @@ export function SystemPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </Card>
 
       <div className="grid grid-2 section-gap">
         <Card title="METAR freshness" sub="Latest observation per station with events" flush>
-          <div className="table-wrap table-scroll short">
+          <ScrollTable short>
             <table className="data">
               <thead>
                 <tr>
@@ -153,14 +154,14 @@ export function SystemPage() {
                   ))
                 ) : (
                   <EmptyRow colSpan={6} title="No stations" copy="No events in engine_event_state." />
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+              )}
+            </tbody>
+          </table>
+        </ScrollTable>
+      </Card>
 
         <Card title="Data health" sub="data_health table" flush>
-          <div className="table-wrap table-scroll short">
+          <ScrollTable short>
             <table className="data">
               <thead>
                 <tr>
@@ -186,14 +187,14 @@ export function SystemPage() {
                   ))
                 ) : (
                   <EmptyRow colSpan={5} title="No rows in data_health" />
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      </div>
+              )}
+            </tbody>
+          </table>
+        </ScrollTable>
+      </Card>
+    </div>
 
-      <Card
+    <Card
         title="Active configuration"
         sub={query.data.config_cycle_id ? `Cycle #${query.data.config_cycle_id} · ${dt(query.data.config_at)} UTC` : undefined}
         className="section-gap"

@@ -26,6 +26,13 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- Dashboard layout polish: KPI strips pack into balanced rows with even cells
+  and no wrapped labels; Today's equity, opportunities and station map move
+  below the ladder on mid-size screens so the ladder keeps its columns; the
+  Strategy rule cards form two balanced columns and drop the redundant mode
+  KPI; Performance shows P&L by side as a YES/NO comparison table; scrollable
+  tables end on whole rows with a bottom fade; and the mobile header and tab
+  bar fit without truncation.
 - Today opens in a focus workspace: a city rail (held, anchored, all) beside
   the selected city's held position and bracket ladder, with equity, top
   edges and the station map in a side column. An engine status banner

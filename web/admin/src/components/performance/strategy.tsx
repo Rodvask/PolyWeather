@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ConfigChange, ConfigHistoryEntry, EngineConfigView, EnginePolicy } from "@/api/types";
-import { Card, EmptyRow, Pill } from "@/components/ui";
+import { Card, EmptyRow, Pill, ScrollTable } from "@/components/ui";
 import { dt } from "@/lib/format";
 
 /** The latest cycle config over the engine defaults: older cycles may lack newer keys. */
@@ -102,7 +102,7 @@ export function ConfigHistory({ history }: { history: ConfigHistoryEntry[] }) {
       sub="Each change of the recorded configuration between consecutive finished cycles, newest first. Times in UTC."
       flush
     >
-      <div className="table-wrap table-scroll short">
+      <ScrollTable short>
         <table className="data compact config-history">
           <thead>
             <tr>
@@ -135,7 +135,7 @@ export function ConfigHistory({ history }: { history: ConfigHistoryEntry[] }) {
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollTable>
     </Card>
   );
 }

@@ -203,9 +203,7 @@ export function AppShell() {
               <span className="live-badge" title="Real-money account data">
                 LIVE
               </span>
-            ) : (
-              <span className="paper-badge">PAPER</span>
-            )}
+            ) : null}
           </div>
           <div className="topbar-actions">
             <UpdatedIndicator />

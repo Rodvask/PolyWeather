@@ -43,7 +43,7 @@
 .status-link { color: var(--text); font-size: 11px; font-weight: 650; white-space: nowrap; }
 .today-status.warning .status-link { color: var(--status-hero-link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--status-hero-link) 45%, transparent); text-underline-offset: 3px; }
 
-.today-workspace { display: grid; grid-template-columns: 204px minmax(0, 1fr) 316px; grid-template-areas: "rail focus side"; align-items: start; gap: var(--sp-3); min-width: 0; }
+.today-workspace { display: grid; grid-template-columns: 216px minmax(0, 1fr) 316px; grid-template-areas: "rail focus side"; align-items: start; gap: var(--sp-3); min-width: 0; }
 .city-rail { grid-area: rail; }
 .focus-col { grid-area: focus; }
 .today-side { grid-area: side; }
@@ -61,27 +61,27 @@
 .rail-search { width: 100%; height: 28px; margin-top: 7px; background: var(--bg); }
 :root[data-theme="light"] .rail-search { background: var(--surface); }
 .rail-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 0 0 auto; gap: 2px; padding: 0 8px 8px; }
-.rail-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 26px; padding: 0 2px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.rail-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 27px; padding: 0 2px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .rail-tabs button:hover { color: var(--text); background: var(--surface-2); }
 .rail-tabs button.active { background: var(--surface-3); color: var(--text); }
-.rail-tab-count { color: var(--muted-2); font-size: 9.5px; font-weight: 500; }
+.rail-tab-count { color: var(--muted-2); font-size: 10px; font-weight: 500; }
 .rail-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 8px; }
 .rail-group { display: block; }
 .rail-group-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 6px 4px; color: var(--muted-2); font-size: 9.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
 .rail-group-head .mono { font-size: 9.5px; font-weight: 500; letter-spacing: 0; }
-.city-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 7px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.city-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .city-row:hover { background: var(--surface-2); }
 .city-row.selected { background: linear-gradient(90deg, var(--accent-soft), transparent); box-shadow: inset 2px 0 0 var(--accent); }
 .city-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--muted-2); }
 .city-main { display: grid; gap: 1px; min-width: 0; }
-.city-name { display: flex; align-items: baseline; gap: 5px; overflow: hidden; color: var(--text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.city-icao { color: var(--muted); font-family: var(--mono); font-size: 9px; font-weight: 500; }
-.city-meta { display: flex; align-items: center; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.city-name { display: flex; align-items: baseline; gap: 5px; overflow: hidden; color: var(--text); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.city-icao { color: var(--muted); font-family: var(--mono); font-size: 9.5px; font-weight: 500; }
+.city-meta { display: flex; align-items: center; overflow: hidden; color: var(--muted); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
 .city-meta .side { margin-right: 4px; font-size: 9px; line-height: 14px; }
 .city-meta .pnl { margin-left: 4px; }
-.city-meta .muted { font-size: 9.5px; }
-.city-right { display: grid; justify-items: end; gap: 1px; color: var(--muted); font-size: 9.5px; line-height: 1.3; white-space: nowrap; }
-.city-right b { color: var(--text); font-size: 10.5px; font-weight: 600; }
+.city-meta .muted { font-size: 10px; }
+.city-right { display: grid; justify-items: end; gap: 1px; color: var(--muted); font-size: 10px; line-height: 1.3; white-space: nowrap; }
+.city-right b { color: var(--text); font-size: 11px; font-weight: 600; }
 .rail-empty { padding: 22px 10px; color: var(--muted-2); font-size: 11px; text-align: center; }
 
 /* Selected city takes the centre column */
@@ -276,6 +276,12 @@ tr.fold-row.open .fold-caret { transform: rotate(90deg); }
 .tc-key.band::before { height: 8px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .tc-readout { margin-left: auto; color: var(--text); }
 
+/* Wide focus card: use the extra room for the bars and position columns. */
+@container (min-width: 760px) {
+  table.ladder th.col-bars { width: 184px; }
+  table.ladder th.col-position { width: 156px; }
+  table.ladder td { height: 30px; }
+}
 /* Medium cards (three across on wide screens): slimmer bars give the bracket label room. */
 @container (max-width: 600px) {
   table.ladder th.col-bars { width: 124px; }
@@ -310,13 +316,14 @@ tr.fold-row.open .fold-caret { transform: rotate(90deg); }
 }
 
 /* ---------- today: focus workspace responsiveness ---------- */
-@media (max-width: 1300px) {
+@media (max-width: 1500px) {
   .today-workspace {
-    grid-template-columns: 204px minmax(0, 1fr);
+    grid-template-columns: 216px minmax(0, 1fr);
     grid-template-areas: "rail focus" "rail side";
   }
-  .today-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-items: start; }
-  .today-side > .card { min-width: 0; }
+  .today-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--sp-3); align-items: stretch; }
+  .today-side > .card { min-width: 0; display: flex; flex-direction: column; }
+  .today-side > .card > .card-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 }
 
 @media (max-width: 960px) {

@@ -30,7 +30,8 @@
 .decision-step b { color: var(--text); font-weight: 600; white-space: nowrap; }
 
 /* ---------- rule cards ---------- */
-.rule-grid { align-items: start; }
+.rule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); align-items: start; }
+.rule-column { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .rule-list { margin: 0; }
 .rule { display: grid; grid-template-columns: minmax(150px, 0.8fr) minmax(0, 2fr); gap: 4px 16px; padding: 9px 0; border-top: 1px solid var(--border); }
 .rule:first-child { border-top: 0; padding-top: 2px; }
@@ -64,5 +65,6 @@ table.config-history td.changes-cell { white-space: normal; }
 @media (max-width: 960px) {
   .decision-flow { grid-template-columns: 1fr; gap: 12px; }
   .decision-step:not(:last-child)::after { display: block; top: auto; right: auto; bottom: -9px; left: 21px; transform: rotate(135deg); }
+  .rule-grid { grid-template-columns: 1fr; }
   .rule { grid-template-columns: 1fr; }
 }

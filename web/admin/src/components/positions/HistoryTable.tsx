@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import type { Position } from "@/api/types";
-import { EmptyRow, Pill, Pnl, SideTag } from "@/components/ui";
+import { EmptyRow, Pill, Pnl, ScrollTable, SideTag } from "@/components/ui";
 import { cents, day, duration, hm, money, pnlClass } from "@/lib/format";
 import { exitRouteOf, groupRuns, OUTCOME_LABEL, outcomeOf, outcomeTone, routeLabel, utcDay } from "./model";
 
@@ -37,7 +37,7 @@ export function HistoryTable({ rows, nowIso }: { rows: Position[]; nowIso: strin
   const today = utcDay(nowIso) ?? "";
   const groups = groupRuns(rows, (row) => utcDay(row.closed_at) ?? "—");
   return (
-    <div className="table-wrap table-scroll">
+    <ScrollTable>
       <table className="data stack history-table">
         <thead>
           <tr>
@@ -103,6 +103,6 @@ export function HistoryTable({ rows, nowIso }: { rows: Position[]; nowIso: strin
           </tbody>
         )}
       </table>
-    </div>
+    </ScrollTable>
   );
 }

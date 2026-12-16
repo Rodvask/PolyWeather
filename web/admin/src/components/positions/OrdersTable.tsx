@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Order } from "@/api/types";
-import { ActionTag, EmptyRow, OrderStatusPill, SideTag } from "@/components/ui";
+import { ActionTag, EmptyRow, OrderStatusPill, ScrollTable, SideTag } from "@/components/ui";
 import { cents, day, dt, hm, isNum, money, prob, shares, signedMoney } from "@/lib/format";
 import { cashFlowOf, groupRuns, parseReason, routeLabel, utcDay } from "./model";
 
@@ -184,7 +184,7 @@ export function OrdersTable({
   const groups = groupRuns(orders, (order) => utcDay(order.created_at) ?? "—");
   const toggle = (id: number) => setExpanded((current) => (current === id ? null : id));
   return (
-    <div className="table-wrap table-scroll tall">
+    <ScrollTable tall>
       <table className="data stack orders-table">
         <thead>
           <tr>
@@ -270,6 +270,6 @@ export function OrdersTable({
           </tbody>
         )}
       </table>
-    </div>
+    </ScrollTable>
   );
 }
