@@ -8,7 +8,7 @@
  */
 :root {
   /* type */
-  --font: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font: "IBM Plex Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --fs-2xs: 10.5px;
   --fs-xs: 11px;
@@ -84,32 +84,32 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  /* Warm paper background, cream surfaces, ink text, deep blue accent. */
-  --bg: #f6f3ec;
-  --bg-elevated: #fffdf8;
-  --surface: #fffdf8;
-  --surface-2: #f0ede4;
-  --surface-3: #e6e0d1;
-  --border: #e2dcd0;
-  --border-strong: #cfc8b8;
-  --text: #101c30;
-  --muted: #4f5b6d;
-  --muted-2: #5d6a7c;
+  /* Cool mist background, white surfaces, slate text, cobalt accent. */
+  --bg: #f3f5f9;
+  --bg-elevated: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f6f8fb;
+  --surface-3: #e9eef5;
+  --border: #dce3ec;
+  --border-strong: #c3cedb;
+  --text: #0f172a;
+  --muted: #4a5668;
+  --muted-2: #647083;
   --accent: #1f55ee;
-  /* P&L and status hues darkened for >= 4.5:1 on warm paper and soft fills. */
-  --up: #0b6e3e;
-  --down: #b42536;
-  --warn: #8a5200;
-  --info: #1a56c4;
+  /* P&L and status hues darkened for >= 4.5:1 on white and soft fills. */
+  --up: #0b7048;
+  --down: #b4233b;
+  --warn: #8a5a00;
+  --info: #1d5bd7;
   --live: #c41d30;
   --live-solid: #c41d30;
   --on-accent: #ffffff;
   --focus: #1f55ee;
-  --code-text: #1e2a3b;
-  --overlay: rgba(11, 18, 32, 0.35);
-  --shine: rgba(11, 18, 32, 0.045);
-  --shadow-1: 0 1px 2px rgba(19, 32, 57, 0.06);
-  --shadow-pop: 0 10px 28px rgba(19, 32, 57, 0.14);
+  --code-text: #243044;
+  --overlay: rgba(10, 18, 32, 0.35);
+  --shine: rgba(15, 23, 42, 0.04);
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-pop: 0 12px 30px rgba(15, 23, 42, 0.14);
   --font-display: var(--font);
   --status-hero-bg: linear-gradient(115deg, color-mix(in srgb, var(--warn) 13%, var(--surface)), color-mix(in srgb, var(--warn) 4%, var(--surface)));
   --status-hero-border: color-mix(in srgb, var(--warn) 34%, transparent);
@@ -145,7 +145,6 @@ body {
   background: var(--bg);
   color: var(--text);
   font: var(--fs-base) / var(--lh) var(--font);
-  font-feature-settings: "cv11" 1;
   -webkit-font-smoothing: antialiased;
 }
 a { color: inherit; text-decoration: none; }
@@ -161,7 +160,7 @@ h1, h2 { margin: 0; }
 tr[tabindex]:focus-visible { outline-offset: -2px; }
 
 /* ---------- utilities ---------- */
-.num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "cv11" 1; white-space: nowrap; }
+.num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; white-space: nowrap; }
 .mono { font-family: var(--mono); font-size: 0.92em; font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .strong { font-weight: 600; }
@@ -169,7 +168,7 @@ tr[tabindex]:focus-visible { outline-offset: -2px; }
 .warning-text { color: var(--warn); }
 .critical-text { color: var(--down); }
 .section-gap { margin-top: var(--sp-3); }
-.pnl { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "cv11" 1; white-space: nowrap; }
+.pnl { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; white-space: nowrap; }
 .pnl.up { color: var(--up); }
 .pnl.down { color: var(--down); }
 .pnl.flat { color: var(--muted); }
@@ -273,7 +272,7 @@ tr[tabindex]:focus-visible { outline-offset: -2px; }
   color: var(--muted);
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1, "cv11" 1;
+  font-feature-settings: "tnum" 1;
   white-space: nowrap;
 }
 .updated-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--up); }
@@ -371,7 +370,7 @@ select.input { padding-right: 6px; }
   line-height: 1.2;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1, "cv11" 1;
+  font-feature-settings: "tnum" 1;
   overflow-wrap: anywhere;
 }
 .kpi-value .pnl { white-space: nowrap; }
@@ -434,7 +433,7 @@ select.input { padding-right: 6px; }
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 table { width: 100%; border-collapse: collapse; }
-table.data { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "cv11" 1; }
+table.data { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 /* Header and body cells share padding and alignment so columns line up; the
  * outer columns match the card padding so a table aligns with its card title. */
 table.data th,

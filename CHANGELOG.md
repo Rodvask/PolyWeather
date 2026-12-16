@@ -26,6 +26,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- Dashboard typography uses self-hosted IBM Plex Sans with tabular numerals,
+  and the light theme moves to a cool slate palette with white surfaces and a
+  cobalt accent instead of warm cream tones.
 - Today redesigned as a trading desk: an overview band combines equity and
   its curve, today's P&L, exposure, positions, cash, realised P&L and the
   engine status, adapting to the light and dark themes. Below it a horizontal
