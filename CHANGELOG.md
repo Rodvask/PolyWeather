@@ -26,6 +26,13 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- Dashboard restyle for a calmer, more consistent look: neutral graphite and
+  paper palettes with one blue accent, flat cards with hairline borders and a
+  shared 12 px radius (no gradients), numbers in IBM Plex Sans tabular figures
+  instead of monospace, softer borderless pills and chips, roomier tables,
+  KPI strips and page headings, and quieter Today details (unanchored map and
+  city dots are grey, model/market disagreement is marked on the market value
+  only). The *By city* performance table scrolls inside its card.
 - Dashboard typography uses self-hosted IBM Plex Sans with tabular numerals
   and sentence-case labels: Today's micro-labels, conditions and ladder
   headers are larger and no longer all caps, the login eyebrow and footer are

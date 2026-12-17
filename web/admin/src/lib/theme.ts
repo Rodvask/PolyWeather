@@ -4,7 +4,7 @@ export type Theme = "light" | "dark";
 
 // index.html applies the same key before first paint; keep both in sync.
 const STORAGE_KEY = "polyweather:theme";
-const THEME_COLOR: Record<Theme, string> = { dark: "#0a0d12", light: "#f3f5f9" };
+const THEME_COLOR: Record<Theme, string> = { dark: "#0b0d10", light: "#f5f6f8" };
 const lightQuery = window.matchMedia("(prefers-color-scheme: light)");
 const listeners = new Set<() => void>();
 

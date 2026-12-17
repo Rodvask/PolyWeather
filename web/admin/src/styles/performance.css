@@ -17,11 +17,9 @@
 
 /* ---------- decision flow ---------- */
 .decision-flow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 2px 0 0; padding: 0; list-style: none; counter-reset: step; }
-.decision-step { position: relative; display: flex; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-top: 2px solid var(--accent); border-radius: var(--radius); background: var(--surface-2); }
-.decision-step.warn { border-top-color: var(--warn); }
-.decision-step.up { border-top-color: var(--up); }
+.decision-step { position: relative; display: flex; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 /* Arrow into the next step. */
-.decision-step:not(:last-child)::after { content: ""; position: absolute; top: 50%; right: -9px; z-index: 1; width: 8px; height: 8px; border-top: 1.5px solid var(--muted-2); border-right: 1.5px solid var(--muted-2); transform: translateY(-50%) rotate(45deg); }
+.decision-step:not(:last-child)::after { content: ""; position: absolute; top: 50%; right: -9px; z-index: 1; width: 8px; height: 8px; border-top: 1.5px solid var(--border-strong); border-right: 1.5px solid var(--border-strong); transform: translateY(-50%) rotate(45deg); }
 .decision-index { display: grid; place-items: center; flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; }
 .decision-step.warn .decision-index { background: var(--warn-soft); color: var(--warn); }
 .decision-step.up .decision-index { background: var(--up-soft); color: var(--up); }

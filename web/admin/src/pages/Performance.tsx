@@ -275,7 +275,7 @@ function JournalSections({ mode }: { mode: Mode }) {
 function GroupTable({ title, rows, label }: { title: string; rows: (GroupStats & { name: string })[]; label: string }) {
   return (
     <Card title={title} flush>
-      <div className="table-wrap">
+      <div className={`table-wrap${rows.length > 16 ? " table-scroll" : ""}`}>
         <table className="data compact">
           <thead>
             <tr>
