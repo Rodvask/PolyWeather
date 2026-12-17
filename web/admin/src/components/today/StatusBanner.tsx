@@ -33,7 +33,7 @@ function statusFor(summary: Summary): StatusModel {
       copy: cycle.errors.length
         ? cycle.errors.slice(0, 3).join(" · ")
         : "The last cycle stopped before finishing. Check System for details.",
-      link: { to: "/system", label: "Open System →" },
+      link: { to: "/system", label: "Open System" },
     };
   }
   if (cycle.errors.length) {
@@ -42,7 +42,7 @@ function statusFor(summary: Summary): StatusModel {
       label: "Cycle errors",
       heading: "The last cycle reported an issue.",
       copy: cycle.errors.slice(0, 3).join(" · "),
-      link: { to: "/system", label: "Open System →" },
+      link: { to: "/system", label: "Open System" },
     };
   }
   const skill = cycle.skill;
@@ -58,7 +58,7 @@ function statusFor(summary: Summary): StatusModel {
       label: "Entries paused",
       heading: behind ? "The model is behind the market." : "The model has not proven itself yet.",
       copy: `${losses} Open positions are still managed; no new entries until the edge returns.`,
-      link: { to: "/strategy", label: "Why paused? →" },
+      link: { to: "/strategy", label: "Why paused?" },
     };
   }
   if ((cycle.age_s ?? 0) > STALE_CYCLE_S) {
@@ -67,7 +67,7 @@ function statusFor(summary: Summary): StatusModel {
       label: "Stale data",
       heading: "The engine has not reported recently.",
       copy: `The last cycle ran ${ago(cycle.age_s)}. Data may be out of date until it refreshes.`,
-      link: { to: "/system", label: "Open System →" },
+      link: { to: "/system", label: "Open System" },
     };
   }
   if (skill && skill.min_n === 0) {

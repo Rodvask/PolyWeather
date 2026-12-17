@@ -26,17 +26,21 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
-- Dashboard typography uses self-hosted IBM Plex Sans with tabular numerals,
-  and the light theme moves to a cool slate palette with white surfaces and a
-  cobalt accent instead of warm cream tones.
+- Dashboard typography uses self-hosted IBM Plex Sans with tabular numerals
+  and sentence-case labels: Today's micro-labels, conditions and ladder
+  headers are larger and no longer all caps, the login eyebrow and footer are
+  cleaned up, mobile tab labels are easier to read, and the desktop topbar no
+  longer repeats the page heading. The light theme moves to a cool slate
+  palette with white surfaces and a cobalt accent instead of warm cream tones.
 - Today redesigned as a trading desk: an overview band combines equity and
   its curve, today's P&L, exposure, positions, cash, realised P&L and the
   engine status, adapting to the light and dark themes. Below it a horizontal
-  city selector keeps the search tidy and the two-column workspace gives the
-  event sheet and the larger station map room side by side. The event sheet
-  promotes the temperature path to an open chart and reorganises the
-  conditions, held position and bracket ladder; top edges are now a compact
-  ranked list.
+  city selector keeps the search tidy, fades when more cities are off-screen
+  and scrolls the selected city into view, while the two-column workspace
+  gives the event sheet and the larger station map room side by side. The
+  event sheet promotes the temperature path to an open chart and reorganises
+  the conditions, held position and bracket ladder; top edges are now a
+  compact ranked list.
 - Dashboard layout polish: KPI strips pack into balanced rows with even cells
   and no wrapped labels; Today's equity, opportunities and station map move
   below the ladder on mid-size screens so the ladder keeps its columns; the

@@ -580,14 +580,14 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
   background: radial-gradient(700px 480px at 20% 10%, rgba(46, 107, 255, 0.16), transparent 65%), var(--bg-elevated);
 }
 .login-brand .brand { padding: 0; }
-.eyebrow { margin: 0 0 10px; color: var(--accent); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+.eyebrow { margin: 0 0 12px; color: var(--accent); font-size: 12px; font-weight: 600; }
 .login-copy { max-width: 560px; }
 .login-copy h1 { font-size: clamp(32px, 4.5vw, 56px); line-height: 1; letter-spacing: -0.04em; }
 .login-copy p { max-width: 470px; color: var(--muted); font-size: var(--fs-md); }
 .login-points { display: grid; gap: var(--sp-2); margin-top: 22px; }
 .login-point { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 12.5px; }
 .login-point .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.login-footer { color: var(--muted-2); font-size: var(--fs-xs); }
+.login-footer { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted-2); font-size: var(--fs-xs); }
 .login-panel { display: grid; place-items: center; padding: var(--sp-8); background: var(--bg); }
 .login-card { width: 100%; max-width: 380px; }
 .login-card h2 { font-size: var(--fs-2xl); letter-spacing: -0.02em; }
@@ -605,6 +605,12 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
 /* ---------- responsive ---------- */
 @media (max-width: 1280px) {
   .grid-2-1 { grid-template-columns: 1fr; }
+}
+
+/* Desktop: the page heading already names the view; keep the topbar for global controls. */
+@media (min-width: 761px) {
+  .topbar { justify-content: flex-end; }
+  .topbar-title { display: none; }
 }
 
 /* Tablet: the sidebar folds to an icon rail. */
@@ -650,13 +656,15 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
     min-width: 0;
     flex-direction: column;
     justify-content: center;
-    gap: 2px;
+    gap: 3px;
     height: var(--tabbar-h);
     padding: 0 1px;
     border-radius: 0;
-    font-size: 9.5px;
-    letter-spacing: -0.02em;
+    font-size: 10.5px;
+    letter-spacing: -0.01em;
   }
+  .nav-link svg { width: 18px; height: 18px; }
+  .nav-link.active .nav-label { font-weight: 600; }
   .nav-link .nav-label { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-link:hover { background: transparent; }
   .nav-link.active { background: transparent; box-shadow: inset 0 2px 0 var(--accent); }
@@ -684,7 +692,7 @@ table.data tr.total-row td { border-top: 1px solid var(--border-strong); backgro
 }
 
 @media (max-width: 380px) {
-  .nav-link { font-size: 9px; }
+  .nav-link { font-size: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

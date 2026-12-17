@@ -97,7 +97,8 @@
 .pos-facts dt { color: var(--muted-2); font-size: var(--fs-2xs); font-weight: 600; }
 .pos-facts dd { margin: 1px 0 0; font-weight: 600; }
 .pos-foot { display: flex; justify-content: space-between; gap: var(--sp-2); margin: 0 calc(-1 * var(--card-x)); padding: 6px var(--card-x); border-top: 1px solid var(--border); background: var(--surface-2); color: var(--muted-2); font-size: var(--fs-xs); border-radius: 0 0 var(--radius) var(--radius); }
-.pos-foot-link { color: var(--accent); font-weight: 600; }
+.pos-foot-link { color: var(--accent); font-weight: 600; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+.pos-foot-link:hover { text-decoration-color: currentColor; }
 
 /* ---------- day separators (history + orders) ---------- */
 table.data tr.day-row td { padding: 0; border-bottom: 1px solid var(--border); background: var(--bg-elevated); }

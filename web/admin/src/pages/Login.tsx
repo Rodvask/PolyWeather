@@ -106,7 +106,8 @@ export function LoginPage() {
           </div>
         </div>
         <div className="login-footer">
-          PolyWeather v{meta.data?.version ?? "—"} · read-only dashboard
+          <span>PolyWeather v{meta.data?.version ?? "—"}</span>
+          <span>Read-only dashboard</span>
         </div>
       </section>
       <section className="login-panel">

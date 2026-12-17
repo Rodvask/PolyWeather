@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { EngineEvent, TodayEventExtra } from "@/api/types";
 import { SideTag, eventStatusLabel } from "@/components/ui";
 import { localClock } from "@/components/today/Clock";
@@ -49,6 +50,8 @@ export function CityRail({
   onSelect: (event: EngineEvent) => void;
 }) {
   const now = useNow(30_000);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [moreRight, setMoreRight] = useState(false);
   const needle = search.trim().toLowerCase();
   const endedFor = (event: EngineEvent) => eventEnded(event, extras?.[event.event_id], now);
   const counts: Record<RailTab, number> = {
@@ -93,6 +96,34 @@ export function CityRail({
     }
   }
 
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const update = () => setMoreRight(list.scrollLeft + list.clientWidth < list.scrollWidth - 2);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(list);
+    list.addEventListener("scroll", update, { passive: true });
+    document.fonts.ready.then(update).catch(() => {});
+    return () => {
+      observer.disconnect();
+      list.removeEventListener("scroll", update);
+    };
+  }, [search, tab, events, selectedEventId]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !selectedEventId) return;
+    const row = list.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(selectedEventId)}"]`);
+    if (!row) return;
+    const rowRect = row.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    const left = rowRect.left - listRect.left + list.scrollLeft;
+    const right = left + rowRect.width;
+    if (left < list.scrollLeft) list.scrollLeft = Math.max(0, left - 8);
+    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth + 8;
+  }, [selectedEventId, tab, search]);
+
   return (
     <aside className="card city-rail" aria-label="Cities">
       <div className="rail-head">
@@ -120,7 +151,7 @@ export function CityRail({
           </button>
         ))}
       </div>
-      <div className="rail-list" role="tabpanel">
+      <div className={`rail-list${moreRight ? " has-more-right" : ""}`} role="tabpanel" ref={listRef}>
         {sections.length ? (
           sections.map((section) => (
             <section key={section.key} className="rail-group">
@@ -143,6 +174,7 @@ export function CityRail({
                     type="button"
                     className={`city-row${selected ? " selected" : ""}`}
                     aria-current={selected ? "true" : undefined}
+                    data-event-id={event.event_id}
                     onClick={() => onSelect(event)}
                     title={`${event.city} (${event.icao}) · ${event.anchored ? "anchored" : eventStatusLabel(event.status)}`}
                   >

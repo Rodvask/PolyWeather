@@ -186,7 +186,7 @@ export function OpenPositionCard({
       </dl>
       <footer className="pos-foot">
         <span>{position.mark_at ? `Marked ${ago(markAge)}` : "Unmarked: no bid yet"}</span>
-        <span className="pos-foot-link">Today →</span>
+        <span className="pos-foot-link">Open in Today</span>
       </footer>
     </Link>
   );

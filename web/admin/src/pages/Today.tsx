@@ -133,9 +133,8 @@ function TodayHero({
         <div className="hero-title">
           <div className="hero-eyebrow">
             <span className="hero-mode-dot" aria-hidden="true" />
-            {summary.mode === "live" ? "Live account" : "Paper account"}
-            <i aria-hidden="true" />
-            {day(summary.now.slice(0, 10))}
+            <span>{summary.mode === "live" ? "Live account" : "Paper account"}</span>
+            <span className="hero-date">{day(summary.now.slice(0, 10))}</span>
           </div>
           <h1>Today</h1>
         </div>
@@ -162,8 +161,9 @@ function TodayHero({
               ) : (
                 <>
                   <Pnl value={kpis.total_pnl} />
-                  <span className="dim">·</span>
-                  <Pnl value={kpis.total_return} kind="pct" />
+                  <span className="hero-return">
+                    (<Pnl value={kpis.total_return} kind="pct" />)
+                  </span>
                 </>
               )}
             </span>
@@ -443,9 +443,6 @@ function EventCard({
           </div>
           <div className="event-subline">
             <span className="event-date">{day(event.target_date)}</span>
-            <span className="event-sep" aria-hidden="true">
-              ·
-            </span>
             <CardClock
               timeZone={extra?.timezone}
               closesAt={extra?.closes_at}
