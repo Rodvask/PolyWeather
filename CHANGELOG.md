@@ -26,13 +26,17 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
-- Dashboard restyle for a calmer, more consistent look: neutral graphite and
-  paper palettes with one blue accent, flat cards with hairline borders and a
-  shared 12 px radius (no gradients), numbers in IBM Plex Sans tabular figures
-  instead of monospace, softer borderless pills and chips, roomier tables,
-  KPI strips and page headings, and quieter Today details (unanchored map and
-  city dots are grey, model/market disagreement is marked on the market value
-  only). The *By city* performance table scrolls inside its card.
+- Dashboard redesign on the brand palette: an Ink navigation rail, Ink and
+  Paper themes with Poly Blue accents, and Archivo (self-hosted, OFL) set
+  semi-expanded for headings and large figures, with IBM Plex Sans tabular
+  figures for text and tables instead of monospace. Today opens with the
+  equity curve drawn as a barograph trace on chart paper, and each bracket
+  ladder now reads as a thermometer: hottest bracket on top, a mercury column
+  filled from the bulb up to the bracket holding the day's high. Cards are
+  flat with hairline borders, pills and chips are borderless, unanchored map
+  and city dots are grey, the running max is drawn in the mercury colour, the
+  sign-in page uses the Ink chart-paper panel, and the *By city* performance
+  table scrolls inside its card.
 - Dashboard typography uses self-hosted IBM Plex Sans with tabular numerals
   and sentence-case labels: Today's micro-labels, conditions and ladder
   headers are larger and no longer all caps, the login eyebrow and footer are

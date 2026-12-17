@@ -79,9 +79,12 @@ The wordmark is set in **Inter Display Bold**, 36 px on the 64 px logo grid,
 with the font's own kerning. "Poly" is drawn in Ink or Paper and "Weather" in
 Poly Blue or Sky. The glyphs are converted to outlines, so the logo looks the
 same everywhere. Inter is © Rasmus Andersson and licensed under the SIL Open
-Font License 1.1. The dashboard self-hosts Inter for text and tabular numbers
-and JetBrains Mono for codes and timestamps (both OFL, licenses next to the
-files in `web/admin/src/assets/fonts/`).
+Font License 1.1. The dashboard self-hosts Archivo, set semi-expanded, for
+headings and large figures, IBM Plex Sans with tabular figures for text and
+tables, and JetBrains Mono only for code and JSON (all OFL, licenses next to
+the files in `web/admin/src/assets/fonts/`). Amber to Heat is the mercury of
+the dashboard's bracket thermometer and running-max line; it is never a P&L
+colour.
 
 ## Clear space and minimum size
 

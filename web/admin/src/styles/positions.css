@@ -9,7 +9,7 @@
 .rr-banner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center; gap: var(--sp-3) var(--sp-6); margin-bottom: var(--sp-3); padding: 16px var(--card-x); border-left: 3px solid var(--warn); }
 .rr-banner.short { border-left-color: var(--down); }
 .rr-copy { display: grid; gap: 4px; min-width: 0; }
-.rr-copy strong { font-size: var(--fs-md); font-weight: 650; }
+.rr-copy strong { font-family: var(--font-display); font-size: 17px; font-stretch: var(--display-stretch); font-weight: 620; }
 .rr-copy span { color: var(--muted); font-size: var(--fs-sm); }
 .rr-copy b { color: var(--text); font-weight: 650; }
 .rr-copy b.up-text { color: var(--up); }
@@ -52,12 +52,12 @@
 .pos-card.at-risk { border-color: var(--down-line); }
 .pos-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
 .pos-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px var(--sp-2); min-width: 0; }
-.pos-city { font-size: var(--fs-md); font-weight: 650; }
+.pos-city { font-family: var(--font-display); font-size: 16px; font-stretch: 108%; font-weight: 620; }
 .pos-date { color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
 .pos-bracket { font-size: var(--fs-sm); font-weight: 600; }
 .pos-main { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
 .pos-pnl { display: grid; grid-template-columns: auto auto; align-items: baseline; justify-content: start; gap: 0 var(--sp-2); }
-.pos-pnl-value { font-size: 24px; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
+.pos-pnl-value { font-family: var(--font-display); font-size: 27px; font-stretch: var(--display-stretch); font-weight: 620; line-height: 1.15; letter-spacing: -0.02em; }
 .pos-pnl-pct { font-size: var(--fs-md); font-weight: 600; }
 .pos-label { grid-column: 1 / -1; color: var(--muted-2); font-size: var(--fs-xs); }
 .pos-station { display: grid; justify-items: end; gap: 1px; color: var(--muted); font-size: var(--fs-xs); text-align: right; }

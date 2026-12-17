@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/api/client";
@@ -74,9 +74,16 @@ function HeroStat({
   );
 }
 
-function EquitySparkline({ curve, bankroll }: { curve: Summary["curve"]; bankroll: number | null }) {
-  const values = useMemo(() => curve.flatMap((point) => (point.equity === null ? [] : [point.equity])), [curve]);
-  if (!values.length) return <div className="hero-spark-empty">No cycles yet</div>;
+const DAY_TICK = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+
+/** The equity curve drawn like a barograph trace on chart paper. */
+function Barograph({ curve, bankroll }: { curve: Summary["curve"]; bankroll: number | null }) {
+  const points = useMemo(
+    () => curve.flatMap((point) => (point.equity === null ? [] : [{ at: point.at, equity: point.equity }])),
+    [curve],
+  );
+  if (!points.length) return <div className="barograph-empty">The trace starts with the first engine cycle.</div>;
+  const values = points.map((point) => point.equity);
   const reference = bankroll === null ? values : [...values, bankroll];
   let low = Math.min(...reference);
   let high = Math.max(...reference);
@@ -84,36 +91,55 @@ function EquitySparkline({ curve, bankroll }: { curve: Summary["curve"]; bankrol
     low -= 1;
     high += 1;
   }
-  const pad = (high - low) * 0.1;
-  low -= pad;
-  high += pad;
-  const width = 220;
-  const height = 56;
-  const x = (index: number) => (values.length === 1 ? width / 2 : (index / (values.length - 1)) * width);
-  const y = (value: number) => height - ((value - low) / (high - low)) * height;
-  const line = values.map((value, index) => `${index ? "L" : "M"}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join(" ");
-  const area = values.length > 1 ? `${line} L${width} ${height} L0 ${height} Z` : "";
-  const last = values.length - 1;
+  const span = high - low;
+  low -= span * 0.12;
+  high += span * 0.12;
+  const width = 1000;
+  const height = 100;
+  const xs = (index: number) => (points.length === 1 ? 50 : (index / (points.length - 1)) * 100);
+  const ys = (value: number) => (1 - (value - low) / (high - low)) * 100;
+  const line = points
+    .map((point, index) => `${index ? "L" : "M"}${((xs(index) * width) / 100).toFixed(1)} ${ys(point.equity).toFixed(2)}`)
+    .join(" ");
+  const area = points.length > 1 ? `${line} L${width} ${height} L0 ${height} Z` : "";
+  const last = points.length - 1;
+  const ticks: { label: string; x: number }[] = [];
+  let previous = "";
+  points.forEach((point, index) => {
+    const label = DAY_TICK.format(new Date(point.at));
+    if (label !== previous) ticks.push({ label, x: xs(index) });
+    previous = label;
+  });
+  const shown = ticks.length > 8 ? ticks.filter((_, index) => index % Math.ceil(ticks.length / 8) === 0) : ticks;
   return (
-    <svg
-      className="equity-spark"
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={`Equity curve ending at ${money(values[last])}`}
-    >
-      <defs>
-        <linearGradient id="equity-spark-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.3" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </linearGradient>
-      </defs>
+    <div className="barograph" role="img" aria-label={`Equity trace ending at ${money(values[last])}`}>
+      <svg className="barograph-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="barograph-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {bankroll !== null ? (
+          <line className="barograph-ref" x1="0" x2={width} y1={ys(bankroll)} y2={ys(bankroll)} vectorEffect="non-scaling-stroke" />
+        ) : null}
+        {area ? <path className="barograph-area" d={area} /> : null}
+        {points.length > 1 ? <path className="barograph-line" d={line} vectorEffect="non-scaling-stroke" /> : null}
+      </svg>
       {bankroll !== null ? (
-        <line className="spark-ref" x1="0" x2={width} y1={y(bankroll)} y2={y(bankroll)} vectorEffect="non-scaling-stroke" />
+        <span className="barograph-ref-label" style={{ top: `${ys(bankroll)}%` }}>
+          Bankroll {money(bankroll)}
+        </span>
       ) : null}
-      {area ? <path className="spark-area" d={area} /> : null}
-      {values.length > 1 ? <path className="spark-line" d={line} vectorEffect="non-scaling-stroke" /> : null}
-      <circle className="spark-dot" cx={x(last)} cy={y(values[last])} r="2.5" />
-    </svg>
+      <span className="barograph-dot" style={{ left: `${xs(last)}%`, top: `${ys(values[last])}%` }} />
+      <div className="barograph-ticks" aria-hidden="true">
+        {shown.map((tick) => (
+          <span key={tick.label} style={{ left: `${tick.x}%` }}>
+            {tick.label}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -150,26 +176,26 @@ function TodayHero({
           />
         </div>
       </header>
-      <div className="hero-body">
-        <div className="hero-equity">
-          <div className="hero-equity-copy">
-            <span className="hero-metric-label">Equity</span>
-            <strong>{money(kpis.equity)}</strong>
-            <span className="hero-equity-delta">
-              {kpis.total_pnl === null ? (
-                <span className="muted">no account recorded</span>
-              ) : (
-                <>
-                  <Pnl value={kpis.total_pnl} />
-                  <span className="hero-return">
-                    (<Pnl value={kpis.total_return} kind="pct" />)
-                  </span>
-                </>
-              )}
-            </span>
-          </div>
-          <EquitySparkline curve={summary.curve} bankroll={kpis.bankroll} />
+      <div className="hero-chart">
+        <div className="hero-equity-copy">
+          <span className="hero-metric-label">Equity</span>
+          <strong>{money(kpis.equity)}</strong>
+          <span className="hero-equity-delta">
+            {kpis.total_pnl === null ? (
+              <span className="muted">No account recorded yet</span>
+            ) : (
+              <>
+                <Pnl value={kpis.total_pnl} />
+                <span className="hero-return">
+                  <Pnl value={kpis.total_return} kind="pct" /> since start
+                </span>
+              </>
+            )}
+          </span>
         </div>
+        <Barograph curve={summary.curve} bankroll={kpis.bankroll} />
+      </div>
+      <div className="hero-body">
         <div className="hero-stats">
           <HeroStat
             label="P&L today"
@@ -222,9 +248,21 @@ function Quote({ bid, ask }: { bid: number | null; ask: number | null }) {
   );
 }
 
+type Mercury = { level: "empty" | "filled" | "top"; t: number; bulb: boolean };
+
+/** Thermometer cell: the column fills up to the bracket holding the day's high. */
+function MercuryCell({ mercury }: { mercury: Mercury }) {
+  return (
+    <td className={`mercury-cell ${mercury.level}${mercury.bulb ? " bulb" : ""}`} aria-hidden="true">
+      <span className="tube" style={{ "--t": mercury.t } as CSSProperties} />
+      {mercury.bulb ? <span className="tube-bulb" /> : null}
+    </td>
+  );
+}
+
 const barWidth = (value: number | null) => `${Math.min(100, Math.max(0, (value ?? 0) * 100))}%`;
 
-function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold: number }) {
+function BracketRow({ bracket, gapThreshold, mercury }: { bracket: Bracket; gapThreshold: number; mercury: Mercury }) {
   const classes = [
     bracket.dead || bracket.resolved_yes === false ? "dead" : "",
     bracket.contains_max ? "hit" : "",
@@ -237,6 +275,7 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
   const disagrees = bracketDisagrees(bracket, gapThreshold);
   return (
     <tr className={classes}>
+      <MercuryCell mercury={mercury} />
       <td className="ladder-label" title={bracket.label}>
         {resolved ? (
           <span className={`resolved ${bracket.resolved_yes ? "yes" : "no"}`} title="Resolved outcome">
@@ -294,11 +333,22 @@ function BracketRow({ bracket, gapThreshold }: { bracket: Bracket; gapThreshold:
 }
 
 /** One muted row standing in for a run of out-of-play brackets; click to show them. */
-function FoldRow({ brackets, open, onToggle }: { brackets: Bracket[]; open: boolean; onToggle: () => void }) {
+function FoldRow({
+  brackets,
+  open,
+  onToggle,
+  mercury,
+}: {
+  brackets: Bracket[];
+  open: boolean;
+  onToggle: () => void;
+  mercury: Mercury;
+}) {
   const first = shortBracketLabel(brackets[0].label);
   const last = shortBracketLabel(brackets[brackets.length - 1].label);
   return (
     <tr className={`fold-row${open ? " open" : ""}`}>
+      <MercuryCell mercury={mercury} />
       <td colSpan={6}>
         <button
           type="button"
@@ -326,6 +376,41 @@ function FoldRow({ brackets, open, onToggle }: { brackets: Bracket[]; open: bool
 function LadderTable({ brackets, gapThreshold }: { brackets: Bracket[]; gapThreshold: number }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const segments = useMemo(() => foldLadder(brackets), [brackets]);
+  // Brackets arrive coldest first; the thermometer reads hottest at the top.
+  const index = useMemo(() => new Map(brackets.map((bracket, position) => [bracket.market_id, position])), [brackets]);
+  const level = useMemo(() => {
+    let top = -1;
+    brackets.forEach((bracket, position) => {
+      if (bracket.contains_max || bracket.dead) top = Math.max(top, position);
+      if (bracket.contains_max) top = position;
+    });
+    return top;
+  }, [brackets]);
+  const mercuryOf = (from: number, to: number): Omit<Mercury, "bulb"> => {
+    if (level < 0 || from > level) return { level: "empty", t: 0 };
+    return { level: to >= level ? "top" : "filled", t: level > 0 ? Math.min(to, level) / level : 1 };
+  };
+  type Row =
+    | { kind: "row"; bracket: Bracket; from: number; to: number }
+    | { kind: "fold"; key: string; brackets: Bracket[]; from: number; to: number };
+  const rows: Row[] = [];
+  for (const segment of [...segments].reverse()) {
+    if (segment.kind === "row") {
+      const position = index.get(segment.bracket.market_id) ?? 0;
+      rows.push({ kind: "row", bracket: segment.bracket, from: position, to: position });
+      continue;
+    }
+    const positions = segment.brackets.map((bracket) => index.get(bracket.market_id) ?? 0);
+    const from = Math.min(...positions);
+    const to = Math.max(...positions);
+    if (open.has(segment.key)) {
+      for (const bracket of [...segment.brackets].reverse()) {
+        const position = index.get(bracket.market_id) ?? 0;
+        rows.push({ kind: "row", bracket, from: position, to: position });
+      }
+    }
+    rows.push({ kind: "fold", key: segment.key, brackets: segment.brackets, from, to });
+  }
   const toggle = (key: string) =>
     setOpen((current) => {
       const next = new Set(current);
@@ -337,6 +422,7 @@ function LadderTable({ brackets, gapThreshold }: { brackets: Bracket[]; gapThres
       <table className="ladder">
         <thead>
           <tr>
+            <th className="col-mercury" aria-label="Thermometer" />
             <th className="col-label">Bracket</th>
             <th
               className="num col-bars"
@@ -360,22 +446,21 @@ function LadderTable({ brackets, gapThreshold }: { brackets: Bracket[]; gapThres
           </tr>
         </thead>
         <tbody>
-          {segments.map((segment) => {
-            if (segment.kind === "row") {
+          {rows.map((row, index) => {
+            const mercury = { ...mercuryOf(row.from, row.to), bulb: index === rows.length - 1 };
+            if (row.kind === "row") {
               return (
-                <BracketRow key={segment.bracket.market_id} bracket={segment.bracket} gapThreshold={gapThreshold} />
+                <BracketRow key={row.bracket.market_id} bracket={row.bracket} gapThreshold={gapThreshold} mercury={mercury} />
               );
             }
-            const isOpen = open.has(segment.key);
             return (
-              <Fragment key={segment.key}>
-                <FoldRow brackets={segment.brackets} open={isOpen} onToggle={() => toggle(segment.key)} />
-                {isOpen
-                  ? segment.brackets.map((bracket) => (
-                      <BracketRow key={bracket.market_id} bracket={bracket} gapThreshold={gapThreshold} />
-                    ))
-                  : null}
-              </Fragment>
+              <FoldRow
+                key={row.key}
+                brackets={row.brackets}
+                open={open.has(row.key)}
+                onToggle={() => toggle(row.key)}
+                mercury={mercury}
+              />
             );
           })}
         </tbody>
