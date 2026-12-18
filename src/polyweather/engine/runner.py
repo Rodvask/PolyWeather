@@ -99,6 +99,18 @@ def _local_day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
     return start.astimezone(UTC), (start + timedelta(days=1)).astimezone(UTC)
 
 
+def _sell_proceeds(
+    filled_shares: float,
+    avg_price: float,
+    fee: float,
+    held_shares: float,
+) -> tuple[float, float]:
+    """Clamp a sell to locally held shares and allocate its fee pro rata."""
+    sold = min(filled_shares, held_shares)
+    fee_used = fee * sold / filled_shares if filled_shares > _EPS else 0.0
+    return sold, sold * avg_price - fee_used
+
+
 class Engine:
     def __init__(
         self,
@@ -213,12 +225,12 @@ class Engine:
         start, end = _local_day_bounds(ladder.target_date, station.timezone)
         rows = self.store.observations(station.icao, start, min(end, now))
         trace = build_traces(rows, station.timezone, ladder.unit).get(ladder.target_date)
-        if trace is None:
+        if trace is None or trace.last_obs_at is None:
             view.status = "no_obs"
             return view
         view.max_so_far = max(trace.values)
         view.latest = trace.values[-1]
-        view.last_obs_at = start + timedelta(minutes=trace.minutes[-1])
+        view.last_obs_at = trace.last_obs_at
         if finished:
             minute = 24 * 60
             if not trace.complete:
@@ -623,9 +635,17 @@ class Engine:
             )
             cash_delta = -(notional + result.fee)
         else:
-            sold = min(result.filled_shares, row.shares)
+            assert result.avg_price is not None
+            if result.filled_shares > row.shares + 0.01:
+                LOG.warning(
+                    "clamping SELL fill: filled %.4f shares but position holds %.4f",
+                    result.filled_shares,
+                    row.shares,
+                )
+            sold, proceeds = _sell_proceeds(
+                result.filled_shares, result.avg_price, result.fee, row.shares
+            )
             basis = row.cost * sold / row.shares if row.shares > _EPS else 0.0
-            proceeds = notional - result.fee
             remaining = row.shares - sold
             closed = remaining < 0.01
             row = replace(

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "tsc --noEmit --pretty false"
+    "check": "tsc --noEmit --pretty false",
+    "test": "node --test src/lib/safeNext.test.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",

@@ -7,6 +7,7 @@ anything less refuses to start.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
@@ -99,9 +100,25 @@ def _float(env: Mapping[str, str], key: str, default: float) -> float:
     if raw is None or raw == "":
         return default
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError as exc:
         raise ConfigError(f"{key} must be a number, got {raw!r}") from exc
+    if not math.isfinite(value):
+        raise ConfigError(f"{key} must be a finite number, got {raw!r}")
+    return value
+
+
+def _int(env: Mapping[str, str], key: str, default: int) -> int:
+    raw = env.get(key)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{key} must be an integer, got {raw!r}") from exc
+    if not math.isfinite(value) or not value.is_integer():
+        raise ConfigError(f"{key} must be an integer, got {raw!r}")
+    return int(value)
 
 
 def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
@@ -122,8 +139,8 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
             stake=_float(env, "ENGINE_CONSENSUS_STAKE", 0.05),
         )
         brake = ConsensusBrake(
-            max_losses=int(_float(env, "ENGINE_CONSENSUS_BRAKE_LOSSES", 3)),
-            recent=int(_float(env, "ENGINE_CONSENSUS_BRAKE_RECENT", 10)),
+            max_losses=_int(env, "ENGINE_CONSENSUS_BRAKE_LOSSES", 3),
+            recent=_int(env, "ENGINE_CONSENSUS_BRAKE_RECENT", 10),
             drawdown=_float(env, "ENGINE_CONSENSUS_BRAKE_DRAWDOWN", 0.15),
         )
     except ValueError as exc:
@@ -158,14 +175,14 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         consensus_reset_at=reset_at,
         interval_s=_float(env, "ENGINE_INTERVAL_S", 60.0),
         stations=stations,
-        window_days=int(_float(env, "ENGINE_WINDOW_DAYS", 30)),
-        min_analogs=int(_float(env, "ENGINE_MIN_ANALOGS", 60)),
+        window_days=_int(env, "ENGINE_WINDOW_DAYS", 30),
+        min_analogs=_int(env, "ENGINE_MIN_ANALOGS", 60),
         max_open_tail=_float(env, "ENGINE_MAX_OPEN_TAIL", 0.10),
         max_obs_age_min=_float(env, "ENGINE_MAX_OBS_AGE_MIN", 90.0),
         report_guard_min=_float(env, "ENGINE_REPORT_GUARD_MIN", 5.0),
-        min_drop=int(_float(env, "ENGINE_MIN_DROP", 1)),
-        skill_min_n=int(_float(env, "ENGINE_SKILL_MIN_N", 200)),
-        skill_days=int(_float(env, "ENGINE_SKILL_DAYS", 14)),
+        min_drop=_int(env, "ENGINE_MIN_DROP", 1),
+        skill_min_n=_int(env, "ENGINE_SKILL_MIN_N", 200),
+        skill_days=_int(env, "ENGINE_SKILL_DAYS", 14),
         daily_loss_limit=_float(env, "ENGINE_DAILY_LOSS_LIMIT", 0.15),
         rebuy_cooldown_min=_float(env, "ENGINE_REBUY_COOLDOWN_MIN", 30.0),
         halt_file=Path(env.get("ENGINE_HALT_FILE", DEFAULT_HALT_FILE)),
@@ -182,4 +199,6 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
             )
         if not config.private_key:
             raise ConfigError("live mode requires POLYMARKET_PRIVATE_KEY")
+        if not config.wallet:
+            raise ConfigError("live mode requires POLYMARKET_WALLET_ADDRESS")
     return config

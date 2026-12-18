@@ -97,6 +97,30 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Dashboard login and client navigation now reject encoded, control-character,
+  backslash and protocol-relative `next` paths the same way as the server. The
+  pre-paint theme bootstrap moved to an external script so the Content Security
+  Policy no longer needs `'unsafe-inline'` for scripts.
+- Engine config rejects non-finite floats and fractional or non-finite
+  integer settings instead of accepting `nan`/`inf` or truncating decimals.
+- Observation freshness and the next-report guard now use the report's
+  actual UTC timestamp instead of reconstructing it from local clock minutes,
+  fixing DST transition days.
+- Database migrations take a session advisory lock so concurrent app
+  or migration starts cannot apply the same migration twice.
+- A partial exit no longer reopens the opposite side of the same market:
+  positions still held during the exiting cycle keep blocking the other side.
+- SELL accounting clamps proceeds and allocates fees to the locally held
+  shares, so a fill larger than the tracked position cannot book cash or
+  realised P&L on shares the position never held.
+- Admin API database failures and `/readyz` now return a generic unavailable
+  response instead of exposing raw Postgres error text; the detail is logged
+  server-side.
+- Live mode now requires `POLYMARKET_WALLET_ADDRESS` as documented, refusing
+  to start with only the private key.
+- Docker Compose now starts the `backup` service by default, so a fresh
+  Docker stack records `data_health.db_backup` and can become healthy; the
+  in-container backup waits for app migrations before catching up.
 - Consensus no longer buys a second bracket of an event after its first
   position closes: a filled consensus entry blocks the event for the rest of
   the day, as the rule and backtest already assumed.

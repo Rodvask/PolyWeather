@@ -170,3 +170,18 @@ def test_decide_event_picks_best_roi_and_never_buys_the_opposite_side() -> None:
     held = {"y1": Holding("y1", YES, "m1", shares=5.0, cost=3.5)}
     actions = decide_event(contracts, books, held, POLICY, RICH, blocked_tokens=frozenset({"n2"}))
     assert [(a.action, a.contract.token_id) for a in actions] == [(BUY, "y1")]
+
+
+def test_exiting_position_still_blocks_the_opposite_side() -> None:
+    held = {"y1": Holding("y1", YES, "m1", shares=10.0, cost=9.0)}
+    contracts = [
+        _contract("y1", YES, p=0.999, p_lcb=0.99, market="m1"),
+        _contract("n1", NO, p=0.99, p_lcb=0.98, market="m1"),
+    ]
+    books = {
+        # Partial take-profit on 5 of the 10 held YES shares.
+        "y1": _book("y1", bids=((0.995, 5.0),), asks=((0.996, 100.0),)),
+        "n1": _book("n1", asks=((0.60, 100.0),)),
+    }
+    actions = decide_event(contracts, books, held, POLICY, RICH)
+    assert [(a.action, a.contract.token_id) for a in actions] == [(SELL, "y1")]

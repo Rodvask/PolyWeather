@@ -19,7 +19,14 @@ FAILING_STUB = '#!/bin/sh\necho "$(basename "$0") $*" >> "$STUB_LOG"\nexit 1\n'
 RECORD_STUB = '#!/bin/sh\necho "$(basename "$0") $*" >> "$STUB_LOG"\n'
 
 
-def _run_backup(tmp_path: Path, keep: int = 7, pg_dump: str = PG_DUMP_STUB):
+def _run_backup(
+    tmp_path: Path,
+    keep: int = 7,
+    pg_dump: str = PG_DUMP_STUB,
+    *,
+    args: tuple[str, ...] = ("--once",),
+    extra_env: dict[str, str] | None = None,
+):
     tools = tmp_path / "bin"
     tools.mkdir()
     for name, body in {
@@ -35,9 +42,10 @@ def _run_backup(tmp_path: Path, keep: int = 7, pg_dump: str = PG_DUMP_STUB):
         "STUB_LOG": str(log),
         "BACKUP_DIR": str(tmp_path / "backups"),
         "BACKUP_KEEP": str(keep),
+        **(extra_env or {}),
     }
     result = subprocess.run(
-        ["sh", str(SCRIPT), "--once"],
+        ["sh", str(SCRIPT), *args],
         env=env,
         capture_output=True,
         text=True,
@@ -70,3 +78,21 @@ def test_backup_dumps_database_and_keeps_newest_dumps(tmp_path):
     assert "polyweather-20260103T000000Z.dump" in dumps
     assert not list(backups.glob("artifacts-*"))
     assert any("'ok'" in call for call in calls)
+
+
+def test_loop_waits_for_migrations_before_catching_up(tmp_path: Path) -> None:
+    result, _ = _run_backup(
+        tmp_path,
+        args=(),
+        extra_env={"BACKUP_SCHEMA_WAIT_ATTEMPTS": "1"},
+    )
+    assert result.returncode != 0
+    assert "waiting for migrations" in result.stderr
+    assert not list((tmp_path / "backups").glob("*.dump"))
+
+
+def test_default_compose_stack_runs_the_backup_loop() -> None:
+    compose = (ROOT / "docker" / "compose.yaml").read_text(encoding="utf-8")
+    backup = compose.split("\n  backup:\n", 1)[1].split("\n  web:\n", 1)[0]
+    assert "profiles:" not in backup
+    assert "restart: unless-stopped" in backup

@@ -13,7 +13,12 @@ from polyweather.data.metar import MetarReport
 from polyweather.domain.models import QuoteTickRecord, TradeTickRecord
 from polyweather.storage import payload_hash
 from polyweather.storage import postgres as postgres_module
-from polyweather.storage.postgres import PostgresStore, apply_migrations, table_row_counts
+from polyweather.storage.postgres import (
+    MIGRATION_LOCK_KEY,
+    PostgresStore,
+    apply_migrations,
+    table_row_counts,
+)
 
 TEST_DSN = os.getenv("TEST_DATABASE_URL")
 
@@ -134,6 +139,96 @@ def test_metar_revision_is_append_only() -> None:
             ).fetchone() == ("ok",)
         finally:
             store.conn.rollback()
+
+
+class _MigrationCursor:
+    def __init__(self, row: tuple[object, ...] | None = None) -> None:
+        self._row = row
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._row
+
+
+class _MigrationTransaction:
+    def __enter__(self) -> _MigrationTransaction:
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+
+class _MigrationConnection:
+    def __init__(self, *, fail_sql: str | None = None) -> None:
+        self.fail_sql = fail_sql
+        self.applied: set[object] = set()
+        self.statements: list[tuple[str, object]] = []
+        self.rollbacks = 0
+        self.unlocks = 0
+
+    def execute(self, query: str, params: object = None) -> _MigrationCursor:
+        text = " ".join(query.split())
+        self.statements.append((text, params))
+        if "pg_advisory_lock" in text:
+            return _MigrationCursor()
+        if "pg_advisory_unlock" in text:
+            self.unlocks += 1
+            return _MigrationCursor((True,))
+        if "SELECT 1 FROM schema_migrations" in text:
+            return _MigrationCursor((1,) if params[0] in self.applied else None)
+        if "INSERT INTO schema_migrations" in text:
+            self.applied.add(params[0])
+            return _MigrationCursor()
+        if self.fail_sql is not None and text == self.fail_sql:
+            raise RuntimeError("migration failed")
+        return _MigrationCursor()
+
+    def transaction(self) -> _MigrationTransaction:
+        return _MigrationTransaction()
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+def test_apply_migrations_serialises_with_advisory_lock(tmp_path, monkeypatch) -> None:
+    (tmp_path / "0001_probe.sql").write_text(
+        "CREATE TABLE migration_probe (id INTEGER);",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("polyweather.storage.postgres.MIGRATIONS_DIR", tmp_path)
+    conn = _MigrationConnection()
+
+    apply_migrations(conn)
+
+    assert conn.applied == {"0001_probe.sql"}
+    assert conn.unlocks == 1
+    statements = [statement for statement, _ in conn.statements]
+    lock_at = statements.index("SELECT pg_advisory_lock(%s)")
+    check_at = next(
+        index for index, statement in enumerate(statements)
+        if statement == "SELECT 1 FROM schema_migrations WHERE version = %s"
+    )
+    unlock_at = statements.index("SELECT pg_advisory_unlock(%s)")
+    assert lock_at < check_at < unlock_at
+    assert conn.statements[lock_at][1] == (MIGRATION_LOCK_KEY,)
+
+
+def test_apply_migrations_releases_lock_after_failure(tmp_path, monkeypatch) -> None:
+    (tmp_path / "0001_broken.sql").write_text(
+        "ALTER TABLE missing_table ADD COLUMN x INTEGER;",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("polyweather.storage.postgres.MIGRATIONS_DIR", tmp_path)
+    conn = _MigrationConnection(fail_sql="ALTER TABLE missing_table ADD COLUMN x INTEGER;")
+
+    with pytest.raises(RuntimeError, match="migration failed"):
+        apply_migrations(conn)
+
+    assert conn.unlocks == 1
+    assert conn.rollbacks >= 1
+    assert conn.applied == set()
 
 
 @pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
