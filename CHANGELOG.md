@@ -97,6 +97,8 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- A partial exit no longer reopens the opposite side of the same market:
+  positions still held during the exiting cycle keep blocking the other side.
 - SELL accounting clamps proceeds and allocates fees to the locally held
   shares, so a fill larger than the tracked position cannot book cash or
   realised P&L on shares the position never held.

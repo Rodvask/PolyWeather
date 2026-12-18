@@ -279,7 +279,7 @@ def decide_event(
 
     ``blocked_tokens`` are tokens the caller will not buy this cycle (for
     example a cooldown after a recent sell). A bracket held on one side is
-    never bought on the other side.
+    never bought on the other side, even when that position is exiting now.
     """
     contracts = list(contracts)
     actions: list[Action] = []
@@ -295,7 +295,7 @@ def decide_event(
     held_markets = {
         holding.market_id: holding.side
         for holding in holdings.values()
-        if holding.shares > _EPS and holding.token_id not in exiting
+        if holding.shares > _EPS
     }
     best: Action | None = None
     for contract in contracts:
