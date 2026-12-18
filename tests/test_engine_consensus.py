@@ -76,6 +76,19 @@ def test_sizes_from_the_ask_so_a_small_account_clears_the_minimum() -> None:
     assert action.expected.avg_price == pytest.approx(0.85)
 
 
+def test_uses_the_event_cap_to_clear_the_minimum_on_a_small_stake() -> None:
+    # 5% of 46.78 USD is 2.34: less than the 5-share minimum at 0.90, but the
+    # 10% event cap (4.68 USD) can pay for it.
+    books = {"n": _book("n", asks=((0.90, 100.0),))}
+    budget = Budget(equity=46.78, cash=46.78, total_exposure=0.0, event_exposure=0.0)
+    action = plan_consensus_entry(
+        [(_contract("n", 0.97), 0.91)], books, POLICY, budget, ConsensusRule()
+    )
+    assert action is not None and action.action == BUY
+    assert action.shares == pytest.approx(5.0)
+    assert action.expected.notional + action.expected.fee <= 4.678 + 1e-9
+
+
 @pytest.mark.parametrize(
     ("p", "market_p", "ask", "budget"),
     [

@@ -108,19 +108,34 @@ def plan_consensus_entry(
         book = books.get(contract.token_id)
         if book is None or book.best_ask is None or book.best_ask > rule.max_price + _EPS:
             continue
-        usd = min(
-            rule.stake * budget.equity,
+        cap_usd = min(
             policy.max_event_fraction * budget.equity - budget.event_exposure,
             policy.max_total_fraction * budget.equity - budget.total_exposure,
             budget.cash,
         )
+        usd = min(rule.stake * budget.equity, cap_usd)
         if usd <= 0.0:
             continue
         # Size at the ask levels actually consumed, not at the max_price cap:
         # a cheaper contract can clear the exchange minimum with the same USD.
         shares = _affordable_shares(book.asks, usd, rule.max_price, policy.fee_rate)
         if shares < book.min_order_size:
-            continue
+            # A small account can still buy the exchange minimum when the
+            # event cap has room above the nominal stake.
+            if cap_usd <= usd + _EPS:
+                continue
+            needed = walk(
+                book.asks,
+                book.min_order_size,
+                lambda price: price <= rule.max_price + _EPS,
+                policy.fee_rate,
+            )
+            if (
+                needed.shares < book.min_order_size
+                or needed.notional + needed.fee > cap_usd + _EPS
+            ):
+                continue
+            shares = needed.shares
         fill = walk(
             book.asks, shares, lambda price: price <= rule.max_price + _EPS, policy.fee_rate
         )

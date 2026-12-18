@@ -50,8 +50,6 @@ from polyweather.storage.postgres import PostgresStore
 LOG = logging.getLogger("polyweather.engine")
 CATALOG_REFRESH = timedelta(minutes=10)
 HISTORY_YEARS = 3
-# A finished day is priced only once a report from its last half hour arrived.
-FINAL_REPORT_MINUTE = 23 * 60 + 30
 _EPS = 1e-9
 # Quantiles of the final daily high published with the event state.
 OUTLOOK_QUANTILES = (0.1, 0.5, 0.9)
@@ -223,7 +221,7 @@ class Engine:
         view.last_obs_at = start + timedelta(minutes=trace.minutes[-1])
         if finished:
             minute = 24 * 60
-            if trace.minutes[-1] < FINAL_REPORT_MINUTE:
+            if not trace.complete:
                 view.status = "stale_obs"
                 return view
             view.high_turned = True
@@ -413,6 +411,11 @@ class Engine:
             mode, now - timedelta(minutes=self.config.rebuy_cooldown_min)
         )
         last_buys = self.store.last_buys(mode)
+        consensus_entered = (
+            self.store.consensus_bought_events(mode)
+            if self.config.strategy == "consensus"
+            else frozenset()
+        )
         for view in views:
             if not view.priced:
                 continue
@@ -467,7 +470,7 @@ class Engine:
                 replace(budget, allow_entries=budget.allow_entries and not consensus),
                 blocked_tokens=blocked,
             )
-            if consensus and not actions:
+            if consensus and not actions and view.ladder.event_id not in consensus_entered:
                 entry = plan_consensus_entry(
                     (
                         (contract, self._market_p(view, contract, books))

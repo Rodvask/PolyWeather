@@ -132,6 +132,32 @@ def test_predictions_keep_the_asks(conn: psycopg.Connection[Any]) -> None:
 
 
 @needs_db
+def test_consensus_bought_events_lists_only_filled_consensus_buys(
+    conn: psycopg.Connection[Any],
+) -> None:
+    conn.execute("DELETE FROM engine_orders WHERE mode = 'paper'")
+    for event_id, reason, filled in [
+        ("e-filled", "consensus: p=0.97 market=0.91 avg=0.90", 5),
+        ("e-unfilled", "consensus: p=0.97 market=0.91 avg=0.90", 0),
+        ("e-edge", "p=0.9 p_lcb=0.88", 5),
+        ("e-sell", "take_profit: bid=0.99", 5),
+    ]:
+        conn.execute(
+            """
+            INSERT INTO engine_orders (mode, created_at, event_id, event_slug, station_id,
+                city, target_date, market_id, bracket_label, token_id, side, action, reason,
+                prob, prob_lcb, limit_price, requested_shares, filled_shares, status)
+            VALUES ('paper', %s, %s, 's', 'st', 'c', '2031-03-10', 'm', 'l', %s, 'NO',
+                    %s, %s, 0.97, 0.95, 0.9, 5, %s, 'filled')
+            """,
+            (NOW, event_id, event_id, "BUY" if reason.startswith("consensus:") else "SELL",
+             reason, filled),
+        )
+    store = EngineStore(conn)
+    assert store.consensus_bought_events("paper") == {"e-filled"}
+
+
+@needs_db
 def test_consensus_results_lists_finished_consensus_positions(
     conn: psycopg.Connection[Any],
 ) -> None:

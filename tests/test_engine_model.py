@@ -150,6 +150,11 @@ def test_trace_requires_late_reports_to_count_as_complete() -> None:
         day=date(2026, 1, 1), minutes=tuple(range(0, 20 * 60, 30)), values=tuple([1] * 40)
     )
     assert not early.complete
+    # Hourly stations close with 23:00 local, not 23:30: 24 reports are complete.
+    hourly = DayTrace(
+        day=date(2026, 1, 1), minutes=tuple(h * 60 for h in range(24)), values=tuple([1] * 24)
+    )
+    assert hourly.complete
 
 
 @pytest.mark.parametrize(

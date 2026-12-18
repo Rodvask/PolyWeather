@@ -193,6 +193,18 @@ class EngineStore:
         ).fetchall()
         return [float(row[0]) for row in rows]
 
+    def consensus_bought_events(self, mode: str) -> frozenset[str]:
+        """Events with at least one filled consensus BUY in this mode."""
+        rows = self.conn.execute(
+            """
+            SELECT DISTINCT event_id FROM engine_orders
+            WHERE mode = %s AND action = 'BUY' AND filled_shares > 0
+              AND reason LIKE 'consensus:%%'
+            """,
+            (mode,),
+        ).fetchall()
+        return frozenset(row[0] for row in rows)
+
     def recent_sells(self, mode: str, since: datetime) -> frozenset[str]:
         rows = self.conn.execute(
             "SELECT DISTINCT token_id FROM engine_orders WHERE mode = %s AND action = 'SELL' "
