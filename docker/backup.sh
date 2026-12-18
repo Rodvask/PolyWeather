@@ -16,6 +16,7 @@ set -eu
 BACKUP_DIR=${BACKUP_DIR:-/backups}
 BACKUP_KEEP=${BACKUP_KEEP:-7}
 BACKUP_HOUR_UTC=${BACKUP_HOUR_UTC:-3}
+BACKUP_SCHEMA_WAIT_ATTEMPTS=${BACKUP_SCHEMA_WAIT_ATTEMPTS:-60}
 VERIFY_DB=polyweather_restore_check
 
 case $BACKUP_KEEP in '' | *[!0-9]* | 0)
@@ -32,6 +33,11 @@ if [ "$BACKUP_HOUR_UTC" -gt 23 ]; then
     echo "backup: BACKUP_HOUR_UTC must be 0-23" >&2
     exit 2
 fi
+case $BACKUP_SCHEMA_WAIT_ATTEMPTS in '' | *[!0-9]* | 0)
+    echo "backup: BACKUP_SCHEMA_WAIT_ATTEMPTS must be a positive integer" >&2
+    exit 2
+    ;;
+esac
 
 umask 077
 mkdir -p "$BACKUP_DIR"
@@ -108,6 +114,22 @@ case "${1:-}" in
     "") ;;
     *) echo "usage: backup.sh [--once|--verify]" >&2; exit 2 ;;
 esac
+
+# Compose starts the app's migrations and this loop together on a fresh
+# database. Wait for migrations so the catch-up dump has the schema and can
+# record data_health; if migrations are delayed, exit so Compose restarts us.
+wait_for_schema() {
+    attempts=0
+    until psql -X -q -At -c "SELECT to_regclass('public.data_health') IS NOT NULL" 2>/dev/null | grep -qx t; do
+        attempts=$((attempts + 1))
+        if [ "$attempts" -ge "$BACKUP_SCHEMA_WAIT_ATTEMPTS" ]; then
+            echo "backup: waiting for migrations; data_health table is missing" >&2
+            return 1
+        fi
+        sleep 2
+    done
+}
+wait_for_schema || exit 1
 
 # A daily run missed while the container was down is caught up at start.
 if [ -z "$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'polyweather-*.dump' -mmin -1440)" ]; then

@@ -20,6 +20,12 @@ The `app` container runs migrations at startup, then supervises these processes:
 | 06:15, 18:15 | `backfill_iem.py --recent-days 3` |
 | 00/06/12/18 :20–:30 | `prune_wss_book_updates.py`, `prune_quote_ticks.py`, `prune_trade_ticks.py` |
 
+Compose also starts the `backup` service by default: it catches up at start
+after migrations and writes a daily `pg_dump -Fc` to `BACKUP_HOST_DIR`
+(default `/var/backups/polyweather`), recording `data_health.db_backup` for
+the app healthcheck. Keep the host directory writable by the service uid (root
+by default; set `BACKUP_UID`/`BACKUP_GID` for a custom directory).
+
 `ENGINE_*` and `POLYMARKET_*` reach the container from `.env` through `env_file`. The halt file `.runtime/HALT` lives on the `polyweather_runtime` volume:
 
 ```bash
@@ -49,7 +55,7 @@ on another Docker network, an untracked `docker/compose.local.yaml` overlay;
 - `polyweather-health.timer` (every 5 min)
 - `polyweather-backfill.timer` (06:15 and 18:15 UTC, IEM METAR)
 - `polyweather-prune.timer` (every 6 h)
-- `polyweather-backup.timer` (daily `docker/backup.sh`)
+- `polyweather-backup.timer` (daily `docker/backup.sh --once` into `~/.local/share/polyweather/backups`)
 
 When any service fails, `OnFailure` calls `polyweather-alert@.service` to post to `ALERT_WEBHOOK_URL`.
 
@@ -72,4 +78,4 @@ L2 snapshots, the IEM backfill and the pruners only raise warnings.
 
 ## Backups
 
-`docker/backup.sh` writes a daily `pg_dump -Fc` of the database, where all state lives, to `BACKUP_HOST_DIR` (default `/var/backups/polyweather`; the systemd timer uses `~/.local/share/polyweather/backups`) and keeps `BACKUP_KEEP` (default 7) dumps. It records `data_health.db_backup`. To restore the newest dump into a scratch database as a check, run `docker compose ... run --rm backup --verify`.
+`docker/backup.sh` writes a daily `pg_dump -Fc` of the database, where all state lives, to `BACKUP_HOST_DIR` (default `/var/backups/polyweather`; the systemd timer uses `~/.local/share/polyweather/backups`) and keeps `BACKUP_KEEP` (default 7) dumps. It records `data_health.db_backup`. The Docker Compose `backup` service runs the daily loop and catches up at startup if the newest dump is over a day old; the systemd timer runs the same service once with `--once` instead. Run only one runtime at a time. To restore the newest dump into a scratch database as a check, run `docker compose ... run --rm backup --verify`.

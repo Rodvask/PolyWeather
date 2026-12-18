@@ -97,6 +97,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Docker Compose now starts the `backup` service by default, so a fresh
+  Docker stack records `data_health.db_backup` and can become healthy; the
+  in-container backup waits for app migrations before catching up.
 - Consensus no longer buys a second bracket of an event after its first
   position closes: a filled consensus entry blocks the event for the rest of
   the day, as the rule and backtest already assumed.

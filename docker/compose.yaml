@@ -63,19 +63,18 @@ services:
       retries: 3
       start_period: 5m
 
-  # Daily pg_dump; see docker/backup.sh. The host bind
-  # mount survives `down -v`, unlike the Compose named volumes. The default
-  # producer is the systemd timer (deploy/systemd/polyweather-backup.timer),
-  # which uses `run --rm backup --once`; the in-container loop starts only
-  # with `--profile loop-backup`, on hosts without user systemd. Never run both.
+  # Daily pg_dump; see docker/backup.sh. The host bind mount survives
+  # `down -v`, unlike the Compose named volumes. Docker Compose starts this
+  # loop by default; the systemd runtime instead runs the same service once via
+  # polyweather-backup.timer. Never run both runtimes at once.
   backup:
-    profiles: ["loop-backup"]
     image: postgres:16-alpine
     container_name: polyweather-backup
     entrypoint: ["sh", "/backup.sh"]
-    # Defaults to the app uid; the systemd producer passes the invoking
-    # user's uid instead.
-    user: "${BACKUP_UID:-10001}:${BACKUP_GID:-10001}"
+    # The Docker runtime needs root to write the Docker-created host bind
+    # directory. The systemd timer passes the invoking user's uid/gid instead.
+    # cap_drop/no-new-privileges leave the container with no Linux capabilities.
+    user: "${BACKUP_UID:-0}:${BACKUP_GID:-0}"
     environment:
       PGHOST: db
       PGPORT: "5432"
