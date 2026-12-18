@@ -97,6 +97,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- SELL accounting clamps proceeds and allocates fees to the locally held
+  shares, so a fill larger than the tracked position cannot book cash or
+  realised P&L on shares the position never held.
 - Admin API database failures and `/readyz` now return a generic unavailable
   response instead of exposing raw Postgres error text; the detail is logged
   server-side.
