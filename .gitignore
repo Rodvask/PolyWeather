@@ -25,6 +25,8 @@ WATCHDOG.yml
 *.pem
 *.key
 id_rsa*
+# Local agent harness state.
+.pi/
 # Host-specific deployment: extra Caddy sites and Compose overlay.
 docker/sites/*.caddy
 docker/compose.local.yaml
