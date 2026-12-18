@@ -8,6 +8,13 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- Consensus entries now require the model's conservative 90% lower bound
+  (`p_lcb`) to reach `ENGINE_CONSENSUS_MIN_MODEL` (default `0.95`), not
+  just its raw point estimate, and the default
+  `ENGINE_CONSENSUS_MIN_MARKET` rises from `0.90` to `0.93`. Resolved
+  predictions showed the empirical model was badly overconfident above
+  `0.95` while the market tracked outcomes; entry selection also ranks on
+  `p_lcb` and logs it in the order reason.
 - Consensus defaults now require a market probability of `0.90` (was
   `0.85`), stake `0.03` of equity per entry (was `0.05`), and cap total
   open consensus exposure at `0.30` of equity through

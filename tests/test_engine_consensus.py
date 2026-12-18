@@ -41,8 +41,8 @@ def _book(token: str, *, bids=(), asks=()) -> Book:
     )
 
 
-def _contract(token: str, p: float, side: str = NO) -> Contract:
-    return Contract("m1", "13°C", side, token, p, p - 0.03)
+def _contract(token: str, p: float, side: str = NO, p_lcb: float | None = None) -> Contract:
+    return Contract("m1", "13°C", side, token, p, p if p_lcb is None else p_lcb)
 
 
 def test_side_probability_reads_the_yes_book_for_either_side() -> None:
@@ -56,7 +56,7 @@ def test_side_probability_reads_the_yes_book_for_either_side() -> None:
 def test_buys_the_favourite_when_model_and_market_agree() -> None:
     books = {"n": _book("n", asks=((0.90, 3.0), (0.93, 100.0), (0.97, 100.0)))}
     budget = Budget(equity=200.0, cash=200.0, total_exposure=0.0, event_exposure=0.0)
-    action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, budget, RULE)
+    action = plan_consensus_entry([(_contract("n", 0.97), 0.94)], books, POLICY, budget, RULE)
     assert action is not None and action.action == BUY
     # $6 stake (3% of equity); the 0.97 level is above max_price and untouched.
     assert action.expected.notional + action.expected.fee <= 6.0 + 1e-9
@@ -70,7 +70,7 @@ def test_sizes_from_the_ask_so_a_small_account_clears_the_minimum() -> None:
     books = {"n": _book("n", asks=((0.85, 100.0),))}
     budget = Budget(equity=46.78, cash=46.78, total_exposure=0.0, event_exposure=0.0)
     rule = ConsensusRule(stake=0.10)
-    action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, budget, rule)
+    action = plan_consensus_entry([(_contract("n", 0.97), 0.94)], books, POLICY, budget, rule)
     assert action is not None and action.action == BUY
     assert action.shares >= 5.0
     assert action.expected.notional + action.expected.fee <= 4.678 + 1e-9
@@ -83,7 +83,7 @@ def test_uses_the_event_cap_to_clear_the_minimum_on_a_small_stake() -> None:
     books = {"n": _book("n", asks=((0.90, 100.0),))}
     budget = Budget(equity=46.78, cash=46.78, total_exposure=0.0, event_exposure=0.0)
     action = plan_consensus_entry(
-        [(_contract("n", 0.97), 0.91)], books, POLICY, budget, ConsensusRule()
+        [(_contract("n", 0.97), 0.94)], books, POLICY, budget, ConsensusRule()
     )
     assert action is not None and action.action == BUY
     assert action.shares == pytest.approx(5.0)
@@ -93,9 +93,9 @@ def test_uses_the_event_cap_to_clear_the_minimum_on_a_small_stake() -> None:
 def test_caps_total_open_exposure() -> None:
     books = {"n": _book("n", asks=((0.90, 100.0),))}
     at_cap = Budget(equity=100.0, cash=100.0, total_exposure=29.0, event_exposure=0.0)
-    assert plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, at_cap, RULE) is None
+    assert plan_consensus_entry([(_contract("n", 0.97), 0.94)], books, POLICY, at_cap, RULE) is None
     with_room = Budget(equity=100.0, cash=100.0, total_exposure=20.0, event_exposure=0.0)
-    action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, with_room, RULE)
+    action = plan_consensus_entry([(_contract("n", 0.97), 0.94)], books, POLICY, with_room, RULE)
     assert action is not None and action.shares >= 5.0
 
 
@@ -106,15 +106,21 @@ def test_rejects_an_exposure_cap_outside_the_unit_interval() -> None:
         ConsensusRule(max_exposure=1.5)
 
 
+def test_no_entry_when_the_model_lower_bound_is_too_low() -> None:
+    books = {"n": _book("n", asks=((0.92, 100.0),))}
+    contract = _contract("n", 0.99, p_lcb=0.94)
+    assert plan_consensus_entry([(contract, 0.94)], books, POLICY, RICH, RULE) is None
+
+
 @pytest.mark.parametrize(
     ("p", "market_p", "ask", "budget"),
     [
-        (0.93, 0.91, 0.92, RICH),  # the model is not sure enough
+        (0.93, 0.94, 0.92, RICH),  # the model is not sure enough
         (0.97, 0.80, 0.92, RICH),  # the market does not favour it
         (0.97, None, 0.92, RICH),  # no readable market price
         (0.97, 0.96, 0.96, RICH),  # too expensive
-        (0.97, 0.91, 0.92, Budget(100.0, 100.0, 5.0, 5.0)),  # event already entered
-        (0.97, 0.91, 0.92, Budget(100.0, 100.0, 0.0, 0.0, allow_entries=False)),
+        (0.97, 0.94, 0.92, Budget(100.0, 100.0, 5.0, 5.0)),  # event already entered
+        (0.97, 0.94, 0.92, Budget(100.0, 100.0, 0.0, 0.0, allow_entries=False)),
     ],
 )
 def test_no_entry_without_full_agreement(p, market_p, ask, budget) -> None:
@@ -134,7 +140,7 @@ def test_consensus_positions_are_held_until_take_profit() -> None:
 def test_config_selects_consensus_and_disables_fair_value_exits() -> None:
     config = load_config({"ENGINE_STRATEGY": "consensus", "ENGINE_CONSENSUS_STAKE": "0.03"})
     assert config.strategy == "consensus"
-    assert config.consensus.min_market == 0.90
+    assert config.consensus.min_market == 0.93
     assert config.consensus.stake == 0.03
     assert config.consensus.max_exposure == 0.30
     assert config.policy.fair_value_exit is False
@@ -200,7 +206,7 @@ def test_replay_includes_an_ask_at_the_max_price() -> None:
 
 
 def test_report_defaults_follow_the_active_engine_settings() -> None:
-    assert configured_rule({}) == (0.90, 0.95, 0.95)
+    assert configured_rule({}) == (0.93, 0.95, 0.95)
     assert configured_rule(
         {
             "ENGINE_CONSENSUS_MIN_MARKET": "0.90",

@@ -12,10 +12,12 @@ cost of 0.89, about +8.9% per dollar staked; with the model threshold at 0.90
 instead of 0.95 the same rule lost money. That is four days in-sample, so
 consensus runs in paper until its own fills say otherwise.
 
-Dec 14-17 paper fills showed the tail risk of the rule: three of five losses
-entered below a 0.90 market probability, and a 10% stake made one loss erase
-about ten wins. The defaults now require 0.90, stake 3% of equity, and cap
-total open exposure at 30% so a cluster of simultaneous losses is bounded.
+Dec 14-17 paper fills showed that the empirical model is badly overconfident:
+its raw probabilities above 0.95 won only about 80% of the time, while the
+market tracked the outcome. The default entry gate now requires a 0.93 market
+probability and the model's conservative 90% lower bound (p_lcb) at 0.95,
+not its raw point estimate. Stake stays at 3% of equity and total open
+exposure at 30% so a cluster of simultaneous losses is bounded.
 
 One entry per event at a fixed ``stake`` fraction of equity; positions are
 held to resolution (or the take-profit bid), not sold on the model's value.
@@ -45,7 +47,7 @@ from polyweather.engine.skill import MAX_SPREAD, market_probability
 
 @dataclass(frozen=True, slots=True)
 class ConsensusRule:
-    min_market: float = 0.90
+    min_market: float = 0.93
     min_model: float = 0.95
     max_price: float = 0.95
     stake: float = 0.03
@@ -109,7 +111,12 @@ def plan_consensus_entry(
         return None
     best: Action | None = None
     for contract, market_p in contracts:
-        if market_p is None or market_p < rule.min_market or contract.p < rule.min_model:
+        if (
+            market_p is None
+            or market_p < rule.min_market
+            or contract.p < rule.min_model
+            or contract.p_lcb < rule.min_model
+        ):
             continue
         book = books.get(contract.token_id)
         if book is None or book.best_ask is None or book.best_ask > rule.max_price + _EPS:
@@ -149,7 +156,7 @@ def plan_consensus_entry(
         if fill.shares < book.min_order_size or fill.notional < policy.min_notional:
             continue
         cost = (fill.notional + fill.fee) / fill.shares
-        edge = min(contract.p, market_p) - cost
+        edge = min(contract.p_lcb, market_p) - cost
         action = Action(
             action=BUY,
             contract=contract,
@@ -158,11 +165,11 @@ def plan_consensus_entry(
             expected=fill,
             edge=edge,
             reason=(
-                f"consensus: p={contract.p:.3f} market={market_p:.3f} "
-                f"avg={fill.avg_price:.3f}"
+                f"consensus: p={contract.p:.3f} lcb={contract.p_lcb:.3f} "
+                f"market={market_p:.3f} avg={fill.avg_price:.3f}"
             ),
         )
-        if best is None or contract.p - cost > best.contract.p - (
+        if best is None or contract.p_lcb - cost > best.contract.p_lcb - (
             (best.expected.notional + best.expected.fee) / best.expected.shares
         ):
             best = action

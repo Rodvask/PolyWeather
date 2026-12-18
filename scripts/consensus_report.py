@@ -42,7 +42,7 @@ def configured_rule(env: Mapping[str, str] | None = None) -> tuple[float, float,
         return float(raw) if raw else default
 
     return (
-        value("ENGINE_CONSENSUS_MIN_MARKET", 0.90),
+        value("ENGINE_CONSENSUS_MIN_MARKET", 0.93),
         value("ENGINE_CONSENSUS_MIN_MODEL", 0.95),
         value("ENGINE_CONSENSUS_MAX_PRICE", 0.95),
     )

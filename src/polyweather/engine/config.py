@@ -133,7 +133,7 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
     strategy = env.get("ENGINE_STRATEGY", "edge").strip().lower() or "edge"
     try:
         consensus = ConsensusRule(
-            min_market=_float(env, "ENGINE_CONSENSUS_MIN_MARKET", 0.90),
+            min_market=_float(env, "ENGINE_CONSENSUS_MIN_MARKET", 0.93),
             min_model=_float(env, "ENGINE_CONSENSUS_MIN_MODEL", 0.95),
             max_price=_float(env, "ENGINE_CONSENSUS_MAX_PRICE", 0.95),
             stake=_float(env, "ENGINE_CONSENSUS_STAKE", 0.03),
