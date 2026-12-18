@@ -5,6 +5,7 @@ Engine tables (``engine_*``) are handled by :mod:`polyweather.engine.store`.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +26,9 @@ from polyweather.domain.models import (
 from polyweather.storage import payload_hash
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations"
+MIGRATION_LOCK_KEY = int.from_bytes(
+    hashlib.sha256(b"polyweather.migrations").digest()[:8], "big", signed=True
+)
 
 
 def connect(dsn: str) -> psycopg.Connection:
@@ -67,8 +71,23 @@ def table_row_counts(conn: psycopg.Connection[Any], tables: Iterable[str]) -> di
     return counts
 
 
+def _release_migration_lock(conn: psycopg.Connection) -> None:
+    """Release the migration lock without masking a migration failure."""
+    try:
+        conn.rollback()
+        conn.execute("SELECT pg_advisory_unlock(%s)", (MIGRATION_LOCK_KEY,))
+        conn.commit()
+    except psycopg.Error:
+        # A broken connection releases its session-level lock when it closes.
+        conn.rollback()
+
+
 def apply_migrations(conn: psycopg.Connection) -> None:
-    """Apply unapplied SQL files in lexical order."""
+    """Apply unapplied SQL files in lexical order.
+
+    A session-level advisory lock serialises concurrent starts, so two app or
+    migration processes cannot both apply the same file.
+    """
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -78,23 +97,28 @@ def apply_migrations(conn: psycopg.Connection) -> None:
         """
     )
     conn.commit()
-    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        applied = conn.execute(
-            "SELECT 1 FROM schema_migrations WHERE version = %s",
-            (path.name,),
-        ).fetchone()
-        if applied:
-            continue
-        # A preceding SELECT leaves an implicit transaction open. Close it so
-        # the migration context is top-level and commits at exit.
-        conn.commit()
-        with conn.transaction():
-            conn.execute(path.read_text(encoding="utf-8"))
-            conn.execute(
-                "INSERT INTO schema_migrations (version) VALUES (%s)",
-                (path.name,),
-            )
+    conn.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
     conn.commit()
+    try:
+        for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+            applied = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = %s",
+                (path.name,),
+            ).fetchone()
+            if applied:
+                continue
+            # A preceding SELECT leaves an implicit transaction open. Close it so
+            # the migration context is top-level and commits at exit.
+            conn.commit()
+            with conn.transaction():
+                conn.execute(path.read_text(encoding="utf-8"))
+                conn.execute(
+                    "INSERT INTO schema_migrations (version) VALUES (%s)",
+                    (path.name,),
+                )
+        conn.commit()
+    finally:
+        _release_migration_lock(conn)
 
 
 class PostgresStore:

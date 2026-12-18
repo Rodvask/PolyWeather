@@ -97,6 +97,8 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Database migrations take a session advisory lock so concurrent app
+  or migration starts cannot apply the same migration twice.
 - A partial exit no longer reopens the opposite side of the same market:
   positions still held during the exiting cycle keep blocking the other side.
 - SELL accounting clamps proceeds and allocates fees to the locally held
