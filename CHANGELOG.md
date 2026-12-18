@@ -6,6 +6,12 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
+Closes review gaps across Docker backups, live-mode validation, SELL
+accounting, migration locking, DST timestamps, admin error exposure and
+dashboard path sanitization.
+
 ### Upgrade notes
 
 - Migration `0038` adds `engine_event_state.high_turned` and applies on start.
@@ -754,7 +760,8 @@ not place live orders.
 - The pre-registered forward test starts on 2026-11-10; its manifest is
   `docs/forward-lock.json`.
 
-[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Rodvask/PolyWeather/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Rodvask/PolyWeather/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Rodvask/PolyWeather/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Rodvask/PolyWeather/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Rodvask/PolyWeather/releases/tag/v0.2.0
