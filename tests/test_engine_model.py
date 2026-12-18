@@ -38,6 +38,22 @@ def test_build_traces_uses_t_group_rounds_half_up_and_drops_speci() -> None:
     assert build_traces(rows, TZ, Unit.C)[date(2026, 7, 1)].values == (21, 20)
 
 
+def test_build_traces_keeps_actual_last_obs_time_across_dst() -> None:
+    # 2026-03-08 in Los Angeles jumps from 02:00 PST to 03:00 PDT.
+    first = datetime(2026, 3, 8, 9, 53, tzinfo=UTC)  # 01:53 PST
+    second = datetime(2026, 3, 8, 10, 53, tzinfo=UTC)  # 03:53 PDT
+    rows = [
+        _row(first, "KLAX 080953Z 25010KT 10SM CLR 10/02 A2992"),
+        _row(second, "KLAX 081053Z 25010KT 10SM CLR 15/02 A2992"),
+    ]
+    trace = build_traces(rows, TZ, Unit.C)[date(2026, 3, 8)]
+    assert trace.minutes == (1 * 60 + 53, 3 * 60 + 53)
+    assert trace.values == (10, 15)
+    # Local minute 03:53 is only 173 minutes after the local day's UTC start,
+    # not 233; keep the observation timestamp instead of reconstructing it.
+    assert trace.last_obs_at == second
+
+
 def test_half_hourly_reports_labelled_speci_count_but_scattered_speci_do_not() -> None:
     # 10 days of :00 routine + :30 "speci" (IEM's label for half-hourly METARs)
     # and one genuine SPECI at :12 that is warmer than anything else.

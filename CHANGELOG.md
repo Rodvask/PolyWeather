@@ -97,6 +97,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Observation freshness and the next-report guard now use the report's
+  actual UTC timestamp instead of reconstructing it from local clock minutes,
+  fixing DST transition days.
 - Database migrations take a session advisory lock so concurrent app
   or migration starts cannot apply the same migration twice.
 - A partial exit no longer reopens the opposite side of the same market:

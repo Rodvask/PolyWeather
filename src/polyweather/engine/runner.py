@@ -225,12 +225,12 @@ class Engine:
         start, end = _local_day_bounds(ladder.target_date, station.timezone)
         rows = self.store.observations(station.icao, start, min(end, now))
         trace = build_traces(rows, station.timezone, ladder.unit).get(ladder.target_date)
-        if trace is None:
+        if trace is None or trace.last_obs_at is None:
             view.status = "no_obs"
             return view
         view.max_so_far = max(trace.values)
         view.latest = trace.values[-1]
-        view.last_obs_at = start + timedelta(minutes=trace.minutes[-1])
+        view.last_obs_at = trace.last_obs_at
         if finished:
             minute = 24 * 60
             if not trace.complete:

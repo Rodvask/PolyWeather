@@ -54,6 +54,7 @@ class DayTrace:
     day: date
     minutes: tuple[int, ...]
     values: tuple[int, ...]
+    last_obs_at: datetime | None = None
 
     @property
     def complete(self) -> bool:
@@ -126,7 +127,7 @@ def build_traces(rows: Iterable[ObservationRow], timezone: str, unit: Unit) -> d
     rows = list(rows)
     schedule = scheduled_reports(rows)
     tz = ZoneInfo(timezone)
-    by_day: dict[date, dict[int, int]] = {}
+    by_day: dict[date, dict[int, tuple[int, datetime]]] = {}
     for row in rows:
         at = row.observed_at_utc.astimezone(UTC)
         routine = (
@@ -135,13 +136,18 @@ def build_traces(rows: Iterable[ObservationRow], timezone: str, unit: Unit) -> d
         value = settlement_unit_value(row, unit, routine=routine)
         if value is None:
             continue
-        local = row.observed_at_utc.astimezone(tz)
+        local = at.astimezone(tz)
         minute = local.hour * 60 + local.minute
-        by_day.setdefault(local.date(), {})[minute] = value
+        by_day.setdefault(local.date(), {})[minute] = (value, at)
     traces: dict[date, DayTrace] = {}
     for day, points in by_day.items():
         minutes = tuple(sorted(points))
-        traces[day] = DayTrace(day=day, minutes=minutes, values=tuple(points[m] for m in minutes))
+        traces[day] = DayTrace(
+            day=day,
+            minutes=minutes,
+            values=tuple(points[m][0] for m in minutes),
+            last_obs_at=points[minutes[-1]][1] if minutes else None,
+        )
     return traces
 
 
