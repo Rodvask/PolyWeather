@@ -6,6 +6,16 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Consensus defaults now require a market probability of `0.90` (was
+  `0.85`), stake `0.03` of equity per entry (was `0.05`), and cap total
+  open consensus exposure at `0.30` of equity through
+  `ENGINE_CONSENSUS_MAX_EXPOSURE`. On the Dec 14-17 paper fills three of
+  five losses entered below a `0.90` market probability, and a 10% stake
+  made one loss erase about ten wins; the lower gate and exposure cap bound
+  both a single loss and a cluster of simultaneous losses.
+
 ## [0.5.0] - 2026-12-18
 
 Closes review gaps across Docker backups, live-mode validation, SELL

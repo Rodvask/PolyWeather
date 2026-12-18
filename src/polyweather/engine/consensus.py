@@ -12,6 +12,11 @@ cost of 0.89, about +8.9% per dollar staked; with the model threshold at 0.90
 instead of 0.95 the same rule lost money. That is four days in-sample, so
 consensus runs in paper until its own fills say otherwise.
 
+Dec 14-17 paper fills showed the tail risk of the rule: three of five losses
+entered below a 0.90 market probability, and a 10% stake made one loss erase
+about ten wins. The defaults now require 0.90, stake 3% of equity, and cap
+total open exposure at 30% so a cluster of simultaneous losses is bounded.
+
 One entry per event at a fixed ``stake`` fraction of equity; positions are
 held to resolution (or the take-profit bid), not sold on the model's value.
 """
@@ -40,13 +45,14 @@ from polyweather.engine.skill import MAX_SPREAD, market_probability
 
 @dataclass(frozen=True, slots=True)
 class ConsensusRule:
-    min_market: float = 0.85
+    min_market: float = 0.90
     min_model: float = 0.95
     max_price: float = 0.95
-    stake: float = 0.05
+    stake: float = 0.03
+    max_exposure: float = 0.30
 
     def __post_init__(self) -> None:
-        for name in ("min_market", "min_model", "max_price", "stake"):
+        for name in ("min_market", "min_model", "max_price", "stake", "max_exposure"):
             value = getattr(self, name)
             if not 0.0 < value <= 1.0:
                 raise ValueError(f"{name} must be in (0, 1]")
@@ -108,9 +114,10 @@ def plan_consensus_entry(
         book = books.get(contract.token_id)
         if book is None or book.best_ask is None or book.best_ask > rule.max_price + _EPS:
             continue
+        total_cap = min(policy.max_total_fraction, rule.max_exposure) * budget.equity
         cap_usd = min(
             policy.max_event_fraction * budget.equity - budget.event_exposure,
-            policy.max_total_fraction * budget.equity - budget.total_exposure,
+            total_cap - budget.total_exposure,
             budget.cash,
         )
         usd = min(rule.stake * budget.equity, cap_usd)

@@ -55,10 +55,11 @@ def test_side_probability_reads_the_yes_book_for_either_side() -> None:
 
 def test_buys_the_favourite_when_model_and_market_agree() -> None:
     books = {"n": _book("n", asks=((0.90, 3.0), (0.93, 100.0), (0.97, 100.0)))}
-    action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, RICH, RULE)
+    budget = Budget(equity=200.0, cash=200.0, total_exposure=0.0, event_exposure=0.0)
+    action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, budget, RULE)
     assert action is not None and action.action == BUY
-    # $5 stake (5% of equity); the 0.97 level is above max_price and untouched.
-    assert action.expected.notional + action.expected.fee <= 5.0 + 1e-9
+    # $6 stake (3% of equity); the 0.97 level is above max_price and untouched.
+    assert action.expected.notional + action.expected.fee <= 6.0 + 1e-9
     assert action.limit_price == pytest.approx(0.93)
     assert action.reason.startswith("consensus:")
 
@@ -77,7 +78,7 @@ def test_sizes_from_the_ask_so_a_small_account_clears_the_minimum() -> None:
 
 
 def test_uses_the_event_cap_to_clear_the_minimum_on_a_small_stake() -> None:
-    # 5% of 46.78 USD is 2.34: less than the 5-share minimum at 0.90, but the
+    # 3% of 46.78 USD is 1.40: less than the 5-share minimum at 0.90, but the
     # 10% event cap (4.68 USD) can pay for it.
     books = {"n": _book("n", asks=((0.90, 100.0),))}
     budget = Budget(equity=46.78, cash=46.78, total_exposure=0.0, event_exposure=0.0)
@@ -87,6 +88,22 @@ def test_uses_the_event_cap_to_clear_the_minimum_on_a_small_stake() -> None:
     assert action is not None and action.action == BUY
     assert action.shares == pytest.approx(5.0)
     assert action.expected.notional + action.expected.fee <= 4.678 + 1e-9
+
+
+def test_caps_total_open_exposure() -> None:
+    books = {"n": _book("n", asks=((0.90, 100.0),))}
+    at_cap = Budget(equity=100.0, cash=100.0, total_exposure=29.0, event_exposure=0.0)
+    assert plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, at_cap, RULE) is None
+    with_room = Budget(equity=100.0, cash=100.0, total_exposure=20.0, event_exposure=0.0)
+    action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, with_room, RULE)
+    assert action is not None and action.shares >= 5.0
+
+
+def test_rejects_an_exposure_cap_outside_the_unit_interval() -> None:
+    with pytest.raises(ValueError):
+        ConsensusRule(max_exposure=0.0)
+    with pytest.raises(ValueError):
+        ConsensusRule(max_exposure=1.5)
 
 
 @pytest.mark.parametrize(
@@ -117,7 +134,9 @@ def test_consensus_positions_are_held_until_take_profit() -> None:
 def test_config_selects_consensus_and_disables_fair_value_exits() -> None:
     config = load_config({"ENGINE_STRATEGY": "consensus", "ENGINE_CONSENSUS_STAKE": "0.03"})
     assert config.strategy == "consensus"
+    assert config.consensus.min_market == 0.90
     assert config.consensus.stake == 0.03
+    assert config.consensus.max_exposure == 0.30
     assert config.policy.fair_value_exit is False
     assert load_config({}).strategy == "edge"
     assert load_config({}).policy.fair_value_exit is True
@@ -125,6 +144,8 @@ def test_config_selects_consensus_and_disables_fair_value_exits() -> None:
         load_config({"ENGINE_STRATEGY": "yolo"})
     with pytest.raises(ConfigError):
         load_config({"ENGINE_CONSENSUS_MAX_PRICE": "1.5"})
+    with pytest.raises(ConfigError):
+        load_config({"ENGINE_CONSENSUS_MAX_EXPOSURE": "0"})
 
 
 LOSSES_ONLY = ConsensusBrake(drawdown=1.0)
@@ -179,7 +200,7 @@ def test_replay_includes_an_ask_at_the_max_price() -> None:
 
 
 def test_report_defaults_follow_the_active_engine_settings() -> None:
-    assert configured_rule({}) == (0.85, 0.95, 0.95)
+    assert configured_rule({}) == (0.90, 0.95, 0.95)
     assert configured_rule(
         {
             "ENGINE_CONSENSUS_MIN_MARKET": "0.90",

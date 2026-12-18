@@ -173,8 +173,9 @@ value). The settings you are most likely to change:
 | `ENGINE_SKILL_MIN_N` | `200` | No entries until the model beats the market's log loss over this many resolved predictions (`0` disables) |
 | `ENGINE_SKILL_DAYS` | `14` | Window of resolved predictions for that comparison |
 | `ENGINE_STRATEGY` | `edge` | `edge` bets the model against the market; `consensus` backs the market's favourite only when the model agrees |
-| `ENGINE_CONSENSUS_MIN_MARKET` / `_MIN_MODEL` / `_MAX_PRICE` | `0.85` / `0.95` / `0.95` | Consensus entry: market probability, model probability and highest price |
-| `ENGINE_CONSENSUS_STAKE` | `0.05` | Share of equity per consensus entry (one per city and day) |
+| `ENGINE_CONSENSUS_MIN_MARKET` / `_MIN_MODEL` / `_MAX_PRICE` | `0.90` / `0.95` / `0.95` | Consensus entry: market probability, model probability and highest price |
+| `ENGINE_CONSENSUS_STAKE` | `0.03` | Share of equity per consensus entry (one per city and day) |
+| `ENGINE_CONSENSUS_MAX_EXPOSURE` | `0.30` | Maximum share of equity in total open consensus positions |
 | `ENGINE_CONSENSUS_BRAKE_LOSSES` | `3` | Pause consensus entries after this many losses in the last 10 finished (`0` disables) |
 | `ENGINE_CONSENSUS_BRAKE_DRAWDOWN` | `0.15` | Also pause once consensus P&L since the reset falls this share of the bankroll below its peak |
 | `ENGINE_CONSENSUS_RESET_AT` | empty | Count only consensus positions closed after this time (restarts a tripped brake; `make reset-consensus` moves it to now) |
