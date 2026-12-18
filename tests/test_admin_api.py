@@ -291,12 +291,34 @@ def test_readyz_reports_database_failure(
     monkeypatch: pytest.MonkeyPatch, client: TestClient
 ) -> None:
     def fail(*args: object, **kwargs: object) -> None:
-        raise psycopg.OperationalError("database down")
+        raise psycopg.OperationalError("database down: password=secret")
 
     monkeypatch.setattr(admin_app.psycopg, "connect", fail)
     response = client.get("/readyz")
     assert response.status_code == 503
-    assert response.json()["status"] == "unavailable"
+    assert response.json() == {
+        "status": "unavailable",
+        "detail": "Database unavailable",
+    }
+    assert "secret" not in response.text
+
+
+def test_api_database_errors_are_generic(
+    app_config: AdminConfig,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class BrokenStore:
+        def summary(self, mode: str, now: Any) -> dict[str, Any]:
+            raise psycopg.OperationalError("host=db password=secret")
+
+    app = create_app(app_config, store_factory=BrokenStore)
+    with TestClient(app) as test_client, caplog.at_level("ERROR", logger="polyweather.admin"):
+        test_client.post("/api/v1/auth/login", json={"password": "test-password"})
+        response = test_client.get("/api/v1/summary")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database unavailable"}
+    assert "secret" not in response.text
+    assert any(record.getMessage().startswith("database error on") for record in caplog.records)
 
 
 def test_spa_assets_are_gzipped(

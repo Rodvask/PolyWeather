@@ -208,12 +208,14 @@ def create_app(
 
     @app.exception_handler(psycopg.Error)
     async def database_error(request: Request, exc: psycopg.Error) -> Response:
-        detail = str(exc).splitlines()[0][:240]
+        logger.error(
+            "database error on %s %s",
+            request.method,
+            request.url.path,
+            exc_info=exc,
+        )
         if request.url.path.startswith("/api/"):
-            return JSONResponse(
-                {"detail": "Database unavailable", "error": detail},
-                status_code=503,
-            )
+            return JSONResponse({"detail": "Database unavailable"}, status_code=503)
         return HTMLResponse("Database unavailable", status_code=503)
 
     @app.exception_handler(StarletteHTTPException)
@@ -232,8 +234,9 @@ def create_app(
             with psycopg.connect(config.dsn, connect_timeout=2) as conn:
                 conn.execute("SELECT 1")
         except psycopg.Error as exc:
+            logger.error("readiness database check failed", exc_info=exc)
             return JSONResponse(
-                {"status": "unavailable", "detail": str(exc).splitlines()[0][:160]},
+                {"status": "unavailable", "detail": "Database unavailable"},
                 status_code=503,
             )
         return JSONResponse({"status": "ready"})

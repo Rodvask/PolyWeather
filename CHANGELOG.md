@@ -97,6 +97,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Admin API database failures and `/readyz` now return a generic unavailable
+  response instead of exposing raw Postgres error text; the detail is logged
+  server-side.
 - Live mode now requires `POLYMARKET_WALLET_ADDRESS` as documented, refusing
   to start with only the private key.
 - Docker Compose now starts the `backup` service by default, so a fresh
