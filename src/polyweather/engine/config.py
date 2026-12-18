@@ -182,4 +182,6 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
             )
         if not config.private_key:
             raise ConfigError("live mode requires POLYMARKET_PRIVATE_KEY")
+        if not config.wallet:
+            raise ConfigError("live mode requires POLYMARKET_WALLET_ADDRESS")
     return config
