@@ -35,6 +35,38 @@ def test_live_requires_explicit_confirmation_key_and_wallet(env: dict[str, str])
         load_config(env)
 
 
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"ENGINE_MIN_EDGE": "nan"},
+        {"ENGINE_PAPER_BANKROLL": "inf"},
+        {"ENGINE_MAX_OPEN_TAIL": "-inf"},
+        {"ENGINE_CONSENSUS_BRAKE_DRAWDOWN": "NaN"},
+    ],
+)
+def test_float_settings_must_be_finite(env: dict[str, str]) -> None:
+    with pytest.raises(ConfigError, match="finite"):
+        load_config(env)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "ENGINE_WINDOW_DAYS",
+        "ENGINE_MIN_ANALOGS",
+        "ENGINE_MIN_DROP",
+        "ENGINE_SKILL_MIN_N",
+        "ENGINE_SKILL_DAYS",
+        "ENGINE_CONSENSUS_BRAKE_LOSSES",
+        "ENGINE_CONSENSUS_BRAKE_RECENT",
+    ],
+)
+@pytest.mark.parametrize("value", ["1.5", "nan", "inf"])
+def test_integer_settings_reject_fractions_and_non_finite(key: str, value: str) -> None:
+    with pytest.raises(ConfigError):
+        load_config({key: value})
+
+
 def test_live_uses_its_own_small_bankroll() -> None:
     config = load_config(
         {

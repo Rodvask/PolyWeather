@@ -97,6 +97,8 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Engine config rejects non-finite floats and fractional or non-finite
+  integer settings instead of accepting `nan`/`inf` or truncating decimals.
 - Observation freshness and the next-report guard now use the report's
   actual UTC timestamp instead of reconstructing it from local clock minutes,
   fixing DST transition days.
