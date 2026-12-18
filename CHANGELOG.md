@@ -97,6 +97,11 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Consensus entries size from the ask levels actually consumed instead of the
+  `ENGINE_CONSENSUS_MAX_PRICE` cap. With equity near $48 a 10% stake bought
+  4.90 shares at the cap and skipped every entry as below the 5-share minimum,
+  even when the real ask qualified.
+
 - Predictions now learn their outcome after the event leaves Gamma's
   listings: the engine fetches events with unresolved predictions by id.
   Before, only brackets that closed while the rest of the day still traded

@@ -29,6 +29,7 @@ from polyweather.engine.decide import (
     Book,
     Budget,
     Contract,
+    Level,
     Policy,
     fee_per_share,
     floor_shares,
@@ -68,6 +69,24 @@ def side_market_probability(
     return p_yes if contract.side == YES else 1.0 - p_yes
 
 
+def _affordable_shares(
+    levels: Sequence[Level], usd: float, max_price: float, fee_rate: float
+) -> float:
+    """Largest share count within ``usd``, priced at the levels actually taken."""
+    remaining = usd
+    shares = 0.0
+    for level in levels:
+        if remaining <= _EPS or level.price > max_price + _EPS:
+            break
+        unit = level.price + fee_per_share(level.price, fee_rate)
+        take = min(level.size, remaining / unit)
+        shares += take
+        remaining -= take * unit
+        if take < level.size - _EPS:
+            break
+    return floor_shares(shares)
+
+
 def plan_consensus_entry(
     contracts: Iterable[tuple[Contract, float | None]],
     books: Mapping[str, Book],
@@ -89,7 +108,6 @@ def plan_consensus_entry(
         book = books.get(contract.token_id)
         if book is None or book.best_ask is None or book.best_ask > rule.max_price + _EPS:
             continue
-        unit = rule.max_price + fee_per_share(rule.max_price, policy.fee_rate)
         usd = min(
             rule.stake * budget.equity,
             policy.max_event_fraction * budget.equity - budget.event_exposure,
@@ -98,7 +116,11 @@ def plan_consensus_entry(
         )
         if usd <= 0.0:
             continue
-        shares = floor_shares(usd / unit)
+        # Size at the ask levels actually consumed, not at the max_price cap:
+        # a cheaper contract can clear the exchange minimum with the same USD.
+        shares = _affordable_shares(book.asks, usd, rule.max_price, policy.fee_rate)
+        if shares < book.min_order_size:
+            continue
         fill = walk(
             book.asks, shares, lambda price: price <= rule.max_price + _EPS, policy.fee_rate
         )

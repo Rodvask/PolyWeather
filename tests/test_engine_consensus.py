@@ -58,9 +58,22 @@ def test_buys_the_favourite_when_model_and_market_agree() -> None:
     action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, RICH, RULE)
     assert action is not None and action.action == BUY
     # $5 stake (5% of equity); the 0.97 level is above max_price and untouched.
-    assert action.expected.notional <= 5.0
+    assert action.expected.notional + action.expected.fee <= 5.0 + 1e-9
     assert action.limit_price == pytest.approx(0.93)
     assert action.reason.startswith("consensus:")
+
+
+def test_sizes_from_the_ask_so_a_small_account_clears_the_minimum() -> None:
+    # 10% of 46.78 USD is 4.68: too little at the 0.95 cap (4.90 shares),
+    # but enough for 5 shares at the 0.85 ask actually offered.
+    books = {"n": _book("n", asks=((0.85, 100.0),))}
+    budget = Budget(equity=46.78, cash=46.78, total_exposure=0.0, event_exposure=0.0)
+    rule = ConsensusRule(stake=0.10)
+    action = plan_consensus_entry([(_contract("n", 0.97), 0.91)], books, POLICY, budget, rule)
+    assert action is not None and action.action == BUY
+    assert action.shares >= 5.0
+    assert action.expected.notional + action.expected.fee <= 4.678 + 1e-9
+    assert action.expected.avg_price == pytest.approx(0.85)
 
 
 @pytest.mark.parametrize(
