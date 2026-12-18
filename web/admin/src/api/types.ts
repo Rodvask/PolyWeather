@@ -493,6 +493,27 @@ export interface StrategyStation {
   priced: number;
 }
 
+export interface ConsensusBrakeLoss {
+  city: string;
+  bracket_label: string;
+  side: Side;
+  pnl: number;
+  closed_at: string;
+  status: PositionStatus;
+}
+
+export interface ConsensusBrakeView {
+  active: boolean;
+  reason: string | null;
+  reset_at: string | null;
+  recent: number;
+  max_losses: number;
+  drawdown: number;
+  considered: number;
+  total_results: number;
+  losses: ConsensusBrakeLoss[];
+}
+
 export interface StrategyView {
   mode: Mode;
   now: string;
@@ -501,6 +522,7 @@ export interface StrategyView {
   config_cycle_id: number | null;
   config_at: string | null;
   skill: Skill | null;
+  consensus_brake: ConsensusBrakeView | null;
   defaults: EngineConfigView;
   stations: StrategyStation[];
   station_days: number;

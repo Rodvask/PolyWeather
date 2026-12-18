@@ -97,6 +97,14 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Consensus no longer buys a second bracket of an event after its first
+  position closes: a filled consensus entry blocks the event for the rest of
+  the day, as the rule and backtest already assumed.
+- Finished events are priced once their day has enough late reports
+  (`DayTrace.complete`, last report at 22:00 or later) instead of waiting for
+  a 23:30 report that hourly stations never publish, so those days no longer
+  remain `stale_obs`.
+
 - Consensus entries size from the ask levels actually consumed instead of the
   `ENGINE_CONSENSUS_MAX_PRICE` cap. With equity near $48 a 10% stake bought
   4.90 shares at the cap and skipped every entry as below the 5-share minimum,
@@ -113,6 +121,13 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Added
 
+- The Strategy page shows the consensus brake status, how many finished
+  positions it reviewed since the reset, and the losses that tripped it.
+  `make reset-consensus` moves `ENGINE_CONSENSUS_RESET_AT` to now and restarts
+  the Docker app, and `healthcheck` reports paused entries as a warning.
+- On a small account, a consensus entry that misses the exchange minimum at
+  its stake fraction uses the remaining event cap to buy the minimum instead
+  of skipping the trade.
 - Predictions record the ask of both sides, and `scripts/consensus_report.py`
   replays the consensus rule on every resolved bracket, over nearby
   thresholds and against the engine's own consensus fills.

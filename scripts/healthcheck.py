@@ -129,6 +129,17 @@ def _read_rows(conn: Any) -> tuple[list[HealthRow], dict[str, HealthThreshold]]:
         "SELECT mode, max(finished_at) FROM engine_cycles GROUP BY mode"
     ).fetchall():
         rows.append(HealthRow(f"engine_{mode}", "ok", finished))
+        latest = conn.execute(
+            """
+            SELECT errors FROM engine_cycles
+            WHERE mode = %s AND finished_at > started_at
+            ORDER BY started_at DESC, cycle_id DESC LIMIT 1
+            """,
+            (mode,),
+        ).fetchone()
+        errors = list(latest[0] or []) if latest else []
+        if any("entries paused" in str(error) for error in errors):
+            rows.append(HealthRow(f"engine_{mode}_entries", "entries paused", finished))
     return rows, thresholds
 
 

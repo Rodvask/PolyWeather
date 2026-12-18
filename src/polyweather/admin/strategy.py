@@ -8,11 +8,12 @@ between consecutive finished cycles.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyweather.admin.store import AdminStore, Mode, _utc
 from polyweather.engine.config import EngineConfig
+from polyweather.engine.consensus import ConsensusBrake
 
 CHANGE_LIMIT = 200
 STATION_DAYS = 7
@@ -88,6 +89,76 @@ def config_history(
     return history
 
 
+def _consensus_brake(
+    store: AdminStore,
+    mode: Mode,
+    config: dict[str, Any] | None,
+    account: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Current consensus brake state and the losses that explain it."""
+    if not config or config.get("strategy") != "consensus":
+        return None
+    settings = config.get("consensus_brake") or {}
+    try:
+        brake = ConsensusBrake(
+            max_losses=int(settings.get("max_losses", 3)),
+            recent=int(settings.get("recent", 10)),
+            drawdown=float(settings.get("drawdown", 0.15)),
+        )
+    except (TypeError, ValueError):
+        return None
+    reset_raw = config.get("consensus_reset_at")
+    try:
+        since = datetime.fromisoformat(str(reset_raw)) if reset_raw else None
+    except ValueError:
+        since = None
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=UTC)
+    rows = store.conn.execute(
+        """
+        SELECT p.realized_pnl, p.closed_at, p.city, p.bracket_label, p.side, p.status
+        FROM engine_positions p
+        WHERE p.mode = %(mode)s AND p.status IN ('closed', 'settled')
+          AND p.closed_at >= COALESCE(%(since)s, '-infinity'::timestamptz)
+          AND EXISTS (
+            SELECT 1 FROM engine_orders o
+            WHERE o.mode = p.mode AND o.token_id = p.token_id AND o.action = 'BUY'
+              AND o.filled_shares > 0 AND o.reason LIKE 'consensus:%%'
+          )
+        ORDER BY p.closed_at DESC, p.token_id
+        """,
+        {"mode": mode, "since": since},
+    ).fetchall()
+    pnls = [float(row["realized_pnl"]) for row in rows]
+    bankroll = float(
+        (account or {}).get("bankroll") or config.get("bankroll") or 100.0
+    )
+    reason = brake.reason(pnls, bankroll)
+    losses = [
+        {
+            "city": row["city"],
+            "bracket_label": row["bracket_label"],
+            "side": row["side"],
+            "pnl": float(row["realized_pnl"]),
+            "closed_at": _utc(row["closed_at"]),
+            "status": row["status"],
+        }
+        for row in rows[: brake.recent]
+        if float(row["realized_pnl"]) < 0
+    ]
+    return {
+        "active": reason is not None,
+        "reason": reason,
+        "reset_at": _utc(since),
+        "recent": brake.recent,
+        "max_losses": brake.max_losses,
+        "drawdown": brake.drawdown,
+        "considered": min(len(rows), brake.recent),
+        "total_results": len(rows),
+        "losses": losses,
+    }
+
+
 def strategy(store: AdminStore, mode: Mode, now: datetime) -> dict[str, Any]:
     latest = store.conn.execute(
         """
@@ -97,6 +168,7 @@ def strategy(store: AdminStore, mode: Mode, now: datetime) -> dict[str, Any]:
         """,
         {"mode": mode},
     ).fetchone()
+    account = store.account(mode)
     stations = store.conn.execute(
         """
         SELECT icao, min(station_id) AS station_id,
@@ -110,15 +182,17 @@ def strategy(store: AdminStore, mode: Mode, now: datetime) -> dict[str, Any]:
         """,
         {"since": now.date() - timedelta(days=STATION_DAYS)},
     ).fetchall()
+    config = latest["config"] if latest else None
     return {
         "mode": mode,
         "now": now,
-        "account": store.account(mode),
-        "config": latest["config"] if latest else None,
+        "account": account,
+        "config": config,
         "config_cycle_id": latest["cycle_id"] if latest else None,
         "config_at": _utc(latest["finished_at"]) if latest else None,
         # Model against market at the latest cycle (engine/skill.py); entries need it proven.
         "skill": latest["skill"] if latest else None,
+        "consensus_brake": _consensus_brake(store, mode, config, account),
         "defaults": EngineConfig(mode=mode).public(),
         "stations": [
             {

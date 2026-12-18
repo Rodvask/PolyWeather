@@ -228,3 +228,58 @@ def test_strategy_reports_latest_config_and_its_changes(conn: psycopg.Connection
     assert empty["config"] is None
     assert empty["config_at"] is None
     assert empty["history"] == []
+    assert empty["consensus_brake"] is None
+
+
+@needs_db
+def test_strategy_reports_the_active_consensus_brake_and_its_losses(
+    conn: psycopg.Connection[Any],
+) -> None:
+    reset_at = NOW - timedelta(hours=4)
+    config = {
+        **BASE,
+        "strategy": "consensus",
+        "consensus_reset_at": reset_at.isoformat(),
+        "consensus_brake": {"max_losses": 2, "recent": 10, "drawdown": 0.15},
+    }
+    _cycle(conn, NOW, config=config)
+    for index, (closed, pnl, city) in enumerate(
+        [
+            (reset_at - timedelta(minutes=30), -4.0, "Old loss"),
+            (reset_at + timedelta(hours=1), -5.4, "Miami"),
+            (reset_at + timedelta(hours=2), -5.3, "Manila"),
+        ]
+    ):
+        token = f"t{index}"
+        conn.execute(
+            """
+            INSERT INTO engine_positions (mode, token_id, event_id, event_slug, station_id,
+                city, target_date, market_id, bracket_label, side, shares, cost,
+                realized_pnl, status, opened_at, updated_at, closed_at)
+            VALUES ('paper', %s, %s, 's', 'st', %s, '2031-03-10', %s, '13°C', 'NO', 5, 0,
+                    %s, 'settled', %s, %s, %s)
+            """,
+            (token, f"e{index}", city, f"m{index}", pnl, reset_at, closed, closed),
+        )
+        conn.execute(
+            """
+            INSERT INTO engine_orders (mode, created_at, event_id, event_slug, station_id,
+                city, target_date, market_id, bracket_label, token_id, side, action, reason,
+                prob, prob_lcb, limit_price, requested_shares, filled_shares, status)
+            VALUES ('paper', %s, 'e', 's', 'st', 'c', '2031-03-10', 'm', 'l', %s, 'NO',
+                    'BUY', 'consensus: p=0.97 market=0.91', 0.97, 0.95, 0.9, 5, 5, 'filled')
+            """,
+            (reset_at, token),
+        )
+    with _client(conn) as client:
+        payload = client.get("/api/v1/strategy", params={"mode": "paper"}).json()
+    brake = payload["consensus_brake"]
+    assert brake["active"] is True
+    assert brake["reason"] == "2 losses in the last 2 consensus positions"
+    assert brake["reset_at"] == reset_at.isoformat()
+    assert brake["considered"] == 2
+    assert brake["total_results"] == 2
+    assert [(loss["city"], loss["pnl"]) for loss in brake["losses"]] == [
+        ("Manila", -5.3),
+        ("Miami", -5.4),
+    ]

@@ -11,7 +11,7 @@ HALT_FILE ?= .runtime/HALT
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup install start db up migrate engine engine-once wss halt resume health services status stop restart verify-units test lint format check hooks release-notes logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
+.PHONY: help setup install start db up migrate engine engine-once wss halt resume reset-consensus health services status stop restart verify-units test lint format check hooks release-notes logs down docker-up docker-build docker-down docker-logs docker-health docker-shell docker-migrate web admin
 
 help:
 	@printf '%s\n' \
@@ -28,6 +28,7 @@ help:
 	  '  make wss          Run the WebSocket quote/trade/L2 recorder' \
 	  '  make halt         Stop new orders (creates $(HALT_FILE))' \
 	  '  make resume       Allow new orders again (removes $(HALT_FILE))' \
+	  '  make reset-consensus  Move the consensus brake reset to now and restart' \
 	  '  make web          Build the React admin console' \
 	  '  make admin        Serve the admin console on 127.0.0.1:8080' \
 	  '  make health       Check METAR, quote and engine freshness' \
@@ -94,6 +95,15 @@ halt:
 
 resume:
 	@rm -f "$(HALT_FILE)" && echo "resumed"
+
+reset-consensus:
+	@$(PY) scripts/reset_consensus.py
+	@if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx polyweather-app; then \
+		echo "Restarting polyweather-app to apply the new reset time..."; \
+		$(COMPOSE) up -d app; \
+	else \
+		echo "Restart the engine to apply the new reset time (make restart)."; \
+	fi
 
 web:
 	cd web/admin && npm ci --no-audit --no-fund && npm run build

@@ -11,8 +11,8 @@ import {
   type Step,
 } from "@/components/performance/strategy";
 import { SkillKpi } from "@/components/SkillKpi";
-import { Card, EmptyRow, ErrorPanel, Kpi, KpiStrip, LoadingPage, PageHead, Pill, ScrollTable } from "@/components/ui";
-import { dt, money, num, pct } from "@/lib/format";
+import { Card, EmptyRow, ErrorPanel, Kpi, KpiStrip, LoadingPage, PageHead, Pill, Pnl, ScrollTable } from "@/components/ui";
+import { dt, money, num, pct, shortDt } from "@/lib/format";
 import { useMode } from "@/lib/mode";
 import "@/styles/performance.css";
 
@@ -278,6 +278,54 @@ function Stations({ data, cfg }: { data: StrategyView; cfg: EffectiveConfig }) {
   );
 }
 
+function ConsensusBrakeCard({ brake }: { brake: NonNullable<StrategyView["consensus_brake"]> }) {
+  return (
+    <Card
+      title="Consensus brake"
+      sub={
+        brake.active
+          ? "New consensus entries are paused until the review reset moves past the losses."
+          : "Consensus entries are allowed while recent losses and drawdown stay under the limits."
+      }
+    >
+      <div className={`brake-panel ${brake.active ? "warning" : "ok"}`}>
+        <div className="brake-head">
+          <Pill tone={brake.active ? "warning" : "ok"}>{brake.active ? "Entries paused" : "Entries allowed"}</Pill>
+          <span>
+            {brake.reason ??
+              `${brake.max_losses} losses in the last ${brake.recent} finished consensus positions, or ${p(brake.drawdown)} drawdown, pauses entries.`}
+          </span>
+        </div>
+        <p className="brake-meta">
+          Counting positions closed after <b>{brake.reset_at ? `${dt(brake.reset_at)} UTC` : "the beginning"}</b> ·{" "}
+          {brake.considered} of the last {brake.recent} positions reviewed · {brake.total_results} finished since reset.
+        </p>
+        {brake.losses.length ? (
+          <ul className="brake-losses">
+            {brake.losses.map((loss) => (
+              <li key={`${loss.closed_at}-${loss.city}-${loss.bracket_label}-${loss.side}`}>
+                <span className="mono muted">{shortDt(loss.closed_at)}</span>
+                <span>
+                  {loss.city} {loss.bracket_label} {loss.side}
+                </span>
+                <Pnl value={loss.pnl} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="brake-meta">No losses among the reviewed positions.</p>
+        )}
+        {brake.active ? (
+          <p className="brake-command">
+            After reviewing the losses, run <code>make reset-consensus</code> (or move{" "}
+            <code>ENGINE_CONSENSUS_RESET_AT</code> in <code>.env</code> past them) and restart the engine.
+          </p>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
 export function StrategyPage() {
   const mode = useMode();
   const query = useQuery({
@@ -327,6 +375,8 @@ export function StrategyPage() {
         />
         <SkillKpi skill={data.skill} />
       </KpiStrip>
+
+      {data.consensus_brake ? <ConsensusBrakeCard brake={data.consensus_brake} /> : null}
 
       <Card
         title="How a decision is made"
