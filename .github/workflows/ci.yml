@@ -54,6 +54,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
 
     services:
       postgres:
@@ -81,7 +85,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen --extra dev --python 3.13
+        run: uv sync --frozen --extra dev --python "${{ matrix.python-version }}"
 
       - name: Validate systemd units
         run: ./deploy/verify-systemd.sh
@@ -114,6 +118,9 @@ jobs:
 
       - name: Typecheck
         run: npm run check
+
+      - name: Test
+        run: npm test
 
       - name: Build
         run: npm run build
