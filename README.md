@@ -43,8 +43,9 @@ high is usually already in. PolyWeather watches those reports every minute,
 estimates how much the high can still rise, and trades the brackets the market
 has not priced correctly yet.
 
-- **Observation first.** No weather forecast model: the engine uses what has
-  already been measured plus each station's own history.
+- **Observation first.** The engine starts from what has already been measured
+  at the airport and each station's own history, then blends a point-in-time
+  ensemble forecast for the rest of the current local day.
 - **Both sides.** Buys **YES** on the bracket that will hold the high and **NO**
   on brackets it will not reach.
 - **Manages positions.** Adds while the edge holds, sells when the market pays
@@ -115,8 +116,11 @@ flowchart LR
    the market settles.
 2. **Estimate.** From the station's past days in the same season, at the same
    local time and with the same gap between the high and the current
-   temperature, it measures how much the high still rose. That gives each
-   bracket a probability `p` and a conservative 90% lower bound.
+   temperature, it measures how much the high still rose. For the current
+   local day it blends that distribution with an Open-Meteo ensemble snapshot
+   anchored to the latest observation, so only the forecast change from the
+   observation to the rest of the day matters. That gives each bracket a
+   probability `p` and a conservative 90% lower bound.
 3. **Wait for an anchored day.** Early in the day the outcome depends on the
    weather still to come, which the market prices better. The engine only opens
    positions once at most 10% of similar days still rose 3 °F / 2 °C or more.
@@ -170,6 +174,10 @@ value). The settings you are most likely to change:
 | `ENGINE_MAX_OPEN_TAIL` | `0.10` | How anchored the day must be before entering |
 | `ENGINE_REPORT_GUARD_MIN` | `5` | No entries from this many minutes before the next METAR is due until it arrives |
 | `ENGINE_MIN_DROP` | `1` | No entries until the latest METAR is this many degrees below the day's high (`0` disables) |
+| `ENGINE_FORECAST_WEIGHT` | `0.35` | Weight of the anchored ensemble forecast against historical analog days for the current local day (`0` disables) |
+| `ENGINE_FORECAST_REFRESH_MIN` | `60` | Minutes between fresh ensemble snapshots per station and local day |
+| `ENGINE_FORECAST_MAX_AGE_MIN` | `180` | Maximum age of a forecast snapshot before falling back to analog-only pricing |
+| `ENGINE_FORECAST_MODEL` | `ecmwf_ifs025` | Open-Meteo ensemble model identifier |
 | `ENGINE_SKILL_MIN_N` | `200` | No entries until the model beats the market's log loss over this many resolved predictions (`0` disables) |
 | `ENGINE_SKILL_DAYS` | `14` | Window of resolved predictions for that comparison |
 | `ENGINE_STRATEGY` | `edge` | `edge` bets the model against the market; `consensus` backs the market's favourite only when the model agrees |
@@ -243,7 +251,7 @@ São Paulo, Mexico City and about 20 more. See [docs/STATIONS.md](docs/STATIONS.
 ```text
 src/polyweather/engine/   model, decisions, execution, persistence (the trading engine)
 src/polyweather/domain/   stations, brackets, settlement rules, market catalog
-src/polyweather/data/     Gamma, METAR, IEM and WebSocket clients
+src/polyweather/data/     Gamma, METAR, IEM, ensemble forecast and WebSocket clients
 src/polyweather/admin/    dashboard API
 web/admin/                dashboard UI (React)
 scripts/                  engine, recorders, backfills, health checks

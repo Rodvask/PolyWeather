@@ -47,6 +47,13 @@ class EngineConfig:
     max_obs_age_min: float = 90.0
     report_guard_min: float = 5.0
     min_drop: int = 1
+    # Ensemble forecast blending for the current local day: weight of the
+    # anchored ensemble rise distribution against historical analog days, how
+    # often to fetch a fresh snapshot, how long one remains usable, and model.
+    forecast_weight: float = 0.35
+    forecast_refresh_min: float = 60.0
+    forecast_max_age_min: float = 180.0
+    forecast_model: str = "ecmwf_ifs025"
     # Entries need the model to beat the market's log loss over at least this
     # many resolved tradable predictions of the last ``skill_days``; 0 disables.
     skill_min_n: int = 200
@@ -73,6 +80,18 @@ class EngineConfig:
             raise ConfigError("ENGINE_DAILY_LOSS_LIMIT must be in (0, 1]")
         if self.min_drop < 0:
             raise ConfigError("ENGINE_MIN_DROP must be zero or positive")
+        if not 0.0 <= self.forecast_weight <= 1.0:
+            raise ConfigError("ENGINE_FORECAST_WEIGHT must be within [0, 1]")
+        if self.forecast_refresh_min <= 0.0:
+            raise ConfigError("ENGINE_FORECAST_REFRESH_MIN must be positive")
+        if self.forecast_max_age_min <= 0.0:
+            raise ConfigError("ENGINE_FORECAST_MAX_AGE_MIN must be positive")
+        if self.forecast_refresh_min > self.forecast_max_age_min:
+            raise ConfigError(
+                "ENGINE_FORECAST_REFRESH_MIN must not exceed ENGINE_FORECAST_MAX_AGE_MIN"
+            )
+        if not self.forecast_model.strip():
+            raise ConfigError("ENGINE_FORECAST_MODEL must not be empty")
         if self.skill_min_n < 0:
             raise ConfigError("ENGINE_SKILL_MIN_N must be zero or positive")
         if self.skill_days < 1:
@@ -182,6 +201,10 @@ def load_config(env: Mapping[str, str] | None = None) -> EngineConfig:
         max_obs_age_min=_float(env, "ENGINE_MAX_OBS_AGE_MIN", 90.0),
         report_guard_min=_float(env, "ENGINE_REPORT_GUARD_MIN", 5.0),
         min_drop=_int(env, "ENGINE_MIN_DROP", 1),
+        forecast_weight=_float(env, "ENGINE_FORECAST_WEIGHT", 0.35),
+        forecast_refresh_min=_float(env, "ENGINE_FORECAST_REFRESH_MIN", 60.0),
+        forecast_max_age_min=_float(env, "ENGINE_FORECAST_MAX_AGE_MIN", 180.0),
+        forecast_model=env.get("ENGINE_FORECAST_MODEL", "ecmwf_ifs025").strip(),
         skill_min_n=_int(env, "ENGINE_SKILL_MIN_N", 200),
         skill_days=_int(env, "ENGINE_SKILL_DAYS", 14),
         daily_loss_limit=_float(env, "ENGINE_DAILY_LOSS_LIMIT", 0.15),

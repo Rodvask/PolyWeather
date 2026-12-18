@@ -6,6 +6,17 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Current-day pricing now blends a point-in-time Open-Meteo ensemble forecast
+  with the historical analog rise distribution, anchored to the latest
+  observation so grid bias cancels. Migration `0042` stores snapshots in
+  `engine_forecasts` and records `forecast_members`/`forecast_at` on
+  `engine_event_state`; new settings `ENGINE_FORECAST_WEIGHT` (default
+  `0.35`, `0` disables), `ENGINE_FORECAST_REFRESH_MIN` (`60`),
+  `ENGINE_FORECAST_MAX_AGE_MIN` (`180`) and `ENGINE_FORECAST_MODEL`
+  (`ecmwf_ifs025`). Missing or stale forecasts keep analog-only pricing.
+
 ### Changed
 
 - Consensus entries now require the model's conservative 90% lower bound

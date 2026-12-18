@@ -19,10 +19,11 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from polyweather.data.ensemble import EnsembleForecast
 from polyweather.domain.brackets import bracket_contains
 from polyweather.domain.models import Bracket, Unit
 from polyweather.domain.settlement import parse_metar, round_half_up, temperature_for_unit
@@ -266,3 +267,145 @@ def bracket_probabilities(
         low, high = wilson_bounds(hits, estimate.n)
         out.append(BracketProbability(p=p, p_lcb=low, p_ucb=high))
     return out
+
+
+def _interpolate(points: list[tuple[datetime, float]], at: datetime) -> float:
+    if at <= points[0][0]:
+        return points[0][1]
+    if at >= points[-1][0]:
+        return points[-1][1]
+    for (earlier, first), (later, second) in zip(points, points[1:], strict=False):
+        if earlier <= at <= later:
+            fraction = (at - earlier).total_seconds() / (later - earlier).total_seconds()
+            return first + (second - first) * fraction
+    raise AssertionError("anchor is outside the forecast grid")
+
+
+def forecast_rise_estimate(
+    forecast: EnsembleForecast,
+    *,
+    target: date,
+    timezone: str,
+    at: datetime,
+    max_so_far: int,
+    latest: int,
+    unit: Unit,
+    min_members: int = 10,
+) -> RiseEstimate | None:
+    """Distribution of the remaining rise from an anchored ensemble forecast.
+
+    Each member is anchored to its own forecast temperature at ``at``, so a
+    station/grid spatial bias cancels: only the forecast change from the last
+    observation to the local day's remaining peak matters. The resulting peak
+    is expressed as a rise over the observed ``max_so_far``, matching the
+    analog rise distribution. Members without a complete curve over the local
+    day or covering ``at`` are dropped; ``None`` means too few usable members
+    to price rather than an invented fallback.
+    """
+    if min_members < 1:
+        raise ValueError("min_members must be positive")
+    if at.tzinfo is None:
+        raise ValueError("at must be timezone-aware")
+    anchor = at.astimezone(UTC)
+    tz = ZoneInfo(timezone)
+    day_start = datetime.combine(target, datetime.min.time(), tzinfo=tz).astimezone(UTC)
+    next_start = datetime.combine(
+        target + timedelta(days=1), datetime.min.time(), tzinfo=tz
+    ).astimezone(UTC)
+    if not day_start <= anchor < next_start:
+        return None
+    rises: Counter[int] = Counter()
+    used = 0
+    for values in forecast.members.values():
+        points: list[tuple[datetime, float]] = []
+        complete = True
+        for when, value in zip(forecast.times, values, strict=True):
+            if day_start <= when < next_start:
+                if value is None:
+                    complete = False
+                    break
+                points.append((when, value))
+        if not complete or len(points) < 2:
+            continue
+        # A member must cover the local day and the observation timestamp.
+        if points[-1][0] < next_start - timedelta(hours=1):
+            continue
+        if anchor < points[0][0] or anchor > points[-1][0]:
+            continue
+        current = _interpolate(points, anchor)
+        peak = max([current, *(value for when, value in points if when > anchor)])
+        delta = max(0.0, peak - current)
+        if unit is Unit.F:
+            delta *= 1.8
+        rise_above_latest = int(round_half_up(Decimal(str(delta))))
+        rise = max(0, latest + rise_above_latest - max_so_far)
+        rises[rise] += 1
+        used += 1
+    if used < min_members:
+        return None
+    return RiseEstimate(n=used, counts=rises, conditioned_on_gap=False)
+
+
+@dataclass(frozen=True, slots=True)
+class BlendedEstimate:
+    """Weighted mix of the historical analog and ensemble forecast rises."""
+
+    analog: RiseEstimate
+    forecast: RiseEstimate
+    forecast_weight: float
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.forecast_weight <= 1.0:
+            raise ValueError("forecast_weight must be within [0, 1]")
+
+    def probability(self, max_so_far: int, bracket: Bracket) -> float:
+        analog_p, _ = self.analog.probability(max_so_far, bracket)
+        forecast_p, _ = self.forecast.probability(max_so_far, bracket)
+        weight = self.forecast_weight
+        return (1.0 - weight) * analog_p + weight * forecast_p
+
+    def open_tail(self, unit: Unit) -> float:
+        weight = self.forecast_weight
+        return (1.0 - weight) * self.analog.open_tail(unit) + weight * self.forecast.open_tail(
+            unit
+        )
+
+    def quantile(self, q: float) -> int:
+        if not 0.0 <= q <= 1.0:
+            raise ValueError("q must be within [0, 1]")
+        weight = self.forecast_weight
+        total = (1.0 - weight) * self.analog.n + weight * self.forecast.n
+        cumulative = 0.0
+        rises = sorted(set(self.analog.counts) | set(self.forecast.counts))
+        for rise in rises:
+            cumulative += (1.0 - weight) * self.analog.counts.get(
+                rise, 0
+            ) + weight * self.forecast.counts.get(rise, 0)
+            if cumulative >= q * total - 1e-9:
+                return rise
+        return rises[-1]
+
+
+def blended_bracket_probabilities(
+    analog: RiseEstimate,
+    forecast: RiseEstimate,
+    max_so_far: int,
+    brackets: Iterable[Bracket],
+    *,
+    forecast_weight: float,
+) -> list[BracketProbability]:
+    """Mix point estimates and conservative bounds from both distributions."""
+    if not 0.0 <= forecast_weight <= 1.0:
+        raise ValueError("forecast_weight must be within [0, 1]")
+    items = list(brackets)
+    analog_probs = bracket_probabilities(analog, max_so_far, items)
+    forecast_probs = bracket_probabilities(forecast, max_so_far, items)
+    weight = forecast_weight
+    return [
+        BracketProbability(
+            p=(1.0 - weight) * first.p + weight * second.p,
+            p_lcb=(1.0 - weight) * first.p_lcb + weight * second.p_lcb,
+            p_ucb=(1.0 - weight) * first.p_ucb + weight * second.p_ucb,
+        )
+        for first, second in zip(analog_probs, forecast_probs, strict=True)
+    ]

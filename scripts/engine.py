@@ -24,6 +24,7 @@ import time
 import httpx
 import psycopg
 
+from polyweather.data.ensemble import OpenMeteoEnsembleClient
 from polyweather.data.gamma import GammaClient
 from polyweather.data.metar import MetarClient
 from polyweather.engine.config import ConfigError, load_config
@@ -74,6 +75,7 @@ async def run(args: argparse.Namespace) -> int:
                 httpx.AsyncClient(timeout=20) as http,
                 GammaClient(timeout=30) as gamma,
                 MetarClient(timeout=30) as metar,
+                OpenMeteoEnsembleClient(timeout=30) as forecast,
             ):
                 notifier = Notifier(
                     webhook_url=config.notify_webhook_url,
@@ -82,7 +84,7 @@ async def run(args: argparse.Namespace) -> int:
                 )
                 engine = Engine(
                     config, pg, executor, http=http, gamma=gamma, metar=metar,
-                    notifier=notifier,
+                    forecast=forecast, notifier=notifier,
                 )
                 while not stop.is_set():
                     started = time.monotonic()

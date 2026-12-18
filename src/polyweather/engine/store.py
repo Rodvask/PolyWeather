@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+from polyweather.data.ensemble import EnsembleForecast
 from polyweather.engine.model import ObservationRow
 from polyweather.engine.skill import CLIP, Skill
 
@@ -362,3 +363,56 @@ class EngineStore:
 
     def prune_predictions(self, before: datetime) -> None:
         self.conn.execute("DELETE FROM engine_predictions WHERE slot < %s", (before,))
+
+    def upsert_forecast(
+        self, station_icao: str, target_date: date, forecast: EnsembleForecast
+    ) -> None:
+        times, members = forecast.storage_rows()
+        self.conn.execute(
+            """
+            INSERT INTO engine_forecasts
+                (station_icao, target_date, model, fetched_at, latitude, longitude,
+                 times, members)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (station_icao, target_date, model, fetched_at) DO NOTHING
+            """,
+            (
+                station_icao,
+                target_date,
+                forecast.model,
+                forecast.fetched_at,
+                forecast.latitude,
+                forecast.longitude,
+                Jsonb(times),
+                Jsonb(members),
+            ),
+        )
+
+    def latest_forecast(
+        self, station_icao: str, target_date: date, model: str, *, before: datetime
+    ) -> EnsembleForecast | None:
+        row = self.conn.execute(
+            """
+            SELECT model, fetched_at, latitude, longitude, times, members
+            FROM engine_forecasts
+            WHERE station_icao = %s AND target_date = %s AND model = %s
+              AND fetched_at <= %s
+            ORDER BY fetched_at DESC
+            LIMIT 1
+            """,
+            (station_icao, target_date, model, before),
+        ).fetchone()
+        if row is None:
+            return None
+        stored_model, fetched_at, latitude, longitude, times, members = row
+        return EnsembleForecast.from_storage(
+            model=stored_model,
+            fetched_at=fetched_at,
+            latitude=float(latitude),
+            longitude=float(longitude),
+            times=times,
+            members=members,
+        )
+
+    def prune_forecasts(self, before: datetime) -> None:
+        self.conn.execute("DELETE FROM engine_forecasts WHERE fetched_at < %s", (before,))

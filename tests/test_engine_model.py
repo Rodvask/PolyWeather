@@ -4,14 +4,19 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from polyweather.data.ensemble import EnsembleForecast
 from polyweather.domain.brackets import parse_bracket_label
 from polyweather.domain.models import Unit
 from polyweather.engine.model import (
+    BlendedEstimate,
     DayTrace,
     ObservationRow,
+    RiseEstimate,
+    blended_bracket_probabilities,
     bracket_probabilities,
     build_traces,
     estimate_rise,
+    forecast_rise_estimate,
     wilson_bounds,
 )
 
@@ -187,3 +192,109 @@ def test_trace_requires_late_reports_to_count_as_complete() -> None:
 def test_cadence_follows_recent_schedule(minutes: tuple[int, ...], expected: int) -> None:
     trace = DayTrace(day=date(2026, 12, 9), minutes=minutes, values=(10,) * len(minutes))
     assert trace.cadence() == expected
+
+
+def test_forecast_rise_cancels_grid_bias_and_converts_to_settlement_unit() -> None:
+    target = date(2026, 12, 18)
+    times = tuple(
+        datetime(2026, 12, 18, hour, 0, tzinfo=UTC) for hour in range(24)
+    )
+    # Every member has a 15 C grid bias; only the anchored change matters.
+    # Half rise 2 C after the 10:30 anchor, half rise 1 C.
+    members = {}
+    for index in range(20):
+        rise = 2.0 if index < 10 else 1.0
+        values = [15.0] * 24
+        for hour in range(12, 24):
+            values[hour] = 15.0 + rise
+        members[f"member{index:02d}"] = tuple(values)
+    forecast = EnsembleForecast(
+        model="ecmwf_ifs025",
+        fetched_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+        latitude=1.35,
+        longitude=103.99,
+        times=times,
+        members=members,
+    )
+    at = datetime(2026, 12, 18, 10, 30, tzinfo=UTC)
+    c_estimate = forecast_rise_estimate(
+        forecast,
+        target=target,
+        timezone="UTC",
+        at=at,
+        max_so_far=70,
+        latest=70,
+        unit=Unit.C,
+    )
+    f_estimate = forecast_rise_estimate(
+        forecast,
+        target=target,
+        timezone="UTC",
+        at=at,
+        max_so_far=70,
+        latest=70,
+        unit=Unit.F,
+    )
+    assert c_estimate is not None and dict(c_estimate.counts) == {2: 10, 1: 10}
+    assert f_estimate is not None and dict(f_estimate.counts) == {4: 10, 2: 10}
+    # A forecast peak below an earlier observed high cannot lower the day's high.
+    gapped = forecast_rise_estimate(
+        forecast,
+        target=target,
+        timezone="UTC",
+        at=at,
+        max_so_far=72,
+        latest=70,
+        unit=Unit.C,
+    )
+    assert gapped is not None and dict(gapped.counts) == {0: 20}
+    # Nothing after the target local day or too many missing members is used.
+    assert forecast_rise_estimate(
+        forecast,
+        target=date(2026, 12, 17),
+        timezone="UTC",
+        at=at,
+        max_so_far=70,
+        latest=70,
+        unit=Unit.C,
+    ) is None
+    partial = EnsembleForecast(
+        model=forecast.model,
+        fetched_at=forecast.fetched_at,
+        latitude=forecast.latitude,
+        longitude=forecast.longitude,
+        times=times,
+        members={"member01": tuple([None, *[15.0] * 23])},
+    )
+    assert forecast_rise_estimate(
+        partial,
+        target=target,
+        timezone="UTC",
+        at=at,
+        max_so_far=70,
+        latest=70,
+        unit=Unit.C,
+    ) is None
+
+
+def test_blended_estimate_and_probabilities_use_configured_weight() -> None:
+    analog = RiseEstimate(n=100, counts={0: 80, 2: 20}, conditioned_on_gap=False)
+    forecast = RiseEstimate(n=100, counts={0: 0, 2: 100}, conditioned_on_gap=False)
+    blended = BlendedEstimate(analog, forecast, 0.25)
+    assert blended.quantile(0.5) == 0
+    assert blended.quantile(0.9) == 2
+    assert blended.open_tail(Unit.F) == 0.0
+    bracket = parse_bracket_label("72-73°F")
+    assert blended.probability(70, bracket) == pytest.approx(0.4)
+    probs = blended_bracket_probabilities(
+        analog, forecast, 70, [bracket], forecast_weight=0.25
+    )
+    assert probs[0].p == pytest.approx(0.4)
+    # Bounds are blended pointwise and stay ordered.
+    assert probs[0].p_lcb < probs[0].p < probs[0].p_ucb
+    with pytest.raises(ValueError):
+        BlendedEstimate(analog, forecast, 1.5)
+    with pytest.raises(ValueError):
+        blended_bracket_probabilities(
+            analog, forecast, 70, [bracket], forecast_weight=-0.1
+        )

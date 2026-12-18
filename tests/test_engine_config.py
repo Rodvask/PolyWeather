@@ -81,3 +81,39 @@ def test_live_uses_its_own_small_bankroll() -> None:
     assert config.bankroll == 20.0
     assert config.wallet == "0xwallet"
     assert "0xabc" not in repr(config) and "0xabc" not in str(config.public())
+
+
+def test_forecast_settings_default_and_parse() -> None:
+    config = load_config({})
+    assert config.forecast_weight == 0.35
+    assert config.forecast_refresh_min == 60.0
+    assert config.forecast_max_age_min == 180.0
+    assert config.forecast_model == "ecmwf_ifs025"
+    configured = load_config(
+        {
+            "ENGINE_FORECAST_WEIGHT": "0.5",
+            "ENGINE_FORECAST_REFRESH_MIN": "30",
+            "ENGINE_FORECAST_MAX_AGE_MIN": "240",
+            "ENGINE_FORECAST_MODEL": "gfs025",
+        }
+    )
+    assert configured.forecast_weight == 0.5
+    assert configured.forecast_refresh_min == 30.0
+    assert configured.forecast_max_age_min == 240.0
+    assert configured.forecast_model == "gfs025"
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"ENGINE_FORECAST_WEIGHT": "-0.1"},
+        {"ENGINE_FORECAST_WEIGHT": "1.1"},
+        {"ENGINE_FORECAST_REFRESH_MIN": "0"},
+        {"ENGINE_FORECAST_REFRESH_MIN": "300"},
+        {"ENGINE_FORECAST_MAX_AGE_MIN": "-1"},
+        {"ENGINE_FORECAST_MODEL": "   "},
+    ],
+)
+def test_forecast_settings_are_validated(env: dict[str, str]) -> None:
+    with pytest.raises(ConfigError):
+        load_config(env)

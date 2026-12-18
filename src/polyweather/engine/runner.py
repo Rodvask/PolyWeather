@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -11,8 +12,14 @@ from zoneinfo import ZoneInfo
 import httpx
 from psycopg.types.json import Jsonb
 
+from polyweather.data.ensemble import (
+    EnsembleForecast,
+    ForecastError,
+    OpenMeteoEnsembleClient,
+)
 from polyweather.data.gamma import GammaClient
 from polyweather.data.metar import MetarClient
+from polyweather.domain.stations import StationSpec
 from polyweather.engine.config import EngineConfig
 from polyweather.engine.consensus import plan_consensus_entry, side_market_probability
 from polyweather.engine.decide import (
@@ -29,11 +36,14 @@ from polyweather.engine.decide import (
 from polyweather.engine.execution import Executor, LiveExecutor
 from polyweather.engine.market import Ladder, LadderBracket, fetch_books, ladders_from_events
 from polyweather.engine.model import (
+    BlendedEstimate,
     DayTrace,
     RiseEstimate,
+    blended_bracket_probabilities,
     bracket_probabilities,
     build_traces,
     estimate_rise,
+    forecast_rise_estimate,
 )
 from polyweather.engine.notify import Fill as FillNotice
 from polyweather.engine.notify import Notifier, format_fill, format_settlement
@@ -55,6 +65,7 @@ _EPS = 1e-9
 OUTLOOK_QUANTILES = (0.1, 0.5, 0.9)
 # Resolved predictions are kept this long; the skill window is shorter.
 PREDICTION_RETENTION = timedelta(days=60)
+FORECAST_RETENTION = timedelta(days=14)
 
 
 @dataclass(slots=True)
@@ -76,7 +87,9 @@ class EventView:
     high_turned: bool = False
     analog_days: int = 0
     open_tail: float | None = None
-    estimate: RiseEstimate | None = None
+    estimate: RiseEstimate | BlendedEstimate | None = None
+    forecast_members: int = 0
+    forecast_at: datetime | None = None
     contracts: list[Contract] = field(default_factory=list)
     probabilities: dict[str, tuple[float, float]] = field(default_factory=dict)
 
@@ -121,6 +134,7 @@ class Engine:
         http: httpx.AsyncClient,
         gamma: GammaClient,
         metar: MetarClient,
+        forecast: OpenMeteoEnsembleClient | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         notifier: Notifier | None = None,
     ) -> None:
@@ -131,6 +145,7 @@ class Engine:
         self.http = http
         self.gamma = gamma
         self.metar = metar
+        self.forecast = forecast
         self.clock = clock
         self.notifier = notifier
         self._loss_limit_notified: date | None = None
@@ -141,6 +156,7 @@ class Engine:
         self._ladders: list[Ladder] = []
         self._catalog_at: datetime | None = None
         self._history: dict[tuple[str, str, date], dict[date, DayTrace]] = {}
+        self._forecasts: dict[tuple[str, date, str], EnsembleForecast] = {}
         self._metar_primed = False
 
     # ------------------------------------------------------------------ data
@@ -176,6 +192,81 @@ class Engine:
             self.pg.record_metar(report)
         self.pg.commit()
         self._metar_primed = True
+
+    async def _refresh_forecasts(
+        self, ladders: list[Ladder], now: datetime, report: CycleReport
+    ) -> None:
+        """Fetch point-in-time ensemble snapshots for open local days."""
+        client = self.forecast
+        if client is None or self.config.forecast_weight <= 0.0:
+            return
+        model = self.config.forecast_model
+        refresh = timedelta(minutes=self.config.forecast_refresh_min)
+        max_age = timedelta(minutes=self.config.forecast_max_age_min)
+        oldest = now.date() - timedelta(days=2)
+        self._forecasts = {
+            key: value for key, value in self._forecasts.items() if key[1] >= oldest
+        }
+        pending: dict[tuple[str, date, str], tuple[StationSpec, date]] = {}
+        for ladder in ladders:
+            station = ladder.station
+            local_today = now.astimezone(ZoneInfo(station.timezone)).date()
+            if ladder.target_date != local_today:
+                continue
+            if not ladder.tradable or station.latitude is None or station.longitude is None:
+                continue
+            key = (station.icao, ladder.target_date, model)
+            cached = self._forecasts.get(key)
+            if (
+                cached is not None
+                and cached.fetched_at <= now
+                and now - cached.fetched_at < refresh
+            ):
+                continue
+            existing = self.store.latest_forecast(
+                station.icao, ladder.target_date, model, before=now
+            )
+            if existing is not None and now - existing.fetched_at < refresh:
+                self._forecasts[key] = existing
+                continue
+            pending[key] = (station, ladder.target_date)
+        if not pending:
+            return
+        semaphore = asyncio.Semaphore(4)
+
+        async def fetch_one(
+            icao: str, target_date: date, station: StationSpec
+        ) -> tuple[str, date, EnsembleForecast | None, Exception | None]:
+            async with semaphore:
+                try:
+                    fetched = await client.fetch(
+                        latitude=float(station.latitude),
+                        longitude=float(station.longitude),
+                        model=model,
+                        forecast_days=2,
+                        fetched_at=now,
+                    )
+                except (httpx.HTTPError, ForecastError, ValueError) as exc:
+                    return icao, target_date, None, exc
+                return icao, target_date, fetched, None
+
+        results = await asyncio.gather(
+            *(
+                fetch_one(icao, target_date, station)
+                for (icao, target_date, _model), (station, _target) in pending.items()
+            )
+        )
+        for icao, target_date, fetched, error in results:
+            key = (icao, target_date, model)
+            if fetched is not None:
+                self.store.upsert_forecast(icao, target_date, fetched)
+                self._forecasts[key] = fetched
+                continue
+            assert error is not None
+            report.errors.append(f"forecast {icao}: {type(error).__name__}: {error}")
+            stale = self.store.latest_forecast(icao, target_date, model, before=now)
+            if stale is not None and now - stale.fetched_at <= max_age:
+                self._forecasts[key] = stale
 
     def _history_traces(self, ladder: Ladder) -> dict[date, DayTrace]:
         station = ladder.station
@@ -245,7 +336,7 @@ class Engine:
                 return view
             view.next_report_at = view.last_obs_at + timedelta(minutes=trace.cadence())
             view.high_turned = view.max_so_far - view.latest >= self.config.min_drop
-        estimate = estimate_rise(
+        analog_estimate = estimate_rise(
             self._history_traces(ladder),
             target=ladder.target_date,
             minute=minute,
@@ -255,15 +346,54 @@ class Engine:
             window_days=self.config.window_days,
             min_analogs=self.config.min_analogs,
         )
-        if estimate is None:
+        if analog_estimate is None:
             view.status = "few_analogs"
             return view
-        view.analog_days = estimate.n
+        forecast = (
+            self._forecasts.get(
+                (station.icao, ladder.target_date, self.config.forecast_model)
+            )
+            if not finished and self.config.forecast_weight > 0.0
+            else None
+        )
+        forecast_estimate: RiseEstimate | None = None
+        if forecast is not None:
+            age = now - forecast.fetched_at
+            if (
+                timedelta(0) <= age
+                <= timedelta(minutes=self.config.forecast_max_age_min)
+            ):
+                forecast_estimate = forecast_rise_estimate(
+                    forecast,
+                    target=ladder.target_date,
+                    timezone=station.timezone,
+                    at=view.last_obs_at,
+                    max_so_far=view.max_so_far,
+                    latest=view.latest,
+                    unit=ladder.unit,
+                )
+        estimate: RiseEstimate | BlendedEstimate = analog_estimate
+        if forecast is not None and forecast_estimate is not None:
+            estimate = BlendedEstimate(
+                analog_estimate, forecast_estimate, self.config.forecast_weight
+            )
+            view.forecast_members = forecast_estimate.n
+            view.forecast_at = forecast.fetched_at
+        view.analog_days = analog_estimate.n
         view.open_tail = estimate.open_tail(ladder.unit)
         view.estimate = estimate
-        probabilities = bracket_probabilities(
-            estimate, view.max_so_far, (item.bracket for item in ladder.brackets)
-        )
+        if isinstance(estimate, BlendedEstimate):
+            probabilities = blended_bracket_probabilities(
+                estimate.analog,
+                estimate.forecast,
+                view.max_so_far,
+                (item.bracket for item in ladder.brackets),
+                forecast_weight=estimate.forecast_weight,
+            )
+        else:
+            probabilities = bracket_probabilities(
+                estimate, view.max_so_far, (item.bracket for item in ladder.brackets)
+            )
         for item, prob in zip(ladder.brackets, probabilities, strict=True):
             view.probabilities[item.market_id] = (prob.p, prob.p_lcb)
             if item.closed or not item.accepting_orders:
@@ -303,6 +433,7 @@ class Engine:
         self._settle(ladders, positions, now, report)
         skill = self.store.skill(now - timedelta(days=self.config.skill_days),
                                  self.config.skill_min_n)
+        await self._refresh_forecasts(relevant, now, report)
         views = [self.price(ladder, now) for ladder in relevant]
         report.events = len(views)
         tokens = {c.token_id for view in views if view.priced for c in view.contracts}
@@ -332,6 +463,7 @@ class Engine:
         self._record_predictions(views, books, now)
         self.store.prune_event_state(now.date() - timedelta(days=3))
         self.store.prune_predictions(now - PREDICTION_RETENTION)
+        self.store.prune_forecasts(now - FORECAST_RETENTION)
 
         cash, exposure, mark_value = self._account(positions, live_cash)
         self.store.finish_cycle(
@@ -802,6 +934,8 @@ class Engine:
                 "current_temp": view.latest,
                 "last_obs_at": view.last_obs_at,
                 "analog_days": view.analog_days,
+                "forecast_members": view.forecast_members,
+                "forecast_at": view.forecast_at,
                 "open_tail": view.open_tail,
                 "high_turned": view.high_turned if view.priced else None,
                 "status": view.status,
