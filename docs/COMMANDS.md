@@ -7,7 +7,7 @@ All scripts read `DATABASE_URL` (or `--dsn`) and `.env` through `make`.
 | `scripts/engine.py [--once]` | Trading engine loop; `ENGINE_MODE` defaults to paper |
 | `scripts/reset_consensus.py` | Move `ENGINE_CONSENSUS_RESET_AT` in `.env` to now (`make reset-consensus` also restarts Docker) |
 | `scripts/collect_wss.py` | WSS quotes/trades/L2 for same-day highest ladders of the trading stations |
-| `scripts/probe_feeds.py [--once]` | Records when FMI/JMA 10-minute readings and METARs of EFHK and RJTT first appear |
+| `scripts/probe_feeds.py [--once]` | Records when FMI/JMA 10-minute and NEA 1-minute readings and METARs of EFHK, RJTT and WSSS first appear, with heartbeats in `data_health` |
 | `scripts/feed_latency_report.py --days 7` | Whether those feeds report before the METAR and before the market (needs `quote_ticks`, kept 8 days) |
 | `scripts/backfill_iem.py --recent-days 3` | IEM METAR archive backfill (default stations: trading stations) |
 | `scripts/healthcheck.py [--json] [--no-alert]` | Checks METAR per tracked station, `quote_ticks`, `engine_cycles` per mode (paper required), and `data_health` |

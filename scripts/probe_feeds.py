@@ -36,6 +36,15 @@ INSERT INTO feed_observations
 VALUES (%s, %s, %s, %s, %s, %s)
 ON CONFLICT (source, station_icao, observed_at) DO NOTHING
 """
+_HEALTH = """
+INSERT INTO data_health (source, last_ts, lag_s, status, updated_at)
+VALUES (%s, %s, %s, 'ok', now())
+ON CONFLICT (source) DO UPDATE SET
+    last_ts = EXCLUDED.last_ts,
+    lag_s = EXCLUDED.lag_s,
+    status = EXCLUDED.status,
+    updated_at = now()
+"""
 
 
 async def _metar(metar: MetarClient, icaos: list[str]) -> list[tuple[FeedObservation, str]]:
@@ -71,6 +80,11 @@ class Probe:
                     for o, kind in rows
                 ],
             )
+            if key != "metar":
+                source = key.split(":", 1)[0]
+                last = max((o.observed_at for o, _ in rows), default=None)
+                lag = int((now - last).total_seconds()) if last is not None else None
+                cursor.execute(_HEALTH, (f"feed_{source}", last, lag))
         self.conn.commit()
         self.last_ok[key] = now
 

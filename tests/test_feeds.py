@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from polyweather.data.feeds import jma_blocks, parse_fmi, parse_jma, parse_nea
+from polyweather.data.feeds import FeedObservation, jma_blocks, parse_fmi, parse_jma, parse_nea
 from polyweather.domain.stations import trading_stations
 from scripts.feed_latency_report import Reading, half_move, new_highs
+from scripts.probe_feeds import Probe
 
 FMI_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0"
@@ -80,6 +81,54 @@ def test_half_move_finds_the_midpoint_crossing_in_either_direction() -> None:
     assert half_move(times, [0.2, 0.3, 0.6, 0.8], T0, 0.2, 0.8) == times[2]
     assert half_move(times, [0.8, 0.7, 0.4, 0.2], T0, 0.8, 0.2) == times[2]
     assert half_move(times, [0.2, 0.3, 0.4, 0.45], T0, 0.2, 0.8) is None
+
+
+class _Cursor:
+    def __init__(self, calls: list[tuple[str, object]]) -> None:
+        self.calls = calls
+
+    def __enter__(self) -> _Cursor:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def executemany(self, sql: str, rows: object) -> None:
+        self.calls.append(("many", (sql, list(rows))))
+
+    def execute(self, sql: str, params: object) -> None:
+        self.calls.append(("one", (sql, params)))
+
+
+class _HealthConn:
+    def __init__(self, calls: list[tuple[str, object]]) -> None:
+        self.calls = calls
+
+    def cursor(self) -> _Cursor:
+        return _Cursor(self.calls)
+
+    def commit(self) -> None:
+        self.calls.append(("commit", None))
+
+
+def test_probe_records_feed_heartbeats_but_not_metar_ones() -> None:
+    calls: list[tuple[str, object]] = []
+    probe = Probe(_HealthConn(calls), 30.0)
+    seen = T0 + timedelta(seconds=30)
+    probe._store(
+        "fmi:EFHK",
+        seen,
+        [(FeedObservation("fmi", "EFHK", T0, 1.2), None)],
+    )
+    assert calls[-1] == ("commit", None)
+    assert calls[-2][0] == "one"
+    sql, params = calls[-2][1]
+    assert "data_health" in sql
+    assert params == ("feed_fmi", T0, 30)
+
+    calls.clear()
+    probe._store("metar", seen, [(FeedObservation("metar", "EFHK", T0, 1.2), "METAR")])
+    assert [kind for kind, _ in calls] == ["many", "commit"]
 
 
 def test_nea_keeps_only_the_requested_station_in_utc() -> None:

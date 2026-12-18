@@ -60,6 +60,9 @@ DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
         ENGINE_MAX_AGE_S, "critical", "live engine cycle", optional=True
     ),
     "metar_iem": HealthThreshold(129_600, "warning", "IEM METAR archive", optional=True),
+    "feed_fmi": HealthThreshold(5_400, "warning", "FMI feed probe", optional=True),
+    "feed_jma": HealthThreshold(5_400, "warning", "JMA feed probe", optional=True),
+    "feed_nea": HealthThreshold(5_400, "warning", "NEA feed probe", optional=True),
     "db_backup": HealthThreshold(93_600, "critical", "daily database backup"),
     # 13 h covers two missed 6 h timer runs.
     **{

@@ -128,6 +128,9 @@ All notable changes to PolyWeather are documented here. The format follows
 - On a small account, a consensus entry that misses the exchange minimum at
   its stake fraction uses the remaining event cap to buy the minimum instead
   of skipping the trade.
+- The feed probe records a `data_health` heartbeat per high-frequency source
+  (`feed_fmi`, `feed_jma`, `feed_nea`), and `healthcheck` warns when one stops
+  publishing.
 - `scripts/consensus_report.py` defaults its thresholds to the active
   `ENGINE_CONSENSUS_*` settings and compares the ask directly with
   `max_price`, so asks exactly at the limit are no longer dropped.
