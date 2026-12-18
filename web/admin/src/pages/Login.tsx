@@ -3,11 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, queryKeys } from "@/api/client";
 import markUrl from "@/assets/brand/mark.svg";
-
-function safeNext(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
-  return value;
-}
+import { safeNext } from "@/lib/safeNext";
 
 export function LoginPage() {
   const navigate = useNavigate();

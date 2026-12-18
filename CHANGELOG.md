@@ -97,6 +97,10 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Dashboard login and client navigation now reject encoded, control-character,
+  backslash and protocol-relative `next` paths the same way as the server. The
+  pre-paint theme bootstrap moved to an external script so the Content Security
+  Policy no longer needs `'unsafe-inline'` for scripts.
 - Engine config rejects non-finite floats and fractional or non-finite
   integer settings instead of accepting `nan`/`inf` or truncating decimals.
 - Observation freshness and the next-report guard now use the report's

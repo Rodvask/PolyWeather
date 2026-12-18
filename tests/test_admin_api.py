@@ -76,6 +76,13 @@ def test_meta_is_public(client: TestClient) -> None:
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_security_headers_forbid_inline_scripts(client: TestClient) -> None:
+    response = client.get("/api/v1/meta")
+    csp = response.headers["content-security-policy"]
+    assert "script-src 'self';" in csp
+    assert "script-src 'self' 'unsafe-inline'" not in csp
+
+
 def test_api_requires_session(client: TestClient) -> None:
     response = client.get("/api/v1/summary")
     assert response.status_code == 401
