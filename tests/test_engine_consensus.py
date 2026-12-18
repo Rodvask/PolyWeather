@@ -24,7 +24,7 @@ from polyweather.engine.decide import (
     fee_per_share,
     plan_exit,
 )
-from scripts.consensus_report import candidates, replay
+from scripts.consensus_report import candidates, configured_rule, replay
 
 POLICY = Policy(fair_value_exit=False)
 RULE = ConsensusRule()
@@ -169,6 +169,24 @@ def test_config_reads_the_brake_and_reset_time() -> None:
         load_config({"ENGINE_CONSENSUS_RESET_AT": "2026-12-15T00:00"})  # no offset
     with pytest.raises(ConfigError):
         load_config({"ENGINE_CONSENSUS_RESET_AT": "tomorrow"})
+
+
+def test_replay_includes_an_ask_at_the_max_price() -> None:
+    slot = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
+    rows = [("a", date(2026, 12, 14), slot, 0.03, 0.12, 0.14, 0.95, False)]
+    result = replay(candidates(rows), min_market=0.85, min_model=0.95, max_price=0.95)
+    assert (result.events, result.losses) == (1, 0)
+
+
+def test_report_defaults_follow_the_active_engine_settings() -> None:
+    assert configured_rule({}) == (0.85, 0.95, 0.95)
+    assert configured_rule(
+        {
+            "ENGINE_CONSENSUS_MIN_MARKET": "0.90",
+            "ENGINE_CONSENSUS_MIN_MODEL": "0.96",
+            "ENGINE_CONSENSUS_MAX_PRICE": "0.93",
+        }
+    ) == (0.90, 0.96, 0.93)
 
 
 def test_replay_buys_the_first_qualifying_side_per_event() -> None:

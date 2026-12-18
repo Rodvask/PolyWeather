@@ -19,7 +19,9 @@ Example:
 from __future__ import annotations
 
 import argparse
+import os
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -31,6 +33,21 @@ from polyweather.storage import default_dsn
 FEE_RATE = 0.01
 
 
+def configured_rule(env: Mapping[str, str] | None = None) -> tuple[float, float, float]:
+    """``(min_market, min_model, max_price)`` from the active engine settings."""
+    source = os.environ if env is None else env
+
+    def value(name: str, default: float) -> float:
+        raw = source.get(name, "").strip()
+        return float(raw) if raw else default
+
+    return (
+        value("ENGINE_CONSENSUS_MIN_MARKET", 0.85),
+        value("ENGINE_CONSENSUS_MIN_MODEL", 0.95),
+        value("ENGINE_CONSENSUS_MAX_PRICE", 0.95),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Candidate:
     event_id: str
@@ -39,6 +56,7 @@ class Candidate:
     model: float
     market: float
     cost: float
+    ask: float
     won: bool
 
 
@@ -53,7 +71,7 @@ def candidates(rows) -> list[Candidate]:
             if ask is None or ask <= 0.0 or ask >= 1.0:
                 continue
             cost = ask + fee_per_share(ask, FEE_RATE)
-            out.append(Candidate(event_id, target_date, slot, model, market, cost, won))
+            out.append(Candidate(event_id, target_date, slot, model, market, cost, ask, won))
     return out
 
 
@@ -78,7 +96,7 @@ def replay(
         if (
             item.market >= min_market
             and item.model >= min_model
-            and item.cost - fee_per_share(item.cost, FEE_RATE) <= max_price + 1e-9
+            and item.ask <= max_price + 1e-9
         ):
             first.setdefault(item.event_id, item)
     by_day: dict[date, float] = defaultdict(float)
@@ -153,9 +171,10 @@ def main() -> int:
     parser.add_argument("--dsn", default=default_dsn())
     parser.add_argument("--days", type=float, default=14.0)
     parser.add_argument("--mode", default="paper")
-    parser.add_argument("--min-market", type=float, default=0.85)
-    parser.add_argument("--min-model", type=float, default=0.95)
-    parser.add_argument("--max-price", type=float, default=0.95)
+    min_market, min_model, max_price = configured_rule()
+    parser.add_argument("--min-market", type=float, default=min_market)
+    parser.add_argument("--min-model", type=float, default=min_model)
+    parser.add_argument("--max-price", type=float, default=max_price)
     args = parser.parse_args()
     since = datetime.now(UTC) - timedelta(days=args.days)
     with psycopg.connect(args.dsn, autocommit=True) as conn:

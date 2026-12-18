@@ -128,6 +128,9 @@ All notable changes to PolyWeather are documented here. The format follows
 - On a small account, a consensus entry that misses the exchange minimum at
   its stake fraction uses the remaining event cap to buy the minimum instead
   of skipping the trade.
+- `scripts/consensus_report.py` defaults its thresholds to the active
+  `ENGINE_CONSENSUS_*` settings and compares the ask directly with
+  `max_price`, so asks exactly at the limit are no longer dropped.
 - Predictions record the ask of both sides, and `scripts/consensus_report.py`
   replays the consensus rule on every resolved bracket, over nearby
   thresholds and against the engine's own consensus fills.
