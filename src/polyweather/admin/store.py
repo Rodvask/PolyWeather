@@ -88,7 +88,8 @@ ORDER BY p.opened_at DESC, p.token_id
 
 _CYCLE_COLUMNS = """
     cycle_id, started_at, finished_at, events, candidates, orders, halted,
-    cash, exposure, mark_value, equity, errors, skill
+    cash, exposure, mark_value, equity, errors, skill,
+    config->>'strategy' AS strategy
 """
 
 
@@ -410,6 +411,8 @@ class AdminStore:
             "equity": _f(row["equity"]),
             "errors": errors,
             "skill": row["skill"],
+            # Older cycles recorded no strategy; null means unknown, not edge.
+            "strategy": row["strategy"],
         }
 
     def event_status_counts(self, since: date) -> dict[str, int]:

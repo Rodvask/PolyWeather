@@ -45,6 +45,17 @@ function statusFor(summary: Summary): StatusModel {
       link: { to: "/system", label: "Open System" },
     };
   }
+  if (cycle.strategy === "consensus") {
+    // Consensus follows strong market favourites, so the model-vs-market skill
+    // gate does not apply; its brake and loss limit surface as cycle errors.
+    return {
+      tone: "ok",
+      label: "Entries active",
+      heading: "Consensus strategy.",
+      copy: "Entries follow strong market favourites the model confirms; the skill gate does not apply.",
+      link: { to: "/strategy", label: "Open Strategy" },
+    };
+  }
   const skill = cycle.skill;
   if (skill && skill.min_n !== 0 && !skill.allows_entries) {
     const losses =

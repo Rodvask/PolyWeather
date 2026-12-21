@@ -34,6 +34,12 @@ All notable changes to PolyWeather are documented here. The format follows
   made one loss erase about ten wins; the lower gate and exposure cap bound
   both a single loss and a cluster of simultaneous losses.
 
+### Fixed
+
+- The Today status banner no longer shows "Entries paused" for the
+  consensus strategy, which the model-vs-market skill gate does not
+  govern. Cycle payloads in the admin API now include `strategy`.
+
 ## [0.5.0] - 2026-12-18
 
 Closes review gaps across Docker backups, live-mode validation, SELL

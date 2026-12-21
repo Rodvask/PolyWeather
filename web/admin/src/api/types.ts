@@ -47,6 +47,8 @@ export interface Cycle {
   errors: string[];
   /** Model against market measured at the start of the cycle; null before it was recorded. */
   skill: Skill | null;
+  /** Strategy the cycle ran (`edge` or `consensus`); null on cycles that predate it. */
+  strategy: string | null;
 }
 
 export interface Skill {

@@ -202,7 +202,7 @@ def book(conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
         NOW - timedelta(minutes=1),
         101,
         errors=["book timeout"],
-        config={"edge_min": 0.05, "max_open_tail": 0.04},
+        config={"edge_min": 0.05, "max_open_tail": 0.04, "strategy": "consensus"},
     )
     _cycle(conn, "live", NOW - timedelta(minutes=1), 20)
 
@@ -407,6 +407,7 @@ def test_summary_derives_cash_equity_and_today_pnl(book: psycopg.Connection[Any]
     assert kpis["orders_today"] == 5
     assert summary["last_cycle"]["errors"] == ["book timeout"]
     assert summary["last_cycle"]["age_s"] == pytest.approx(60)
+    assert summary["last_cycle"]["strategy"] == "consensus"
     assert [point["equity"] for point in summary["curve"]] == [100, 104, 98, 101]
 
 
@@ -618,7 +619,13 @@ def test_system_reports_cycles_config_and_metar(book: psycopg.Connection[Any]) -
     payload = AdminStore(book).system("paper", NOW)
     assert len(payload["cycles"]) == 4
     assert payload["cycles"][0]["duration_s"] == pytest.approx(4)
-    assert payload["config"] == {"edge_min": 0.05, "max_open_tail": 0.04}
+    assert payload["config"] == {
+        "edge_min": 0.05,
+        "max_open_tail": 0.04,
+        "strategy": "consensus",
+    }
+    assert payload["cycles"][0]["strategy"] == "consensus"
+    assert payload["cycles"][1]["strategy"] is None
     assert payload["stats_24h"]["cycles"] == 3
     assert payload["stats_24h"]["error_cycles"] == 1
     (metar,) = payload["metar"]
