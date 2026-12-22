@@ -1,11 +1,18 @@
 """Behavioural checks for docker/backup.sh with the Postgres tools stubbed."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
+import psycopg
+import pytest
+
+from polyweather.storage.postgres import apply_migrations
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "docker" / "backup.sh"
+DSN = os.getenv("TEST_DATABASE_URL")
 
 # pg_dump must create the file it is asked to write, as the real tool does.
 PG_DUMP_STUB = """#!/bin/sh
@@ -96,3 +103,14 @@ def test_default_compose_stack_runs_the_backup_loop() -> None:
     backup = compose.split("\n  backup:\n", 1)[1].split("\n  web:\n", 1)[0]
     assert "profiles:" not in backup
     assert "restart: unless-stopped" in backup
+
+
+@pytest.mark.skipif(not DSN, reason="TEST_DATABASE_URL not set")
+def test_restore_check_queries_tables_of_the_current_schema() -> None:
+    verify = SCRIPT.read_text(encoding="utf-8").split("verify_restore() {", 1)[1].split("\n}", 1)[0]
+    tables = re.findall(r"SELECT count\(\*\) FROM (\w+)\"", verify)
+    assert tables
+    with psycopg.connect(DSN) as conn:
+        apply_migrations(conn)
+        for table in tables:
+            assert conn.execute("SELECT to_regclass(%s)", (table,)).fetchone() != (None,), table

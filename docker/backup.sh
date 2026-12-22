@@ -100,12 +100,13 @@ verify_restore() {
     trap 'psql -X -q -d postgres -c "DROP DATABASE IF EXISTS $VERIFY_DB" >/dev/null' EXIT
     pg_restore --no-owner --exit-on-error -d "$VERIFY_DB" "$dump"
     tables=$(psql -X -At -d "$VERIFY_DB" -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
-    labels=$(psql -X -At -d "$VERIFY_DB" -c "SELECT count(*) FROM settlement_labels")
-    if [ "$tables" -eq 0 ] || [ "$labels" -eq 0 ]; then
-        echo "backup: restore check failed tables=$tables settlement_labels=$labels" >&2
+    cycles=$(psql -X -At -d "$VERIFY_DB" -c "SELECT count(*) FROM engine_cycles")
+    metars=$(psql -X -At -d "$VERIFY_DB" -c "SELECT count(*) FROM metar_reports")
+    if [ "$cycles" -eq 0 ] || [ "$metars" -eq 0 ]; then
+        echo "backup: restore check failed tables=$tables engine_cycles=$cycles metar_reports=$metars" >&2
         return 1
     fi
-    echo "backup: restore ok dump=$dump tables=$tables settlement_labels=$labels"
+    echo "backup: restore ok dump=$dump tables=$tables engine_cycles=$cycles metar_reports=$metars"
 }
 
 case "${1:-}" in

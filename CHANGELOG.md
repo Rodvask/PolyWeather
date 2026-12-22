@@ -39,6 +39,8 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- `docker/backup.sh --verify` checks tables that still exist; it always failed
+  since `settlement_labels` was dropped.
 - `scripts/consensus_report.py` replays the lower-bound gate the engine
   trades instead of the point estimate. Predictions recorded before migration
   `0043` lack the bounds and are left out of the replay.
