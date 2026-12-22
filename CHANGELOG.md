@@ -36,6 +36,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- The expected-high range on the dashboard weighs the analog and forecast
+  distributions by `ENGINE_FORECAST_WEIGHT`; the larger sample no longer
+  dilutes the other.
 - The Today status banner no longer shows "Entries paused" for the
   consensus strategy, which the model-vs-market skill gate does not
   govern. Cycle payloads in the admin API now include `strategy`.

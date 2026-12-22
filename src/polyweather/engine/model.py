@@ -374,14 +374,14 @@ class BlendedEstimate:
         if not 0.0 <= q <= 1.0:
             raise ValueError("q must be within [0, 1]")
         weight = self.forecast_weight
-        total = (1.0 - weight) * self.analog.n + weight * self.forecast.n
         cumulative = 0.0
         rises = sorted(set(self.analog.counts) | set(self.forecast.counts))
         for rise in rises:
-            cumulative += (1.0 - weight) * self.analog.counts.get(
-                rise, 0
-            ) + weight * self.forecast.counts.get(rise, 0)
-            if cumulative >= q * total - 1e-9:
+            # Shares, not counts: the two samples differ in size.
+            analog_share = self.analog.counts.get(rise, 0) / self.analog.n
+            forecast_share = self.forecast.counts.get(rise, 0) / self.forecast.n
+            cumulative += (1.0 - weight) * analog_share + weight * forecast_share
+            if cumulative >= q - 1e-9:
                 return rise
         return rises[-1]
 

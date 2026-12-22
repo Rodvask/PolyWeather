@@ -277,6 +277,16 @@ def test_forecast_rise_cancels_grid_bias_and_converts_to_settlement_unit() -> No
     ) is None
 
 
+def test_blended_quantile_weighs_distributions_not_sample_sizes() -> None:
+    # More analog days than ensemble members must not dilute the forecast weight.
+    analog = RiseEstimate(n=300, counts={0: 300}, conditioned_on_gap=True)
+    forecast = RiseEstimate(n=50, counts={3: 50}, conditioned_on_gap=False)
+    blended = BlendedEstimate(analog, forecast, 0.35)
+    assert blended.quantile(0.65) == 0
+    assert blended.quantile(0.8) == 3
+    assert blended.quantile(1.0) == 3
+
+
 def test_blended_estimate_and_probabilities_use_configured_weight() -> None:
     analog = RiseEstimate(n=100, counts={0: 80, 2: 20}, conditioned_on_gap=False)
     forecast = RiseEstimate(n=100, counts={0: 0, 2: 100}, conditioned_on_gap=False)
