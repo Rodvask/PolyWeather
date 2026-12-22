@@ -9,7 +9,7 @@ PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin
 # IEM METAR archive: fills gaps in the history the engine's rise model reads.
 15 6,18 * * * cd /app && /app/.venv/bin/python scripts/backfill_iem.py --recent-days 3
 
-# Raw WSS L2 retention: cutoff-only, snapshot-aware reporting must fail closed.
+# Drains the L2 snapshots recorded before the collector stopped storing them.
 20 0,6,12,18 * * * cd /app && /app/.venv/bin/python scripts/prune_wss_book_updates.py --apply --keep-hours 30 --batch-size 100000
 
 # Raw top-of-book retention.

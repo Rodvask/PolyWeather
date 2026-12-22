@@ -146,16 +146,3 @@ class WssBookLevel:
     price: str
     size: str
     order_id: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class WssBookUpdateRecord:
-    token_id: str
-    instrument_id: str
-    market_id: str | None
-    observed_at: datetime
-    received_at: datetime
-    sequence: int | None = None
-    source: str = "wss"
-    is_snapshot: bool = False
-    levels: tuple[WssBookLevel, ...] = ()

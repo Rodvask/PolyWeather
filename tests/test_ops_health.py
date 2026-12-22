@@ -121,22 +121,15 @@ def test_live_engine_is_checked_only_once_it_has_run() -> None:
     assert [issue.severity for issue in issues] == ["critical"]
 
 
-def test_wss_quotes_page_but_book_snapshots_only_warn() -> None:
-    quiet = [
-        HealthRow("wss_quotes", "ok", NOW - timedelta(seconds=600)),
-        HealthRow("wss_book", "ok", NOW - timedelta(seconds=600)),
-    ]
-    assert evaluate_health(quiet, now=NOW, required={"wss_quotes", "wss_book"}) == []
+def test_stale_wss_quotes_page_and_the_retired_book_source_is_ignored() -> None:
+    # Databases upgraded from older versions keep the last ``wss_book`` row.
+    retired = HealthRow("wss_book", "ok", NOW - timedelta(days=30))
+    quiet = [HealthRow("wss_quotes", "ok", NOW - timedelta(seconds=600)), retired]
+    assert evaluate_health(quiet, now=NOW, required={"wss_quotes"}) == []
 
-    stale = [
-        HealthRow("wss_quotes", "ok", NOW - timedelta(seconds=901)),
-        HealthRow("wss_book", "ok", NOW - timedelta(seconds=901)),
-    ]
-    issues = evaluate_health(stale, now=NOW, required={"wss_quotes", "wss_book"})
-    assert sorted((issue.source, issue.severity) for issue in issues) == [
-        ("wss_book", "warning"),
-        ("wss_quotes", "critical"),
-    ]
+    stale = [HealthRow("wss_quotes", "ok", NOW - timedelta(seconds=901)), retired]
+    issues = evaluate_health(stale, now=NOW, required={"wss_quotes"})
+    assert [(issue.source, issue.severity) for issue in issues] == [("wss_quotes", "critical")]
 
 
 def test_each_pruned_table_has_its_own_threshold() -> None:

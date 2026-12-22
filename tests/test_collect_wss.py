@@ -14,8 +14,7 @@ from decimal import Decimal
 import pytest
 
 from polyweather.data.gamma import GammaEvent, parse_gamma_event
-from polyweather.data.wss import snapshot_sequence
-from polyweather.domain.models import QuoteTickRecord, TradeTickRecord, WssBookUpdateRecord
+from polyweather.domain.models import QuoteTickRecord, TradeTickRecord
 from scripts import collect_wss
 from scripts.collect_wss import _tracked_events
 
@@ -174,7 +173,6 @@ def _args(*, seconds: float) -> argparse.Namespace:
     return argparse.Namespace(
         dsn="postgresql://unused/test",
         seconds=seconds,
-        snapshot_seconds=60.0,
         quote_seconds=10.0,
         rediscover_minutes=60.0,
         dry_run=False,
@@ -195,16 +193,12 @@ class _Recorder:
     def __init__(self) -> None:
         self.quotes: list[QuoteTickRecord] = []
         self.trades: list[TradeTickRecord] = []
-        self.book_updates: list[WssBookUpdateRecord] = []
 
     def enqueue_quote(self, record: QuoteTickRecord) -> None:
         self.quotes.append(record)
 
     def enqueue_trade(self, record: TradeTickRecord) -> None:
         self.trades.append(record)
-
-    def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
-        self.book_updates.append(record)
 
 
 class _FailingRecorder(_Recorder):
@@ -227,22 +221,13 @@ class _FailingRecorder(_Recorder):
         self._maybe_fail("trade")
         super().enqueue_trade(record)
 
-    def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
-        self._maybe_fail("book")
-        super().enqueue_book_update(record)
-
 
 def _cache(
     recorder: _Recorder,
     *,
-    snapshot_seconds: float = 60.0,
     quote_seconds: float = 10.0,
 ) -> collect_wss.BookCache:
-    cache = collect_wss.BookCache(
-        recorder,
-        snapshot_seconds=snapshot_seconds,
-        quote_seconds=quote_seconds,
-    )
+    cache = collect_wss.BookCache(recorder, quote_seconds=quote_seconds)
     cache.start_connection(
         {"0xmarket-yes-token.POLYMARKET": "yes-token"},
         {"yes-token": "market-1"},
@@ -250,7 +235,7 @@ def _cache(
     return cache
 
 
-def test_first_book_writes_quote_and_snapshot() -> None:
+def test_first_book_writes_a_quote() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
     received_at = T0 + timedelta(milliseconds=255)
@@ -265,74 +250,6 @@ def test_first_book_writes_quote_and_snapshot() -> None:
     assert (quote.bid_price, quote.bid_size) == (Decimal("0.09"), Decimal("163939.58"))
     assert (quote.ask_price, quote.ask_size) == (Decimal("0.98"), Decimal("13229.55"))
     assert quote.received_at == received_at
-
-    assert len(recorder.book_updates) == 1
-    snapshot = recorder.book_updates[0]
-    assert snapshot.is_snapshot is True
-    assert snapshot.token_id == "yes-token"
-    assert snapshot.sequence == snapshot_sequence(T0)
-    assert [(level.side, level.price, level.size) for level in snapshot.levels] == [
-        ("BUY", "0.08", "33343.4"),
-        ("BUY", "0.09", "163939.58"),
-        ("SELL", "0.98", "13229.55"),
-        ("SELL", "0.99", "218442.27"),
-    ]
-
-
-def test_snapshot_throttled_within_interval_but_quotes_continue() -> None:
-    recorder = _Recorder()
-    cache = _cache(recorder)
-    cache.handle(_book_message(), received_at=T0)
-
-    cache.handle(
-        _price_change(price="0.10", size="5"),
-        received_at=T0 + timedelta(seconds=30),
-    )
-
-    assert len(recorder.book_updates) == 1
-    assert [quote.bid_price for quote in recorder.quotes] == [
-        Decimal("0.09"),
-        Decimal("0.10"),
-    ]
-
-
-def test_snapshot_written_after_interval_when_book_changed() -> None:
-    recorder = _Recorder()
-    cache = _cache(recorder)
-    cache.handle(_book_message(), received_at=T0)
-    changed_at = T0 + timedelta(seconds=61)
-    cache.handle(
-        _price_change(
-            price="0.10",
-            size="5",
-            timestamp=str(int(changed_at.timestamp() * 1000)),
-        ),
-        received_at=changed_at,
-    )
-
-    assert len(recorder.book_updates) == 2
-    latest = recorder.book_updates[1]
-    assert latest.is_snapshot is True
-    assert latest.observed_at == changed_at
-    assert latest.received_at == changed_at
-    assert latest.sequence != recorder.book_updates[0].sequence
-    assert ("BUY", "0.10", "5") in [
-        (level.side, level.price, level.size) for level in latest.levels
-    ]
-
-
-def test_snapshot_skipped_after_interval_when_book_unchanged() -> None:
-    recorder = _Recorder()
-    cache = _cache(recorder)
-    cache.handle(_book_message(), received_at=T0)
-
-    cache.handle(
-        _price_change(price="0.08", size="33343.4"),
-        received_at=T0 + timedelta(seconds=120),
-    )
-
-    assert len(recorder.book_updates) == 1
-    assert len(recorder.quotes) == 1
 
 
 def test_first_quote_of_a_connection_emits_immediately() -> None:
@@ -411,7 +328,6 @@ def test_pending_top_emitted_on_next_message_with_its_own_venue_time() -> None:
         received_at=changed_at,
     )
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 1
 
     # The next message for this token need not change the top: the pending
     # state is still flushed, with the venue time it was observed at.
@@ -523,7 +439,7 @@ def test_cli_rejects_non_positive_rediscover_minutes(
     assert "--rediscover-minutes must be positive" in capsys.readouterr().err
 
 
-def test_deeper_level_change_does_not_emit_quote_but_marks_book() -> None:
+def test_deeper_level_change_does_not_emit_quote() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
     cache.handle(_book_message(), received_at=T0)
@@ -538,7 +454,6 @@ def test_deeper_level_change_does_not_emit_quote_but_marks_book() -> None:
     )
 
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 2
 
 
 def test_price_change_before_book_snapshot_is_ignored() -> None:
@@ -551,7 +466,6 @@ def test_price_change_before_book_snapshot_is_ignored() -> None:
     )
 
     assert recorder.quotes == []
-    assert recorder.book_updates == []
 
 
 def test_reconnect_resets_book_until_next_snapshot() -> None:
@@ -576,7 +490,6 @@ def test_reconnect_resets_book_until_next_snapshot() -> None:
         received_at=T0 + timedelta(seconds=90),
     )
     assert len(recorder.quotes) == 2
-    assert len(recorder.book_updates) == 2
 
 
 def test_last_trade_price_emits_trade_tick() -> None:
@@ -605,7 +518,6 @@ def test_invalid_message_is_skipped_without_killing_the_stream() -> None:
     )
     cache.handle(_book_message(), received_at=T0)
 
-    assert len(recorder.book_updates) == 1
     assert len(recorder.quotes) == 1
 
 
@@ -629,7 +541,6 @@ def test_malformed_message_is_skipped_without_killing_the_stream(
     cache.handle(_book_message(), received_at=T0)
 
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 1
     assert "failed to process market event price_change" in caplog.text
 
 
@@ -644,9 +555,9 @@ def test_failed_message_drops_the_half_applied_book_until_next_snapshot() -> Non
     cache.handle(_price_change(price="0.11", size="5"), received_at=T0 + timedelta(seconds=60))
 
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 1
     cache.handle(_book_message(), received_at=T0 + timedelta(seconds=90))
-    assert len(recorder.book_updates) == 2
+    cache.handle(_price_change(price="0.12", size="5"), received_at=T0 + timedelta(seconds=120))
+    assert [quote.bid_price for quote in recorder.quotes] == [Decimal("0.09"), Decimal("0.12")]
 
 
 # --- timer flush and handler failures ---------------------------------------
@@ -687,38 +598,6 @@ def test_timer_flush_stores_a_quiet_tokens_pending_quote_with_its_venue_time() -
     assert len(recorder.quotes) == 2
 
 
-def test_timer_flush_stores_a_pending_snapshot_with_its_venue_time() -> None:
-    recorder = _Recorder()
-    cache = _cache(recorder)
-    cache.handle(_book_message(), received_at=T0)
-
-    changed_at = T0 + timedelta(seconds=30)
-    cache.handle(
-        _price_change(
-            price="0.10",
-            size="5",
-            timestamp=str(int(changed_at.timestamp() * 1000)),
-        ),
-        received_at=changed_at,
-    )
-    assert len(recorder.book_updates) == 1
-
-    quiet_at = T0 + timedelta(seconds=61)
-    assert cache.flush_pending(now=quiet_at) == 1
-
-    assert len(recorder.book_updates) == 2
-    snapshot = recorder.book_updates[1]
-    assert snapshot.is_snapshot is True
-    assert snapshot.observed_at == changed_at
-    assert snapshot.received_at == quiet_at
-    assert ("BUY", "0.10", "5") in [
-        (level.side, level.price, level.size) for level in snapshot.levels
-    ]
-
-    assert cache.flush_pending(now=T0 + timedelta(seconds=200)) == 0
-    assert len(recorder.book_updates) == 2
-
-
 def test_timer_flush_writes_nothing_without_pending_state() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
@@ -729,10 +608,9 @@ def test_timer_flush_writes_nothing_without_pending_state() -> None:
 
     assert cache.flush_pending(now=T0 + timedelta(seconds=120)) == 0
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 1
 
 
-def test_forgetting_a_book_keeps_a_pending_quote_and_drops_the_snapshot() -> None:
+def test_forgetting_a_book_keeps_a_pending_quote() -> None:
     recorder = _Recorder()
     cache = _cache(recorder)
     cache.handle(_book_message(), received_at=T0)
@@ -745,12 +623,11 @@ def test_forgetting_a_book_keeps_a_pending_quote_and_drops_the_snapshot() -> Non
         ),
         received_at=changed_at,
     )
-    # A pending top of book and a changed book are waiting for the timer.
+    # A pending top of book is waiting for the timer.
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 1
 
     # A malformed book resets the token: the reset book's levels were never
-    # observed, so no timer flush may derive a snapshot from them.
+    # observed, so no timer flush may derive a quote from them.
     forgotten_at = T0 + timedelta(seconds=5)
     cache.handle(
         _book_message() | {"bids": [{"price": "oops", "size": "1"}]},
@@ -766,7 +643,6 @@ def test_forgetting_a_book_keeps_a_pending_quote_and_drops_the_snapshot() -> Non
     ]
     assert recorder.quotes[1].observed_at == changed_at
     assert recorder.quotes[1].received_at == forgotten_at
-    assert len(recorder.book_updates) == 1
 
 
 def test_forgotten_book_is_re_requested_at_most_once_per_interval() -> None:
@@ -818,7 +694,7 @@ def test_reconnect_drops_queued_book_requests() -> None:
 
 def test_subscription_update_drops_queued_book_requests_of_removed_tokens() -> None:
     recorder = _Recorder()
-    cache = collect_wss.BookCache(recorder, snapshot_seconds=60.0, quote_seconds=10.0)
+    cache = collect_wss.BookCache(recorder, quote_seconds=10.0)
     cache.start_connection(
         {
             "0xmarket-yes-token.POLYMARKET": "yes-token",
@@ -853,7 +729,7 @@ def test_subscription_update_keeps_its_token_lists_when_the_flush_fails(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     recorder = _FailingRecorder()
-    cache = collect_wss.BookCache(recorder, snapshot_seconds=60.0, quote_seconds=10.0)
+    cache = collect_wss.BookCache(recorder, quote_seconds=10.0)
     cache.start_connection(
         {
             "0xmarket-yes-token.POLYMARKET": "yes-token",
@@ -905,14 +781,14 @@ def test_pending_top_from_the_failing_message_is_not_stored(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     recorder = _FailingRecorder()
-    cache = _cache(recorder, snapshot_seconds=1.0)
+    cache = _cache(recorder)
     cache.handle(_book_message(), received_at=T0)
 
-    # The price change applies its level, then its snapshot fails: the top it
+    # The price change applies its level, then storing its quote fails: the top it
     # left pending was read from a book that may be half applied, so storing it
     # would publish a state the venue never sent.
-    recorder.fail_next = "book"
-    failing_at = T0 + timedelta(seconds=2)
+    recorder.fail_next = "quote"
+    failing_at = T0 + timedelta(seconds=11)
     with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
         cache.handle(
             _price_change(
@@ -929,14 +805,13 @@ def test_pending_top_from_the_failing_message_is_not_stored(
     ]
     assert cache.flush_pending(now=failing_at + timedelta(seconds=30), force=True) == 0
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 1
 
 
 def test_pending_top_from_a_prior_message_survives_a_failing_message(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     recorder = _FailingRecorder()
-    cache = _cache(recorder, snapshot_seconds=1.0)
+    cache = _cache(recorder)
     cache.handle(_book_message(), received_at=T0)
     observed_at = T0 + timedelta(seconds=2)
     cache.handle(
@@ -949,12 +824,11 @@ def test_pending_top_from_a_prior_message_survives_a_failing_message(
     )
     # Inside the quote interval: the top of book waits for the timer.
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 2
 
     # The next message moves the top again and then fails, so only the top the
     # successful message observed may be stored.
-    recorder.fail_next = "book"
-    failing_at = observed_at + timedelta(seconds=1)
+    recorder.fail_next = "quote"
+    failing_at = T0 + timedelta(seconds=11)
     with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
         cache.handle(
             _price_change(
@@ -978,15 +852,15 @@ def test_failing_message_stores_a_repeated_token_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     recorder = _FailingRecorder()
-    cache = _cache(recorder, snapshot_seconds=1.0)
+    cache = _cache(recorder)
     cache.handle(_book_message(), received_at=T0)
     observed_at = T0 + timedelta(seconds=2)
     cache.handle(_price_change(price="0.10", size="5"), received_at=observed_at)
 
     # The venue can name one asset twice: its prior top is stored once.
-    failing_at = observed_at + timedelta(seconds=1)
+    failing_at = T0 + timedelta(seconds=11)
     changes = _price_change(price="0.11", size="7")["price_changes"]
-    recorder.fail_next = "book"
+    recorder.fail_next = "quote"
     with caplog.at_level(logging.ERROR, logger="polyweather.wss"):
         cache.handle(
             _price_change(price="0.11", size="7") | {"price_changes": changes * 2},
@@ -1034,7 +908,7 @@ def test_unhashable_event_type_cannot_break_the_stream() -> None:
         ),
         received_at=T0 + timedelta(seconds=20),
     )
-    assert len(recorder.book_updates) == 1
+    assert len(recorder.quotes) == 1
     cache.handle(_book_message(), received_at=T0 + timedelta(seconds=60))
     cache.handle(
         _price_change(
@@ -1044,12 +918,12 @@ def test_unhashable_event_type_cannot_break_the_stream() -> None:
         ),
         received_at=T0 + timedelta(seconds=61),
     )
-    assert len(recorder.book_updates) == 2
+    assert len(recorder.quotes) == 2
 
 
 def test_subscription_update_flushes_only_the_removed_tokens() -> None:
     recorder = _Recorder()
-    cache = collect_wss.BookCache(recorder, snapshot_seconds=60.0, quote_seconds=10.0)
+    cache = collect_wss.BookCache(recorder, quote_seconds=10.0)
     cache.start_connection(
         {
             "0xmarket-yes-token.POLYMARKET": "yes-token",
@@ -1071,7 +945,6 @@ def test_subscription_update_flushes_only_the_removed_tokens() -> None:
             received_at=changed_at,
         )
     assert [quote.token_id for quote in recorder.quotes] == ["yes-token", "no-token"]
-    assert len(recorder.book_updates) == 2
 
     added, removed = cache.update_subscriptions(
         {"0xmarket-yes-token.POLYMARKET": "yes-token"},
@@ -1089,17 +962,6 @@ def test_subscription_update_flushes_only_the_removed_tokens() -> None:
     dropped_quote = recorder.quotes[2]
     assert (dropped_quote.bid_price, dropped_quote.bid_size) == (Decimal("0.10"), Decimal("5"))
     assert dropped_quote.observed_at == changed_at
-    assert [snapshot.token_id for snapshot in recorder.book_updates] == [
-        "yes-token",
-        "no-token",
-        "no-token",
-    ]
-    dropped_snapshot = recorder.book_updates[2]
-    assert dropped_snapshot.is_snapshot is True
-    assert dropped_snapshot.observed_at == changed_at
-    assert ("BUY", "0.10", "5") in [
-        (level.side, level.price, level.size) for level in dropped_snapshot.levels
-    ]
 
     # The kept token's throttles are untouched: its pending top waits for its
     # own quote interval instead of being forced out by the update.
@@ -1209,13 +1071,10 @@ def test_non_tick_error_on_a_book_mutating_event_forgets_the_book(
         received_at=later + timedelta(seconds=20),
     )
     assert len(recorder.quotes) == 1
-    assert len(recorder.book_updates) == 1
     assert cache.flush_pending(now=later + timedelta(seconds=30), force=True) == 0
-    assert len(recorder.book_updates) == 1
 
     cache.handle(_book_message(), received_at=later + timedelta(seconds=60))
     assert len(recorder.quotes) == 2
-    assert len(recorder.book_updates) == 2
 
 
 def test_non_tick_error_on_a_non_mutating_event_keeps_the_book(
@@ -1283,7 +1142,6 @@ def test_unsupported_events_and_unknown_tokens_are_ignored() -> None:
     cache.handle(_book_message() | {"asset_id": "other-token"}, received_at=T0)
 
     assert recorder.quotes == []
-    assert recorder.book_updates == []
 
 
 # --- Postgres batching writer ---------------------------------------------
@@ -1292,7 +1150,6 @@ def test_unsupported_events_and_unknown_tokens_are_ignored() -> None:
 class _FakeStore:
     def __init__(self) -> None:
         self.quotes: list[QuoteTickRecord] = []
-        self.book_updates: list[WssBookUpdateRecord] = []
         self.health_status: str | None = None
         self.health: dict[str, str] = {}
         self.commits = 0
@@ -1309,10 +1166,6 @@ class _FakeStore:
 
     def record_trade_ticks(self, records: list[object]) -> int:
         return 0
-
-    def record_wss_book_updates(self, records: list[WssBookUpdateRecord]) -> int:
-        self.book_updates.extend(records)
-        return len(records)
 
     def record_health(self, source: str, *, last_ts: object, status: str, lag_s: object) -> None:
         self.health_status = status
@@ -1392,32 +1245,11 @@ def test_flush_keeps_batch_and_marks_error_on_failure() -> None:
     )
     quotes = [quote]
     with pytest.raises(ConnectionError):
-        collect_wss.TickWriter._flush(store, quotes, [], [])
+        collect_wss.TickWriter._flush(store, quotes, [])
 
     assert quotes == [quote]
     assert store.rolled_back
     assert store.health_status == "error"
-
-
-def test_flush_records_book_update_and_health() -> None:
-    store = _FakeStore()
-    observed_at = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
-    received_at = datetime(2026, 11, 10, 12, 0, 1, tzinfo=UTC)
-    record = WssBookUpdateRecord(
-        token_id="token-1",
-        instrument_id="0xabc-token-1.POLYMARKET",
-        market_id="market-1",
-        sequence=7,
-        observed_at=observed_at,
-        received_at=received_at,
-        is_snapshot=True,
-    )
-
-    collect_wss.TickWriter._flush(store, [], [], [record])
-
-    assert store.book_updates == [record]
-    assert store.health == {"wss_book": "ok"}
-    assert store.commits == 1
 
 
 def test_backoff_is_capped_and_backs_off() -> None:
@@ -1689,7 +1521,6 @@ def test_run_flushes_pending_state_at_clean_shutdown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     quotes: list[QuoteTickRecord] = []
-    snapshots: list[WssBookUpdateRecord] = []
 
     class _Writer:
         def __init__(self, dsn: str, **kwargs: object) -> None:
@@ -1700,9 +1531,6 @@ def test_run_flushes_pending_state_at_clean_shutdown(
 
         def enqueue_trade(self, record: TradeTickRecord) -> None:
             del record
-
-        def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
-            snapshots.append(record)
 
         def close(self) -> None:
             return None
@@ -1745,12 +1573,6 @@ def test_run_flushes_pending_state_at_clean_shutdown(
     assert len(quotes) == 2
     assert (quotes[1].bid_price, quotes[1].bid_size) == (Decimal("0.10"), Decimal("5"))
     assert quotes[1].observed_at == changed_at
-    # The pending book change is stored at shutdown too, at its venue time.
-    assert len(snapshots) == 2
-    assert snapshots[1].observed_at == changed_at
-    assert ("BUY", "0.10", "5") in [
-        (level.side, level.price, level.size) for level in snapshots[1].levels
-    ]
 
 
 def test_shutdown_flushes_and_closes_the_writer_when_the_flusher_crashed(
@@ -1768,9 +1590,6 @@ def test_shutdown_flushes_and_closes_the_writer_when_the_flusher_crashed(
             quotes.append(record)
 
         def enqueue_trade(self, record: TradeTickRecord) -> None:
-            del record
-
-        def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
             del record
 
         def close(self) -> None:
@@ -1838,9 +1657,6 @@ def test_shutdown_closes_the_writer_when_the_final_flush_fails(
             del record
 
         def enqueue_trade(self, record: TradeTickRecord) -> None:
-            del record
-
-        def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
             del record
 
         def close(self) -> None:

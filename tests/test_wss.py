@@ -13,18 +13,15 @@ from decimal import Decimal
 import pytest
 
 from polyweather.data.wss import (
-    DEFAULT_SNAPSHOT_SECONDS,
     MARKET_WS_URL,
     PING_INTERVAL_S,
     WssTickError,
     book_levels_from_message,
-    book_snapshot_record,
     decode_messages,
     instrument_id_for_market,
     millis_to_datetime,
     price_change_levels,
     quote_record_from_top,
-    snapshot_sequence,
     subscription_frame,
     trade_record_from_message,
 )
@@ -81,7 +78,6 @@ LAST_TRADE = {
 def test_market_endpoint_and_cadence_constants() -> None:
     assert MARKET_WS_URL == "wss://ws-subscriptions-clob.polymarket.com/ws/market"
     assert PING_INTERVAL_S == 10.0
-    assert DEFAULT_SNAPSHOT_SECONDS == 60.0
 
 
 def test_subscription_frame_matches_documented_shape() -> None:
@@ -222,35 +218,3 @@ def test_trade_record_rejects_invalid_price() -> None:
             market_id=None,
             received_at=RECEIVED_AT,
         )
-
-
-def test_book_snapshot_record_is_snapshot_and_sorted() -> None:
-    record = book_snapshot_record(
-        token_id="yes-token",
-        instrument_id="0xabc-yes-token.POLYMARKET",
-        market_id="market-1",
-        bids={Decimal("0.09"): Decimal("10"), Decimal("0.08"): Decimal("5")},
-        asks={Decimal("0.98"): Decimal("7")},
-        observed_at=VENUE_TS,
-        received_at=RECEIVED_AT,
-    )
-
-    assert record.is_snapshot is True
-    assert record.observed_at == VENUE_TS
-    assert record.received_at == RECEIVED_AT
-    assert record.sequence == snapshot_sequence(VENUE_TS)
-    assert [(level.side, level.price, level.size) for level in record.levels] == [
-        ("BUY", "0.08", "5"),
-        ("BUY", "0.09", "10"),
-        ("SELL", "0.98", "7"),
-    ]
-
-
-def test_snapshot_sequence_is_deterministic_so_on_conflict_dedupes() -> None:
-    # The table's unique key is (token_id, observed_at, sequence) and Postgres
-    # treats NULLs as distinct, so the sequence must be non-null and stable.
-    assert snapshot_sequence(VENUE_TS) == snapshot_sequence(VENUE_TS)
-    assert snapshot_sequence(VENUE_TS) == 1782753357257
-    assert snapshot_sequence(datetime(2026, 6, 29, 17, 16, 57, 257000, tzinfo=UTC)) != (
-        snapshot_sequence(VENUE_TS)
-    )

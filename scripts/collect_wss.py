@@ -1,22 +1,20 @@
 #!/usr/bin/env python
-"""Collect CLOB quotes, trades, and periodic L2 snapshots.
+"""Collect CLOB top-of-book quotes and trades.
 
 The collector talks directly to Polymarket's public market WebSocket:
 ``book`` messages carry a full L2 snapshot per token, ``price_change``
 messages carry single-level updates, and ``last_trade_price`` messages carry
-trades. A local L2 book per token turns those messages into top-of-book
-``quote_ticks`` conflated to at most one row per token per
-``--quote-seconds``, ``trade_ticks``, and at most one full-book
-``wss_book_updates`` snapshot per token per ``--snapshot-seconds`` while the
-book changed. A background writer batches them into Postgres so the socket
-callback never blocks on database I/O.
+trades. A local L2 book per token, kept in memory only, turns those messages
+into top-of-book ``quote_ticks`` conflated to at most one row per token per
+``--quote-seconds``, and ``trade_ticks``. A background writer batches them into
+Postgres so the socket callback never blocks on database I/O.
 
 The connection is re-established with backoff and every reconnect re-runs
 discovery before resubscribing, so daily market roll keeps working. While a
 connection stays open, discovery is re-run every ``--rediscover-minutes`` and
 the new outcome ids are subscribed on the same socket (the market stream
 accepts incremental ``subscribe`` / ``unsubscribe`` frames), so a daily roll
-never depends on a reconnect. Pending quote and snapshot state is stored on a
+never depends on a reconnect. Pending quote state is stored on a
 timer, so a token that goes quiet does not keep its last state unpublished. A
 message that fails is logged and counted, forgets the books it may have
 half-applied when it can mutate them, and never ends the stream. A forgotten
@@ -55,12 +53,10 @@ from websockets.exceptions import WebSocketException
 
 from polyweather.data.gamma import GammaClient, GammaEvent
 from polyweather.data.wss import (
-    DEFAULT_SNAPSHOT_SECONDS,
     MARKET_WS_URL,
     PING_INTERVAL_S,
     WssTickError,
     book_levels_from_message,
-    book_snapshot_record,
     decode_messages,
     instrument_id_for_market,
     millis_to_datetime,
@@ -69,12 +65,7 @@ from polyweather.data.wss import (
     subscription_frame,
     trade_record_from_message,
 )
-from polyweather.domain.models import (
-    QuoteTickRecord,
-    TradeTickRecord,
-    WssBookLevel,
-    WssBookUpdateRecord,
-)
+from polyweather.domain.models import QuoteTickRecord, TradeTickRecord
 from polyweather.domain.slugs import parse_weather_event_slug
 from polyweather.domain.stations import trading_stations
 from polyweather.ops.wss_book import ReplayedBook
@@ -96,7 +87,7 @@ READ_IDLE_TIMEOUT_S = 60.0
 STABLE_CONNECTION_S = 60.0
 DEFAULT_QUOTE_SECONDS = 10.0
 FLUSH_INTERVAL_S = 1.0
-"""How often pending quote/snapshot state is stored without a new message."""
+"""How often pending quote state is stored without a new message."""
 DEFAULT_REDISCOVER_MINUTES = 60.0
 """How often markets are re-discovered on an open connection."""
 BOOK_MUTATING_EVENTS = frozenset({"book", "price_change"})
@@ -106,7 +97,7 @@ REFETCH_INTERVAL_S = 30.0
 REFETCH_POLL_S = 1.0
 """How often an open connection looks for a book it must re-request."""
 
-QueueItem = tuple[str, QuoteTickRecord | TradeTickRecord | WssBookUpdateRecord] | None
+QueueItem = tuple[str, QuoteTickRecord | TradeTickRecord] | None
 TopOfBook = tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]
 PendingTop = tuple[TopOfBook, datetime]
 
@@ -228,13 +219,10 @@ class TrackedToken:
     top: TopOfBook | None = None
     pending: PendingTop | None = None
     last_quote_at: datetime | None = None
-    changed: bool = False
-    changed_at: datetime | None = None
-    last_snapshot_at: datetime | None = None
 
 
 class BookCache:
-    """Turn raw market-channel messages into ticks and throttled snapshots.
+    """Turn raw market-channel messages into throttled ticks.
 
     The book is built from the venue's own ``book`` snapshots plus
     ``price_change`` levels. A price change that arrives before the first book
@@ -252,15 +240,11 @@ class BookCache:
         self,
         writer: Any,
         *,
-        snapshot_seconds: float = DEFAULT_SNAPSHOT_SECONDS,
         quote_seconds: float = DEFAULT_QUOTE_SECONDS,
     ) -> None:
-        if snapshot_seconds <= 0:
-            raise ValueError("snapshot_seconds must be positive")
         if quote_seconds <= 0:
             raise ValueError("quote_seconds must be positive")
         self._writer = writer
-        self._snapshot_seconds = snapshot_seconds
         self._quote_seconds = quote_seconds
         self._tokens: dict[str, TrackedToken] = {}
         self.handler_errors: Counter[str] = Counter()
@@ -279,22 +263,15 @@ class BookCache:
     ) -> None:
         """Refresh the tracked token set and reset book state for a new socket.
 
-        The snapshot throttle is kept across reconnects, so a reconnect cannot
-        write an extra snapshot inside the interval; the book itself is reset
-        because the venue re-sends it after the subscription. The quote
-        throttle is not kept: the first quote of a connection is stored
-        immediately.
+        The book is reset because the venue re-sends it after the
+        subscription. The quote throttle is reset too: the first quote of a
+        connection is stored immediately.
         """
         self._tokens = {
             token_id: TrackedToken(
                 token_id=token_id,
                 instrument_id=instrument_id,
                 market_id=market_by_token.get(token_id),
-                last_snapshot_at=(
-                    self._tokens[token_id].last_snapshot_at
-                    if token_id in self._tokens
-                    else None
-                ),
             )
             for instrument_id, token_id in token_by_instrument.items()
         }
@@ -429,15 +406,15 @@ class BookCache:
     ) -> None:
         """Drop books a failed message may have half-applied until the next ``book``.
 
-        Everything derived from the book is cleared too, so a timer flush cannot
-        store a snapshot of the emptied book or a top of book whose level the
-        failed message dropped. A pending top of book that predates the failed
-        message is the exception: a message that succeeded observed it at its
-        own venue time, so it is stored before the book it was read from is
-        dropped. The top the failed message set itself is dropped with that
-        book, because it was read from the levels that may be half applied. The
-        token is queued for a book re-request, because nothing else asks the
-        venue for one and the connection stays open for hours.
+        Everything derived from the book is cleared too, so a timer flush
+        cannot store a top of book whose level the failed message dropped. A
+        pending top of book that predates the failed message is the exception:
+        a message that succeeded observed it at its own venue time, so it is
+        stored before the book it was read from is dropped. The top the failed
+        message set itself is dropped with that book, because it was read from
+        the levels that may be half applied. The token is queued for a book re-
+        request, because nothing else asks the venue for one and the connection
+        stays open for hours.
         """
         for token_id in self._affected_token_ids(message):
             token = self._tokens.get(token_id)
@@ -455,8 +432,6 @@ class BookCache:
             token.book = ReplayedBook()
             token.initialized = False
             token.pending = None
-            token.changed = False
-            token.changed_at = None
             self._refetch.setdefault(token.token_id, None)
 
     def take_refetch_tokens(self, *, now: datetime) -> list[str]:
@@ -495,10 +470,7 @@ class BookCache:
         token.initialized = True
         # The venue sent the book this token was waiting for.
         self._refetch.pop(token.token_id, None)
-        token.changed = True
-        token.changed_at = observed_at
         self._maybe_emit_quote(token, observed_at=observed_at, received_at=received_at)
-        self._maybe_snapshot(token, observed_at=observed_at, received_at=received_at)
 
     def _on_price_change(self, message: dict[str, Any], *, received_at: datetime) -> None:
         observed_at = millis_to_datetime(message.get("timestamp"))
@@ -506,17 +478,8 @@ class BookCache:
             token = self._token(token_id)
             if token is None or not token.initialized:
                 continue
-            changed = self._apply_level(token, level)
-            if changed:
-                token.changed = True
-                token.changed_at = observed_at
+            token.book.apply_level(level)
             self._maybe_emit_quote(token, observed_at=observed_at, received_at=received_at)
-            if changed:
-                self._maybe_snapshot(
-                    token,
-                    observed_at=observed_at,
-                    received_at=received_at,
-                )
 
     def _on_last_trade(self, message: dict[str, Any], *, received_at: datetime) -> None:
         token = self._token(message.get("asset_id"))
@@ -538,16 +501,6 @@ class BookCache:
                 observed_at=record.observed_at,
                 received_at=received_at,
             )
-
-    @staticmethod
-    def _apply_level(token: TrackedToken, level: WssBookLevel) -> bool:
-        """Apply one price level and report whether the book actually changed."""
-        price = Decimal(level.price)
-        size = Decimal(level.size)
-        side_book = token.book.bids if level.side == "BUY" else token.book.asks
-        changed = price in side_book if size <= 0 else side_book.get(price) != size
-        token.book.apply_level(level)
-        return changed
 
     @staticmethod
     def _top_of_book(token: TrackedToken) -> TopOfBook:
@@ -618,53 +571,13 @@ class BookCache:
         )
         return True
 
-    def _maybe_snapshot(
-        self,
-        token: TrackedToken,
-        *,
-        observed_at: datetime,
-        received_at: datetime,
-    ) -> None:
-        if self._snapshot_due(token, received_at=received_at):
-            self._emit_snapshot(token, observed_at=observed_at, received_at=received_at)
-
-    def _snapshot_due(self, token: TrackedToken, *, received_at: datetime) -> bool:
-        if not token.changed:
-            return False
-        if token.last_snapshot_at is None:
-            return True
-        elapsed = (received_at - token.last_snapshot_at).total_seconds()
-        return elapsed >= self._snapshot_seconds
-
-    def _emit_snapshot(
-        self,
-        token: TrackedToken,
-        *,
-        observed_at: datetime,
-        received_at: datetime,
-    ) -> None:
-        self._writer.enqueue_book_update(
-            book_snapshot_record(
-                token_id=token.token_id,
-                instrument_id=token.instrument_id,
-                market_id=token.market_id,
-                bids=token.book.bids,
-                asks=token.book.asks,
-                observed_at=observed_at,
-                received_at=received_at,
-            )
-        )
-        token.last_snapshot_at = received_at
-        token.changed = False
-        token.changed_at = None
-
     def flush_pending(self, *, now: datetime, force: bool = False) -> int:
-        """Store pending quote and snapshot state whose interval elapsed.
+        """Store pending quote state whose interval elapsed.
 
         A quiet token produces no message, so its last observed state would
         otherwise stay pending until the token speaks again or the connection
         ends. Each record keeps the venue time of the state it describes and
-        gets ``now`` as ``received_at``. ``force`` ignores the throttles, which
+        gets ``now`` as ``received_at``. ``force`` ignores the throttle, which
         the clean-shutdown flush and a dropped subscription use to store the
         last observed state.
         """
@@ -685,15 +598,6 @@ class BookCache:
                 # storing it would fabricate an empty book.
                 continue
             if self._emit_pending_quote(token, received_at=now, force=force):
-                flushed += 1
-            if not token.changed or token.changed_at is None:
-                continue
-            if force or self._snapshot_due(token, received_at=now):
-                self._emit_snapshot(
-                    token,
-                    observed_at=token.changed_at,
-                    received_at=now,
-                )
                 flushed += 1
         return flushed
 
@@ -728,9 +632,6 @@ class TickWriter:
     def enqueue_trade(self, record: TradeTickRecord) -> None:
         self._put(("t", record))
 
-    def enqueue_book_update(self, record: WssBookUpdateRecord) -> None:
-        self._put(("b", record))
-
     def _put(self, item: QueueItem) -> None:
         try:
             self._queue.put_nowait(item)
@@ -746,24 +647,21 @@ class TickWriter:
     def _run(self) -> None:
         quotes: list[QuoteTickRecord] = []
         trades: list[TradeTickRecord] = []
-        book_updates: list[WssBookUpdateRecord] = []
         while not self._stop.is_set():
             try:
                 with PostgresStore(self._dsn) as store:
-                    self._consume(store, quotes, trades, book_updates)
+                    self._consume(store, quotes, trades)
             except Exception:
                 LOG.exception(
                     "WSS writer database error; retrying in %ss",
                     self._retry_seconds,
                 )
                 self._stop.wait(self._retry_seconds)
-        if quotes or trades or book_updates or not self._queue.empty():
+        if quotes or trades or not self._queue.empty():
             LOG.error(
-                "WSS writer stopped with %s quotes, %s trades, %s book updates, "
-                "and %s queued unflushed",
+                "WSS writer stopped with %s quotes, %s trades, and %s queued unflushed",
                 len(quotes),
                 len(trades),
-                len(book_updates),
                 self._queue.qsize(),
             )
 
@@ -772,7 +670,6 @@ class TickWriter:
         store: PostgresStore,
         quotes: list[QuoteTickRecord],
         trades: list[TradeTickRecord],
-        book_updates: list[WssBookUpdateRecord],
     ) -> None:
         last_flush = time.monotonic()
         while not self._stop.is_set():
@@ -784,85 +681,59 @@ class TickWriter:
                 item = self._queue.get(timeout=min(timeout, 0.25))
             except queue.Empty:
                 item = None
-            self._append(item, quotes, trades, book_updates)
+            self._append(item, quotes, trades)
             if (
-                len(quotes) + len(trades) + len(book_updates) >= self._batch_size
+                len(quotes) + len(trades) >= self._batch_size
                 or time.monotonic() - last_flush >= self._flush_seconds
             ):
-                self._flush(store, quotes, trades, book_updates)
+                self._flush(store, quotes, trades)
                 last_flush = time.monotonic()
         # Drain records accepted just before shutdown.
         while True:
             try:
-                self._append(self._queue.get_nowait(), quotes, trades, book_updates)
+                self._append(self._queue.get_nowait(), quotes, trades)
             except queue.Empty:
                 break
-        self._flush(store, quotes, trades, book_updates)
+        self._flush(store, quotes, trades)
 
     @staticmethod
     def _append(
         item: QueueItem,
         quotes: list[QuoteTickRecord],
         trades: list[TradeTickRecord],
-        book_updates: list[WssBookUpdateRecord],
     ) -> None:
         if item is None:
             return
         kind, record = item
         if kind == "q":
             quotes.append(record)  # type: ignore[arg-type]
-        elif kind == "t":
-            trades.append(record)  # type: ignore[arg-type]
         else:
-            book_updates.append(record)  # type: ignore[arg-type]
+            trades.append(record)  # type: ignore[arg-type]
 
     @staticmethod
     def _flush(
         store: PostgresStore,
         quotes: list[QuoteTickRecord],
         trades: list[TradeTickRecord],
-        book_updates: list[WssBookUpdateRecord],
     ) -> None:
-        if not quotes and not trades and not book_updates:
+        if not quotes and not trades:
             return
         try:
             written_quotes = store.record_quote_ticks(quotes)
             written_trades = store.record_trade_ticks(trades)
-            written_books = store.record_wss_book_updates(book_updates)
-            if quotes or trades:
-                received = [record.received_at for record in quotes]
-                received.extend(record.received_at for record in trades)
-                lag_s = max(
-                    int((record.received_at - record.observed_at).total_seconds())
-                    for record in (*quotes, *trades)
-                )
-                store.record_health(
-                    "wss",
-                    last_ts=max(received),
-                    status="ok",
-                    lag_s=lag_s,
-                )
-            if book_updates:
-                latest = max(book_updates, key=lambda record: record.received_at)
-                store.record_health(
-                    "wss_book",
-                    last_ts=latest.received_at,
-                    status="ok",
-                    lag_s=max(
-                        0,
-                        int((latest.received_at - latest.observed_at).total_seconds()),
-                    ),
-                )
+            received = [record.received_at for record in (*quotes, *trades)]
+            lag_s = max(
+                int((record.received_at - record.observed_at).total_seconds())
+                for record in (*quotes, *trades)
+            )
+            store.record_health("wss", last_ts=max(received), status="ok", lag_s=lag_s)
             store.commit()
             LOG.debug(
-                "wss flush quotes=%s trades=%s books=%s written_quotes=%s "
-                "written_trades=%s written_books=%s",
+                "wss flush quotes=%s trades=%s written_quotes=%s written_trades=%s",
                 len(quotes),
                 len(trades),
-                len(book_updates),
                 written_quotes,
                 written_trades,
-                written_books,
             )
         except Exception:
             with contextlib.suppress(Exception):
@@ -874,19 +745,11 @@ class TickWriter:
                     status="error",
                     lag_s=None,
                 )
-                if book_updates:
-                    store.record_health(
-                        "wss_book",
-                        last_ts=None,
-                        status="error",
-                        lag_s=None,
-                    )
                 store.commit()
             LOG.exception("failed to persist WSS tick batch; will retry")
             raise
         quotes.clear()
         trades.clear()
-        book_updates.clear()
 
 
 async def _discover() -> tuple[list[str], dict[str, str], dict[str, str | None]]:
@@ -935,7 +798,7 @@ async def _flush_periodically(
     *,
     interval: float = FLUSH_INTERVAL_S,
 ) -> None:
-    """Store pending quote and snapshot state on a timer.
+    """Store pending quote state on a timer.
 
     A token that stops changing sends no message, so its pending state would
     only be stored when it speaks again. A failing flush is logged and retried
@@ -1212,7 +1075,6 @@ async def run(args: argparse.Namespace) -> int:
     writer = TickWriter(args.dsn)
     cache = BookCache(
         writer,
-        snapshot_seconds=args.snapshot_seconds,
         quote_seconds=args.quote_seconds,
     )
     flusher = asyncio.create_task(_flush_periodically(cache, stop))
@@ -1310,15 +1172,6 @@ def main() -> int:
         help="stop after this many seconds (default: run until SIGTERM)",
     )
     parser.add_argument(
-        "--snapshot-seconds",
-        type=float,
-        default=DEFAULT_SNAPSHOT_SECONDS,
-        help=(
-            "minimum seconds between two full-book snapshots of one token "
-            f"(default: {DEFAULT_SNAPSHOT_SECONDS:g})"
-        ),
-    )
-    parser.add_argument(
         "--quote-seconds",
         type=float,
         default=DEFAULT_QUOTE_SECONDS,
@@ -1345,8 +1198,6 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request otherwise
-    if args.snapshot_seconds <= 0:
-        parser.error("--snapshot-seconds must be positive")
     if args.quote_seconds <= 0:
         parser.error("--quote-seconds must be positive")
     if args.rediscover_minutes <= 0:

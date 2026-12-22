@@ -74,7 +74,7 @@ make verify-units
 - No paper engine cycle in the last 10 min. Live is checked once it has run.
 - The backup is stale or failed.
 
-L2 snapshots, the IEM backfill and the pruners only raise warnings.
+The IEM backfill, the feed probes and the pruners only raise warnings.
 
 ## Backups
 

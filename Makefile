@@ -25,7 +25,7 @@ help:
 	  '  make migrate      Apply pending database migrations' \
 	  '  make engine       Run the trading engine loop (ENGINE_MODE, default paper)' \
 	  '  make engine-once  Run one engine cycle and exit' \
-	  '  make wss          Run the WebSocket quote/trade/L2 recorder' \
+	  '  make wss          Run the WebSocket quote/trade recorder' \
 	  '  make halt         Stop new orders (creates $(HALT_FILE))' \
 	  '  make resume       Allow new orders again (removes $(HALT_FILE))' \
 	  '  make reset-consensus  Move the consensus brake reset to now and restart' \

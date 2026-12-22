@@ -1,4 +1,4 @@
-"""Postgres store for METAR reports, WSS ticks/book updates and data health.
+"""Postgres store for METAR reports, WSS ticks and data health.
 
 Engine tables (``engine_*``) are handled by :mod:`polyweather.engine.store`.
 """
@@ -13,7 +13,6 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import tuple_row
-from psycopg.types.json import Jsonb
 
 from polyweather.data.metar import MetarReport
 from polyweather.domain.models import (
@@ -21,7 +20,6 @@ from polyweather.domain.models import (
     QuoteTickRecord,
     ReportType,
     TradeTickRecord,
-    WssBookUpdateRecord,
 )
 from polyweather.storage import payload_hash
 
@@ -197,47 +195,6 @@ class PostgresStore:
             )
             return cursor.rowcount
 
-    def record_wss_book_updates(self, records: Iterable[WssBookUpdateRecord]) -> int:
-        rows = [
-            (
-                record.token_id,
-                record.instrument_id,
-                record.market_id,
-                record.sequence,
-                record.observed_at,
-                record.received_at,
-                record.source,
-                record.is_snapshot,
-                Jsonb(
-                    [
-                        {
-                            "action": level.action,
-                            "side": level.side,
-                            "price": level.price,
-                            "size": level.size,
-                            "order_id": level.order_id,
-                        }
-                        for level in record.levels
-                    ]
-                ),
-            )
-            for record in records
-        ]
-        if not rows:
-            return 0
-        with self.conn.cursor() as cursor:
-            cursor.executemany(
-                """
-                INSERT INTO wss_book_updates (
-                    token_id, instrument_id, market_id, sequence,
-                    observed_at, received_at, source, is_snapshot, levels
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT DO NOTHING
-                """,
-                rows,
-            )
-            return cursor.rowcount
-
     def record_metar(self, report: MetarReport) -> bool:
         row = self.conn.execute(
             """
@@ -328,7 +285,6 @@ class PostgresStore:
             "metar_reports",
             "quote_ticks",
             "trade_ticks",
-            "wss_book_updates",
             "engine_cycles",
         )
         return table_row_counts(self.conn, tables)

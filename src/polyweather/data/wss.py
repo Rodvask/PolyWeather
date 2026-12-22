@@ -22,7 +22,6 @@ from polyweather.domain.models import (
     QuoteTickRecord,
     TradeTickRecord,
     WssBookLevel,
-    WssBookUpdateRecord,
 )
 
 MARKET_WS_URL = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
@@ -30,9 +29,6 @@ MARKET_WS_URL = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 
 PING_INTERVAL_S = 10.0
 """Application-level heartbeat: send the text frame ``PING`` this often."""
-
-DEFAULT_SNAPSHOT_SECONDS = 60.0
-"""Default floor between two stored full-book snapshots for one token."""
 
 
 class WssTickError(ValueError):
@@ -79,18 +75,6 @@ def millis_to_datetime(value: Any) -> datetime:
     except (TypeError, ValueError) as exc:
         raise WssTickError(f"invalid timestamp: {value!r}") from exc
     return datetime.fromtimestamp(millis / 1_000, tz=UTC)
-
-
-def snapshot_sequence(observed_at: datetime) -> int:
-    """Return the dedupe sequence for a full-book snapshot.
-
-    ``wss_book_updates`` is unique on ``(token_id, observed_at, sequence)`` and
-    Postgres treats a NULL sequence as distinct, so every snapshot needs a
-    non-null value. Deriving it from the venue timestamp keeps the key stable
-    across retries and process restarts, which lets ``ON CONFLICT DO NOTHING``
-    dedupe a re-sent snapshot.
-    """
-    return int(observed_at.timestamp() * 1_000)
 
 
 def _decimal(value: Any, *, field: str) -> Decimal:
@@ -193,36 +177,4 @@ def trade_record_from_message(
         observed_at=millis_to_datetime(message.get("timestamp")),
         received_at=received_at,
         source=source,
-    )
-
-
-def book_snapshot_record(
-    *,
-    token_id: str,
-    instrument_id: str,
-    market_id: str | None,
-    bids: Mapping[Decimal, Decimal],
-    asks: Mapping[Decimal, Decimal],
-    observed_at: datetime,
-    received_at: datetime,
-    source: str = "wss",
-) -> WssBookUpdateRecord:
-    """Build a full-book snapshot record from the local L2 book."""
-    levels = tuple(
-        WssBookLevel(action="ADD", side="BUY", price=str(price), size=str(size))
-        for price, size in sorted(bids.items())
-    ) + tuple(
-        WssBookLevel(action="ADD", side="SELL", price=str(price), size=str(size))
-        for price, size in sorted(asks.items())
-    )
-    return WssBookUpdateRecord(
-        token_id=token_id,
-        instrument_id=instrument_id,
-        market_id=market_id,
-        sequence=snapshot_sequence(observed_at),
-        observed_at=observed_at,
-        received_at=received_at,
-        source=source,
-        is_snapshot=True,
-        levels=levels,
     )

@@ -22,6 +22,10 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- The WebSocket recorder no longer stores full L2 book snapshots, which
+  nothing read, and drops `--snapshot-seconds`. Top-of-book quotes and trades
+  are unchanged. The retention job drains the existing `wss_book_updates` rows
+  within about 30 hours.
 - Ensemble forecast snapshots are kept for 30 days instead of 14.
 - Compose caps each container's logs at 100 MB, and the engine and recorder no
   longer log every HTTP request.

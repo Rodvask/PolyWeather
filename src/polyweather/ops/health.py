@@ -53,8 +53,6 @@ ENGINE_MAX_AGE_S = 600
 
 DEFAULT_THRESHOLDS: Mapping[str, HealthThreshold] = {
     "wss_quotes": HealthThreshold(QUOTES_MAX_AGE_S, "critical", "WebSocket quotes"),
-    # L2 snapshots are change-gated and can legitimately pause longer.
-    "wss_book": HealthThreshold(900, "warning", "WebSocket L2 book snapshots"),
     "engine_paper": HealthThreshold(ENGINE_MAX_AGE_S, "critical", "paper engine cycle"),
     "engine_live": HealthThreshold(
         ENGINE_MAX_AGE_S, "critical", "live engine cycle", optional=True

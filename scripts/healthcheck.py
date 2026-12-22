@@ -9,7 +9,7 @@ Sources:
 * ``wss_quotes``: newest ``quote_ticks`` row.
 * ``engine_<mode>``: newest ``engine_cycles`` row per mode present; paper is
   required, live is checked once it has run.
-* ``data_health`` rows (WSS book, IEM backfill, backup, pruners).
+* ``data_health`` rows (IEM backfill, backup, pruners).
 
 When the admin console is configured to run (``ADMIN_PASSWORD`` or
 ``ADMIN_ALLOW_ANONYMOUS``), the check also probes its local ``/healthz``;
