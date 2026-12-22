@@ -312,9 +312,10 @@ class EngineStore:
                 """
                 INSERT INTO engine_predictions
                     (market_id, slot, event_id, target_date, p, market_p, tradable,
-                     yes_ask, no_ask)
+                     yes_ask, no_ask, p_lcb, p_ucb, analog_p, forecast_p)
                 VALUES (%(market_id)s, %(slot)s, %(event_id)s, %(target_date)s, %(p)s,
-                        %(market_p)s, %(tradable)s, %(yes_ask)s, %(no_ask)s)
+                        %(market_p)s, %(tradable)s, %(yes_ask)s, %(no_ask)s,
+                        %(p_lcb)s, %(p_ucb)s, %(analog_p)s, %(forecast_p)s)
                 ON CONFLICT (market_id, slot) DO NOTHING
                 """,
                 [{"yes_ask": None, "no_ask": None, **row} for row in rows],

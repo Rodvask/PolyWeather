@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -24,7 +25,7 @@ from polyweather.engine.decide import (
     fee_per_share,
     plan_exit,
 )
-from scripts.consensus_report import candidates, configured_rule, replay
+from scripts.consensus_report import candidates, configured_rule, forecast_scores, replay
 
 POLICY = Policy(fair_value_exit=False)
 RULE = ConsensusRule()
@@ -200,7 +201,7 @@ def test_config_reads_the_brake_and_reset_time() -> None:
 
 def test_replay_includes_an_ask_at_the_max_price() -> None:
     slot = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
-    rows = [("a", date(2026, 12, 14), slot, 0.03, 0.12, 0.14, 0.95, False)]
+    rows = [("a", date(2026, 12, 14), slot, 0.01, 0.03, 0.12, 0.14, 0.95, False)]
     result = replay(candidates(rows), min_market=0.85, min_model=0.95, max_price=0.95)
     assert (result.events, result.losses) == (1, 0)
 
@@ -220,16 +221,56 @@ def test_replay_buys_the_first_qualifying_side_per_event() -> None:
     slot = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
     day = date(2026, 12, 14)
     rows = [
-        # Event a: NO qualifies at 06:00 (market 0.88, model 0.97, ask 0.90) and wins.
-        ("a", day, slot, 0.03, 0.12, 0.14, 0.90, False),
-        ("a", day, slot + timedelta(minutes=30), 0.02, 0.05, 0.06, 0.96, False),
+        # Event a: NO qualifies at 06:00 (market 0.88, bound 0.97, ask 0.90) and wins.
+        ("a", day, slot, 0.01, 0.03, 0.12, 0.14, 0.90, False),
+        ("a", day, slot + timedelta(minutes=30), 0.01, 0.02, 0.05, 0.06, 0.96, False),
         # Event b: the model agrees but the market does not favour it.
-        ("b", day, slot, 0.03, 0.30, 0.32, 0.72, True),
+        ("b", day, slot, 0.01, 0.03, 0.30, 0.32, 0.72, True),
         # Event c: qualifies on YES and loses.
-        ("c", day, slot, 0.97, 0.90, 0.92, 0.10, False),
+        ("c", day, slot, 0.97, 0.99, 0.90, 0.92, 0.10, False),
     ]
     result = replay(candidates(rows), min_market=0.85, min_model=0.95, max_price=0.95)
     assert (result.events, result.losses) == (2, 1)
     cost_a = 0.90 + fee_per_share(0.90, 0.01)
     cost_c = 0.92 + fee_per_share(0.92, 0.01)
     assert result.pnl == pytest.approx((1 - cost_a) - cost_c)
+
+
+def test_replay_gates_each_side_on_its_own_lower_bound() -> None:
+    slot = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
+    day = date(2026, 12, 14)
+    rows = [
+        # YES: lower bound 0.93 is below the gate even though the upper is above it.
+        ("yes", day, slot, 0.93, 0.99, 0.94, 0.94, None, True),
+        # NO: one minus the YES upper bound is 0.92, below the gate.
+        ("no", day, slot, 0.01, 0.08, 0.06, None, 0.94, False),
+        # Recorded before the bounds were stored: unknown, so never a candidate.
+        ("old", day, slot, None, None, 0.94, 0.94, 0.07, True),
+    ]
+    items = candidates(rows)
+    assert {item.event_id for item in items} == {"yes", "no"}
+    assert replay(items, min_market=0.93, min_model=0.95, max_price=0.95).events == 0
+    assert replay(items, min_market=0.93, min_model=0.915, max_price=0.95).events == 2
+
+
+def test_replay_takes_the_widest_margin_within_a_slot() -> None:
+    slot = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
+    day = date(2026, 12, 14)
+    rows = [
+        ("a", day, slot, 0.96, 0.99, 0.94, 0.95, None, False),
+        ("a", day, slot, 0.98, 0.99, 0.94, 0.94, None, True),
+    ]
+    result = replay(candidates(rows), min_market=0.93, min_model=0.95, max_price=0.95)
+    assert (result.events, result.losses) == (1, 0)
+
+
+def test_forecast_scores_compare_the_same_predictions() -> None:
+    scores = forecast_scores([(0.8, 0.6, 0.73, 0.9, True), (0.2, 0.4, 0.27, 0.1, False)])
+    assert scores == pytest.approx(
+        {
+            "analog": -math.log(0.8),
+            "forecast": -math.log(0.6),
+            "blend": -math.log(0.73),
+            "market": -math.log(0.9),
+        }
+    )

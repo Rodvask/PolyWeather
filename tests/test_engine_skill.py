@@ -81,6 +81,10 @@ def _row(market: str, slot: datetime, p: float, market_p: float, *, tradable: bo
         "p": p,
         "market_p": market_p,
         "tradable": tradable,
+        "p_lcb": p,
+        "p_ucb": p,
+        "analog_p": p,
+        "forecast_p": None,
     }
 
 
@@ -129,6 +133,20 @@ def test_predictions_keep_the_asks(conn: psycopg.Connection[Any]) -> None:
     assert conn.execute(
         "SELECT yes_ask, no_ask FROM engine_predictions WHERE market_id = 'a'"
     ).fetchone() == (0.62, 0.41)
+
+
+@needs_db
+def test_predictions_keep_the_bounds_and_components(conn: psycopg.Connection[Any]) -> None:
+    store = EngineStore(conn)
+    slot = NOW - timedelta(hours=2)
+    blended = dict(
+        _row("a", slot, 0.9, 0.6), p_lcb=0.85, p_ucb=0.94, analog_p=0.88, forecast_p=0.95
+    )
+    store.record_predictions([blended, _row("b", slot, 0.7, 0.6)])
+    rows = conn.execute(
+        "SELECT p_lcb, p_ucb, analog_p, forecast_p FROM engine_predictions ORDER BY market_id"
+    ).fetchall()
+    assert rows == [(0.85, 0.94, 0.88, 0.95), (0.7, 0.7, 0.7, None)]
 
 
 @needs_db

@@ -37,6 +37,7 @@ from polyweather.engine.execution import Executor, LiveExecutor
 from polyweather.engine.market import Ladder, LadderBracket, fetch_books, ladders_from_events
 from polyweather.engine.model import (
     BlendedEstimate,
+    BracketProbability,
     DayTrace,
     RiseEstimate,
     blended_bracket_probabilities,
@@ -91,7 +92,7 @@ class EventView:
     forecast_members: int = 0
     forecast_at: datetime | None = None
     contracts: list[Contract] = field(default_factory=list)
-    probabilities: dict[str, tuple[float, float]] = field(default_factory=dict)
+    probabilities: dict[str, BracketProbability] = field(default_factory=dict)
 
     @property
     def priced(self) -> bool:
@@ -395,7 +396,7 @@ class Engine:
                 estimate, view.max_so_far, (item.bracket for item in ladder.brackets)
             )
         for item, prob in zip(ladder.brackets, probabilities, strict=True):
-            view.probabilities[item.market_id] = (prob.p, prob.p_lcb)
+            view.probabilities[item.market_id] = prob
             if item.closed or not item.accepting_orders:
                 continue
             view.contracts.append(
@@ -658,6 +659,11 @@ class Engine:
             if not view.priced or view.next_report_at is None:
                 continue
             tradable = self._tradable(view)
+            estimate = view.estimate
+            if isinstance(estimate, BlendedEstimate):
+                analog, forecast = estimate.analog, estimate.forecast
+            else:
+                analog, forecast = estimate, None
             for item in view.ladder.brackets:
                 probability = view.probabilities.get(item.market_id)
                 yes, no = books.get(item.yes_token), books.get(item.no_token)
@@ -678,7 +684,15 @@ class Engine:
                         "slot": slot,
                         "event_id": view.ladder.event_id,
                         "target_date": view.ladder.target_date,
-                        "p": probability[0],
+                        "p": probability.p,
+                        "p_lcb": probability.p_lcb,
+                        "p_ucb": probability.p_ucb,
+                        "analog_p": analog.probability(view.max_so_far, item.bracket)[0],
+                        "forecast_p": (
+                            forecast.probability(view.max_so_far, item.bracket)[0]
+                            if forecast is not None
+                            else None
+                        ),
                         "market_p": market_p,
                         "tradable": tradable,
                         "yes_ask": yes.best_ask if yes else None,
@@ -901,7 +915,7 @@ class Engine:
 
         brackets = []
         for item in ladder.brackets:
-            p, p_lcb = view.probabilities.get(item.market_id, (None, None))
+            probability = view.probabilities.get(item.market_id)
             yes_bid, yes_ask = best(item.yes_token)
             no_bid, no_ask = best(item.no_token)
             brackets.append(
@@ -910,8 +924,8 @@ class Engine:
                     "market_id": item.market_id,
                     "lower": float(item.bracket.low) if item.bracket.low is not None else None,
                     "upper": float(item.bracket.high) if item.bracket.high is not None else None,
-                    "p": p,
-                    "p_lcb": p_lcb,
+                    "p": probability.p if probability is not None else None,
+                    "p_lcb": probability.p_lcb if probability is not None else None,
                     "yes_bid": yes_bid,
                     "yes_ask": yes_ask,
                     "no_bid": no_bid,

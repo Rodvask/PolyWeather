@@ -16,6 +16,9 @@ All notable changes to PolyWeather are documented here. The format follows
   `0.35`, `0` disables), `ENGINE_FORECAST_REFRESH_MIN` (`60`),
   `ENGINE_FORECAST_MAX_AGE_MIN` (`180`) and `ENGINE_FORECAST_MODEL`
   (`ecmwf_ifs025`). Missing or stale forecasts keep analog-only pricing.
+- Predictions record the model's bounds and the separate analog and forecast
+  probabilities (migration `0043`), and `scripts/consensus_report.py` compares
+  the log loss of analogs, forecast, blend and market.
 
 ### Changed
 
@@ -36,6 +39,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- `scripts/consensus_report.py` replays the lower-bound gate the engine
+  trades instead of the point estimate. Predictions recorded before migration
+  `0043` lack the bounds and are left out of the replay.
 - The expected-high range on the dashboard weighs the analog and forecast
   distributions by `ENGINE_FORECAST_WEIGHT`; the larger sample no longer
   dilutes the other.

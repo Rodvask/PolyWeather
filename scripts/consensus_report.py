@@ -2,12 +2,19 @@
 """How would the consensus rule have done on every bracket, and how did it do?
 
 Replay: every resolved prediction recorded with its asks (``yes_ask``,
-``no_ask``; migration 0041) is a candidate on both sides. A side qualifies
-when the market gives it at least ``--min-market``, the model at least
-``--min-model`` and its ask is at most ``--max-price``. As the engine does,
-only the first qualifying side of each event is bought, at its ask plus the
-taker fee, and held to resolution. The grid below repeats the replay over
-nearby thresholds: a rule worth trading stays positive around its setting.
+``no_ask``; migration 0041) and the model's bounds (``p_lcb``, ``p_ucb``;
+migration 0043) is a candidate on both sides. A side qualifies when the market
+gives it at least ``--min-market``, the model's conservative lower bound is at
+least ``--min-model`` and its ask is at most ``--max-price``. As the engine
+does, only the first qualifying side of each event is bought (the widest margin
+of bound over cost within a slot), at its ask plus the taker fee; the replay
+holds it to resolution. Older predictions lack the bounds and are left out.
+The grid below repeats the replay over nearby thresholds: a rule worth trading
+stays positive around its setting.
+
+Forecast: log loss (lower is better) of the station-history analogs, the
+ensemble forecast, their blend and the market, over the same resolved
+predictions that blended a forecast.
 
 Fills: the engine's own consensus positions (BUY reason ``consensus:``) by
 status, with realized P&L of the finished ones.
@@ -28,6 +35,7 @@ from datetime import UTC, date, datetime, timedelta
 import psycopg
 
 from polyweather.engine.decide import fee_per_share
+from polyweather.engine.skill import log_loss
 from polyweather.storage import default_dsn
 
 FEE_RATE = 0.01
@@ -53,7 +61,7 @@ class Candidate:
     event_id: str
     target_date: date
     slot: datetime
-    model: float
+    p_lcb: float
     market: float
     cost: float
     ask: float
@@ -61,17 +69,19 @@ class Candidate:
 
 
 def candidates(rows) -> list[Candidate]:
-    """Both sides of each resolved prediction that has an ask."""
+    """Both sides of each resolved prediction that has bounds and an ask."""
     out: list[Candidate] = []
-    for event_id, target_date, slot, p, market_p, yes_ask, no_ask, outcome in rows:
-        for model, market, ask, won in (
-            (p, market_p, yes_ask, outcome),
-            (1.0 - p, 1.0 - market_p, no_ask, not outcome),
+    for event_id, target_date, slot, p_lcb, p_ucb, market_p, yes_ask, no_ask, outcome in rows:
+        if p_lcb is None or p_ucb is None:
+            continue
+        for bound, market, ask, won in (
+            (p_lcb, market_p, yes_ask, outcome),
+            (1.0 - p_ucb, 1.0 - market_p, no_ask, not outcome),
         ):
             if ask is None or ask <= 0.0 or ask >= 1.0:
                 continue
             cost = ask + fee_per_share(ask, FEE_RATE)
-            out.append(Candidate(event_id, target_date, slot, model, market, cost, ask, won))
+            out.append(Candidate(event_id, target_date, slot, bound, market, cost, ask, won))
     return out
 
 
@@ -92,10 +102,10 @@ def replay(
     items: list[Candidate], *, min_market: float, min_model: float, max_price: float
 ) -> Result:
     first: dict[str, Candidate] = {}
-    for item in sorted(items, key=lambda c: c.slot):
+    for item in sorted(items, key=lambda c: (c.slot, c.cost - c.p_lcb)):
         if (
             item.market >= min_market
-            and item.model >= min_model
+            and item.p_lcb >= min_model
             and item.ask <= max_price + 1e-9
         ):
             first.setdefault(item.event_id, item)
@@ -111,6 +121,14 @@ def replay(
     )
 
 
+def forecast_scores(rows) -> dict[str, float]:
+    """Mean log loss per source over ``(analog, forecast, blend, market, outcome)`` rows."""
+    return {
+        name: sum(log_loss(row[index], row[4]) for row in rows) / len(rows)
+        for index, name in enumerate(("analog", "forecast", "blend", "market"))
+    }
+
+
 def _line(label: str, result: Result) -> str:
     return (
         f"{label:34} events={result.events:4d} lost={result.losses:3d} "
@@ -122,7 +140,7 @@ def _line(label: str, result: Result) -> str:
 def report(conn: psycopg.Connection, since: datetime, args: argparse.Namespace) -> None:
     rows = conn.execute(
         """
-        SELECT event_id, target_date, slot, p, market_p, yes_ask, no_ask, outcome
+        SELECT event_id, target_date, slot, p_lcb, p_ucb, market_p, yes_ask, no_ask, outcome
         FROM engine_predictions
         WHERE outcome IS NOT NULL AND slot >= %s
           AND (yes_ask IS NOT NULL OR no_ask IS NOT NULL)
@@ -130,7 +148,11 @@ def report(conn: psycopg.Connection, since: datetime, args: argparse.Namespace) 
         (since,),
     ).fetchall()
     items = candidates(rows)
-    print(f"## Replay on {len(rows)} resolved predictions with asks")
+    bounded = sum(1 for row in rows if row[3] is not None and row[4] is not None)
+    print(
+        f"## Replay on {bounded} resolved predictions with asks and bounds "
+        f"({len(rows) - bounded} without bounds left out)"
+    )
     main = replay(items, min_market=args.min_market, min_model=args.min_model,
                   max_price=args.max_price)
     print(_line(f"market>={args.min_market} model>={args.min_model} ask<={args.max_price}", main))
@@ -144,6 +166,22 @@ def report(conn: psycopg.Connection, since: datetime, args: argparse.Namespace) 
                                 max_price=max_price)
                 print(_line(f"market>={min_market:.2f} model>={min_model:.2f} "
                             f"ask<={max_price:.2f}", result))
+
+    print("\n## Forecast log loss")
+    scored = conn.execute(
+        """
+        SELECT analog_p, forecast_p, p, market_p, outcome, tradable, event_id
+        FROM engine_predictions
+        WHERE outcome IS NOT NULL AND slot >= %s AND forecast_p IS NOT NULL
+        """,
+        (since,),
+    ).fetchall()
+    for label, subset in (("all", scored), ("tradable", [row for row in scored if row[5]])):
+        if not subset:
+            print(f"  {label:8} none")
+            continue
+        losses = " ".join(f"{k}={v:.4f}" for k, v in forecast_scores(subset).items())
+        print(f"  {label:8} n={len(subset)} events={len({row[6] for row in subset})} {losses}")
 
     print("\n## Engine fills")
     fills = conn.execute(
