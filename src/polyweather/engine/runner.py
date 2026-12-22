@@ -66,7 +66,7 @@ _EPS = 1e-9
 OUTLOOK_QUANTILES = (0.1, 0.5, 0.9)
 # Resolved predictions are kept this long; the skill window is shorter.
 PREDICTION_RETENTION = timedelta(days=60)
-FORECAST_RETENTION = timedelta(days=14)
+FORECAST_RETENTION = timedelta(days=30)
 
 
 @dataclass(slots=True)

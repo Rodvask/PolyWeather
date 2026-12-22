@@ -22,6 +22,7 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- Ensemble forecast snapshots are kept for 30 days instead of 14.
 - Consensus entries now require the model's conservative 90% lower bound
   (`p_lcb`) to reach `ENGINE_CONSENSUS_MIN_MODEL` (default `0.95`), not
   just its raw point estimate, and the default
