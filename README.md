@@ -14,21 +14,28 @@
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.13%E2%80%933.14-2E6BFF?logo=python&logoColor=white" alt="Python 3.13–3.14"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2E6BFF" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/default-paper%20trading-FFB020" alt="Paper trading by default">
+  <img src="https://img.shields.io/badge/status-in%20development-E5484D" alt="Status: in development">
 </p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-decides">How it decides</a> ·
   <a href="#configuration">Configuration</a> ·
-  <a href="#going-live">Going live</a> ·
+  <a href="#live-mode">Live mode</a> ·
   <a href="docs/COMMANDS.md">Commands</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center"><sub>Independent open-source project. Not affiliated with or endorsed by Polymarket. Not financial advice.</sub></p>
 
+> [!CAUTION]
+> **PolyWeather is in development, and we do not recommend live trading for
+> now.** Paper results so far are negative, and neither strategy has shown a
+> proven edge over the market. Strategies, settings and defaults can still
+> change between releases. Use paper mode.
+
 <p align="center">
-  <img src="docs/images/dashboard-today.png" alt="PolyWeather dashboard: equity, open positions and the bracket ladder of each city" width="900">
+  <img src="docs/images/dashboard-today.png" alt="PolyWeather dashboard: equity, open positions and the cities being tracked" width="900">
 </p>
 
 ## Why PolyWeather
@@ -46,10 +53,12 @@ has not priced correctly yet.
 - **Observation first.** The engine starts from what has already been measured
   at the airport and each station's own history, then blends a point-in-time
   ensemble forecast for the rest of the current local day.
-- **Both sides.** Buys **YES** on the bracket that will hold the high and **NO**
+- **Both sides.** Buys **YES** on the bracket that will hold the high or **NO**
   on brackets it will not reach.
-- **Manages positions.** Adds while the edge holds, sells when the market pays
-  more than the position is worth, takes profit near 99¢.
+- **Two strategies.** `edge` trades where the model disagrees with the market;
+  `consensus` follows the market's favourite when the model agrees.
+- **Manages positions.** Takes profit when the bid reaches 98¢, or holds to the
+  official resolution.
 - **Safe by default.** Paper trading unless you explicitly confirm real money.
 - **One dashboard.** Equity, positions, orders, performance and every city's
   ladder, for paper and live side by side.
@@ -72,6 +81,10 @@ browser asks you to accept it once; `http://127.0.0.1:8080` also works on the
 server itself. The engine starts in **paper mode with a $100 bankroll**; no
 keys or accounts are needed.
 
+Do not expect trades right away: the default `edge` strategy only records
+predictions until the model has beaten the market over at least 200 resolved
+ones. The dashboard's **Strategy** page shows the progress.
+
 The first run should load METAR history for the stations so the model has
 analog days:
 
@@ -89,7 +102,7 @@ installs the dependencies and applies the migrations.
 make setup
 make engine-once   # one paper cycle, then exit
 make engine        # run continuously
-make wss           # optional: record order books (second terminal)
+make wss           # optional: record quotes and trades (second terminal)
 make admin         # dashboard on http://127.0.0.1:8080
 ```
 
@@ -103,39 +116,45 @@ Every minute, for each city whose market is open today:
 
 ```mermaid
 flowchart LR
-  A[Airport METARs<br/>and station history] --> B[Remaining rise<br/>of today's high]
-  B --> C[Probability<br/>per bracket]
-  C --> D{Day anchored and<br/>edge after fees?}
+  A[Airport METARs<br/>and station history] --> C[Probability<br/>per bracket]
+  F[Ensemble<br/>forecast] --> C
+  C --> D{Strategy rules<br/>and risk limits}
   M[YES and NO<br/>order books] --> D
-  D -- yes --> E[Buy YES or NO]
-  D -- no --> F[Wait]
-  E --> G[Hold, add or sell]
+  D -- pass --> E[Buy YES or NO]
+  D -- fail --> W[Wait]
+  E --> G[Hold or sell]
 ```
 
 1. **Measure.** The running high counts only routine METARs, rounded exactly as
    the market settles.
 2. **Estimate.** From the station's past days in the same season, at the same
-   local time and with the same gap between the high and the current
+   local time and with a similar gap between the high and the current
    temperature, it measures how much the high still rose. For the current
-   local day it blends that distribution with an Open-Meteo ensemble snapshot
-   anchored to the latest observation, so only the forecast change from the
-   observation to the rest of the day matters. That gives each bracket a
+   local day it blends that distribution (65%) with an Open-Meteo ensemble
+   forecast (35%) anchored to the latest observation, so only the forecast
+   change from now to the rest of the day matters. That gives each bracket a
    probability `p` and a conservative 90% lower bound.
-3. **Wait for an anchored day.** Early in the day the outcome depends on the
-   weather still to come, which the market prices better. The engine only opens
-   positions once at most 10% of similar days still rose 3 °F / 2 °C or more.
-4. **Trade only with an edge.** It buys when `p ≥ 80%` and the lower bound
-   beats the price plus the taker fee by at least 5¢ per share.
-5. **Size and limit risk.** Quarter-Kelly, at most 10% of equity per order and
-   per city and day, 90% in total, and no new entries after losing 15% in a
-   day. It adds to a position only after a new observation arrives.
-6. **Manage the position.** It sells when the bid is worth more than the model
-   says, takes profit at 99¢, and otherwise holds to the official resolution.
+3. **Apply the strategy.** `ENGINE_STRATEGY` selects the entry rules:
+
+   | | `edge` (default) | `consensus` |
+   |---|---|---|
+   | Idea | The model knows better than the price | The market is right and the model confirms it |
+   | Buys when | `p ≥ 80%` and the lower bound beats the price plus the fee by at least 5¢ | The market gives the side at least 93%, the model's lower bound is at least 95% and the ask is at most 95¢ |
+   | Needs an anchored day | Yes: at most 10% of similar days still rose 3 °F / 2 °C or more, and the latest METAR is below the day's high | No |
+   | Needs proven skill | Yes: the model's log loss must beat the market's over at least 200 resolved predictions and 20 events in 14 days | No |
+   | Size | Quarter-Kelly, at most 10% of equity per order and per city and day, 90% in total | 3% of equity, one entry per city and day, 30% in total |
+   | Sells | When the bid is worth more than the model says, or at 98¢ | At 98¢ |
+   | Extra brake | None | Pauses after 3 losses in the last 10 positions or a 15% drawdown, until reset |
+
+4. **Limit risk.** Both strategies stop opening positions from 5 minutes before
+   the next METAR is due until it arrives, and for the rest of the UTC day
+   after losing 15%.
+5. **Settle.** Positions that are not sold are held to the official resolution.
 
 <details>
 <summary><strong>Example: Los Angeles at 3 pm, high so far 72 °F</strong></summary>
 
-| Bracket | Model | Market | What the engine does |
+| Bracket | Model | Market | What `edge` does |
 |---|---|---|---|
 | 68-69°F | 0% (already passed) | NO at 99.9¢ | Nothing: no edge left |
 | 70-71°F | 0% (already passed) | NO at 99.9¢ | Nothing: no edge left |
@@ -143,17 +162,19 @@ flowchart LR
 | 74-75°F | 4% | NO at 85¢ | **Buys NO** if 96% chance of not reaching it beats 85¢ + fee by 5¢ |
 | 76°F or higher | 0% | NO at 99¢ | Nothing |
 
-It takes the best of these per city and cycle, then keeps managing it.
+This assumes an anchored day and proven model skill. It takes the best of these
+per city and cycle, then keeps managing it.
 </details>
 
 ## The dashboard
 
 | Page | What you see |
 |---|---|
-| **Today** | Equity, cash, exposure and P&L; the equity curve; a card per city with the high so far, whether the day is anchored, the model probability and YES/NO prices of every bracket, and your position |
-| **Positions** | Open positions marked to the best bid, and closed or settled history |
+| **Today** | Equity, cash, exposure and P&L; the equity curve; a map and list of cities; and, per city, the temperature so far, the expected final high and the model and market probability of every bracket |
+| **Positions** | Open positions marked to the best bid, closed or settled history, and the win rate needed to break even |
 | **Orders** | Every buy and sell with the reason behind it |
-| **Performance** | Equity and drawdown, P&L by day, city and side, win rate |
+| **Performance** | Equity and drawdown, P&L by day, city and side, calibration and a trade journal |
+| **Strategy** | Active settings, how the model compares with the market, the consensus brake and recent configuration changes |
 | **System** | Engine cycles and errors, active configuration, data freshness per station |
 
 Switch between **Paper** and **Live** at the top. The dashboard is read-only:
@@ -209,17 +230,20 @@ and restart:
 8.87 @ 0.790 = $7.01 · model 91.2%
 ```
 
-## Going live
+## Live mode
 
-> [!WARNING]
-> Live mode trades real money on Polymarket. Run paper mode first and only use
-> money you can afford to lose. Results so far come from backtests and paper
-> trading; they do not guarantee future returns.
+> [!CAUTION]
+> **Not recommended for now.** Live mode trades real money on Polymarket, and
+> the project is still in development without a proven edge. A good paper
+> streak is not enough evidence: `consensus` buys near 95¢, so a single loss
+> erases many wins.
 
-1. Let paper mode run until the dashboard shows a meaningful number of settled
-   trades and you are comfortable with the results.
-2. Fund a Polymarket wallet with a small amount.
-3. In `.env`, set:
+The live executor exists and stays behind an explicit confirmation. The steps
+are documented for development; if you use it anyway, only risk money you can
+afford to lose.
+
+1. Fund a Polymarket wallet with a small amount.
+2. In `.env`, set:
 
    ```bash
    ENGINE_MODE=live
@@ -229,11 +253,20 @@ and restart:
    POLYMARKET_WALLET_ADDRESS=...
    ```
 
-   The engine refuses to start in live mode if any of these is missing.
-4. Restart (`make docker-up`). Watch the **Live** view of the dashboard.
-5. Stop new orders at any moment with `make halt` (in Docker:
-   `docker compose -f docker/compose.yaml exec app touch .runtime/HALT`);
-   `make resume` allows them again.
+   The engine refuses to start in live mode without the confirmation, the key
+   and the wallet address. The bankroll defaults to 20.
+3. Restart (`make docker-up`) and watch the **Live** view of the dashboard.
+   Outside Docker, first install the exchange client:
+   `.venv/bin/python -m pip install -e '.[live]'`.
+4. Stop new orders at any moment by creating the halt file, and remove it to
+   allow them again:
+
+   ```bash
+   docker compose -f docker/compose.yaml exec app touch .runtime/HALT   # halt
+   docker compose -f docker/compose.yaml exec app rm .runtime/HALT      # resume
+   ```
+
+   Outside Docker, use `make halt` and `make resume`.
 
 Live orders are fill-and-kill with a price limit, so nothing is left resting on
 the book. Keep your private key only in `.env`, which git ignores.
@@ -244,7 +277,7 @@ Every Polymarket.com daily-high market that settles on an airport METAR:
 New York, Chicago, Los Angeles, Miami, Houston, Dallas, Austin, Atlanta,
 Denver, Seattle and San Francisco in the US, plus London, Paris, Madrid,
 Munich, Milan, Amsterdam, Warsaw, Toronto, Tokyo, Seoul, Singapore, Buenos Aires,
-São Paulo, Mexico City and about 20 more. See [docs/STATIONS.md](docs/STATIONS.md).
+São Paulo, Mexico City and more than 20 others. See [docs/STATIONS.md](docs/STATIONS.md).
 
 ## Project layout
 
@@ -262,7 +295,7 @@ docker/ deploy/           Docker Compose and systemd deployment
 
 | Guide | Contents |
 |---|---|
-| [Commands](docs/COMMANDS.md) | Every `make` target and script |
+| [Commands](docs/COMMANDS.md) | Every script and the advanced engine settings (`make help` lists the targets) |
 | [Deployment](docs/DEPLOYMENT.md) | Docker, systemd, HTTPS, schedules and backups |
 | [Dashboard](docs/ADMIN_STACK.md) | Pages, API and security of the admin console |
 | [Stations](docs/STATIONS.md) | Cities, airports and settlement details |

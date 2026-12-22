@@ -22,6 +22,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Changed
 
+- The documentation states that PolyWeather is in development and that live
+  trading is not recommended for now. The README describes both strategies and
+  the current dashboard.
 - The WebSocket recorder no longer stores full L2 book snapshots, which
   nothing read, and drops `--snapshot-seconds`. Top-of-book quotes and trades
   are unchanged. The retention job drains the existing `wss_book_updates` rows

@@ -5,6 +5,7 @@ All scripts read `DATABASE_URL` (or `--dsn`) and `.env` through `make`.
 | Script | Purpose |
 |---|---|
 | `scripts/engine.py [--once]` | Trading engine loop; `ENGINE_MODE` defaults to paper |
+| `scripts/consensus_report.py --days 14` | Replays the consensus rule on resolved predictions, compares the log loss of analogs, forecast, blend and market, and sums the engine's own consensus fills |
 | `scripts/reset_consensus.py` | Move `ENGINE_CONSENSUS_RESET_AT` in `.env` to now (`make reset-consensus` also restarts Docker) |
 | `scripts/collect_wss.py` | WSS quotes/trades for same-day highest ladders of the trading stations |
 | `scripts/probe_feeds.py [--once]` | Records when FMI/JMA 10-minute and NEA 1-minute readings and METARs of EFHK, RJTT and WSSS first appear, with heartbeats in `data_health` |
@@ -20,17 +21,15 @@ All scripts read `DATABASE_URL` (or `--dsn`) and `.env` through `make`.
 
 ## Engine settings
 
-These are environment variables. See `.env.example` and `src/polyweather/engine/config.py`.
+`.env.example` documents the settings and their defaults, and the
+[README](../README.md#configuration) lists the most common ones. These advanced
+settings appear only here:
 
-| Variable | Default |
-|---|---|
-| `ENGINE_MODE` | `paper` (`live` requires `ENGINE_LIVE_CONFIRM=I-UNDERSTAND-REAL-MONEY` and `POLYMARKET_PRIVATE_KEY`) |
-| `ENGINE_PAPER_BANKROLL` / `ENGINE_LIVE_BANKROLL` | 100 / 20 |
-| `ENGINE_MIN_PROB` / `ENGINE_MIN_EDGE` | 0.80 / 0.05 |
-| `ENGINE_KELLY_FRACTION` | 0.25 |
-| `ENGINE_MAX_ORDER_FRACTION` / `ENGINE_MAX_EVENT_FRACTION` / `ENGINE_MAX_TOTAL_FRACTION` | 0.10 / 0.10 / 0.90 |
-| `ENGINE_EXIT_MARGIN` / `ENGINE_TAKE_PROFIT` | 0.01 / 0.98 |
-| `ENGINE_DAILY_LOSS_LIMIT` | 0.15 |
-| `ENGINE_STATIONS` | empty, which means all trading stations (ICAO list) |
-| `ENGINE_INTERVAL_S` | 60 |
-| `ENGINE_HALT_FILE` | `.runtime/HALT` |
+| Variable | Default | Meaning |
+|---|---|---|
+| `ENGINE_FEE_RATE` | `0.01` | Taker fee rate; the fee per share is rate × price × (1 − price) |
+| `ENGINE_WINDOW_DAYS` | `30` | Past days count as analogs within this many calendar days of the date |
+| `ENGINE_MIN_ANALOGS` | `60` | Fewer analog days than this and the event is not priced |
+| `ENGINE_MAX_OBS_AGE_MIN` | `90` | An older latest METAR makes the event stale |
+| `ENGINE_REBUY_COOLDOWN_MIN` | `30` | Minutes before a contract just sold can be bought again |
+| `ENGINE_HALT_FILE` | `.runtime/HALT` | New orders stop while this file exists |

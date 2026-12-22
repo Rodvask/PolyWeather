@@ -2,6 +2,8 @@
 
 There are two runtimes: Docker Compose (recommended) and Linux user systemd. Run only one of them at a time.
 
+PolyWeather is in development: keep `ENGINE_MODE=paper`. Live trading is [not recommended for now](../README.md#live-mode).
+
 ## Docker
 
 The `app` container runs migrations at startup, then supervises these processes:
@@ -35,6 +37,8 @@ docker compose --env-file .env -f docker/compose.yaml exec app rm .runtime/HALT 
 
 The image installs the `live` extra (`polymarket-client`). Paper mode never imports it.
 
+Compose keeps at most 100 MB of logs per container (five files of 20 MB).
+
 ### HTTPS
 
 The `web` service (Caddy) serves the admin console on `POLYWEATHER_DOMAIN`
@@ -57,6 +61,8 @@ on another Docker network, an untracked `docker/compose.local.yaml` overlay;
 - `polyweather-prune.timer` (every 6 h)
 - `polyweather-backup.timer` (daily `docker/backup.sh --once` into `~/.local/share/polyweather/backups`)
 
+The `feeds` research probe runs only in Docker.
+
 When any service fails, `OnFailure` calls `polyweather-alert@.service` to post to `ALERT_WEBHOOK_URL`.
 
 ```bash
@@ -73,6 +79,7 @@ make verify-units
 - No quote tick in the last 15 min.
 - No paper engine cycle in the last 10 min. Live is checked once it has run.
 - The backup is stale or failed.
+- The admin console is enabled but does not answer `/healthz`.
 
 The IEM backfill, the feed probes and the pruners only raise warnings.
 

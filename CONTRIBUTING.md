@@ -1,7 +1,8 @@
 # Contributing
 
-Thanks for helping PolyWeather. The project is an observation-driven trading
-engine that is paper by default. Live trading exists only behind
+Thanks for helping PolyWeather. The project is in development and live trading
+is [not recommended for now](README.md#live-mode). It is an observation-driven
+trading engine that is paper by default. Live trading exists only behind
 `ENGINE_MODE=live` plus `ENGINE_LIVE_CONFIRM=I-UNDERSTAND-REAL-MONEY`. Do not
 weaken that gate or make live the default.
 
@@ -27,8 +28,9 @@ make lint
 make test
 ```
 
-The integration tests under `tests/test_storage.py` use `TEST_DATABASE_URL` when
-it is set and are skipped otherwise. For a full local run:
+The database tests use `TEST_DATABASE_URL` when it is set and are skipped
+otherwise. They delete rows, so never point it at a database you want to keep.
+For a full local run:
 
 ```bash
 TEST_DATABASE_URL=postgresql://polyweather:<password>@127.0.0.1:5433/polyweather_test \

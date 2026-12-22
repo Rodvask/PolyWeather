@@ -1,6 +1,7 @@
 # Security
 
-PolyWeather trades on paper by default. Live mode reads `POLYMARKET_PRIVATE_KEY`
+PolyWeather is in development and trades on paper by default; live trading is
+[not recommended for now](README.md#live-mode). Live mode reads `POLYMARKET_PRIVATE_KEY`
 from the environment only; it must never be committed to the repository.
 
 ## Reporting a vulnerability
@@ -20,5 +21,10 @@ Do not commit:
 - host-specific deployment files (`docker/sites/*.caddy`, `docker/compose.local.yaml`)
 - database dumps
 
-The data collectors use unauthenticated Polymarket, AWC and IEM endpoints. The
-secrets are `ALERT_WEBHOOK_URL` and, for live mode only, `POLYMARKET_PRIVATE_KEY`.
+The data collectors use unauthenticated Polymarket, AWC, IEM, Open-Meteo, FMI,
+JMA and NEA endpoints. The secrets are:
+
+- `POSTGRES_PASSWORD` and the database URLs that contain it
+- `ADMIN_PASSWORD`, `ADMIN_SECRET` and `ADMIN_API_TOKEN`
+- `ALERT_WEBHOOK_URL`, `TRADE_WEBHOOK_URL` and `TELEGRAM_BOT_TOKEN`
+- `POLYMARKET_PRIVATE_KEY`, for live mode only

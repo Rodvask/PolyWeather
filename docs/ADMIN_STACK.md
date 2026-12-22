@@ -8,10 +8,11 @@ This is a read-only operations console for the trading engine. It is built with 
 
 | Page | Route | Shows |
 |---|---|---|
-| Today | `/` | One card per event: running max, model `p` / `p_lcb` and market-implied `Mkt %` per bracket, quotes, positions. A bracket whose model and market differ by 25 points or more is shaded amber; an anchored event with such an open bracket gets a *Disagreement* pill. Events with no prices and no positions sit behind *Show inactive* |
+| Today | `/` | Equity curve and account figures. *Focus* shows one city: its temperature curve, expected final high and bracket ladder, plus a station map; *All cities* lists every event. Each event has its running max, model `p` / `p_lcb` and market-implied `Mkt %` per bracket, quotes, positions. A bracket whose model and market differ by 25 points or more is shaded amber; an anchored event with such an open bracket gets a *Disagreement* pill. Events with no prices and no positions sit behind *Show inactive* |
 | Positions | `/positions` | Open and settled positions with cost, mark and P&L |
 | Orders | `/orders` | Orders, including fills and exit reason |
 | Performance | `/performance` | Equity, realized P&L and performance over time; own-trade calibration (closed trades bucketed by entry model probability against their win rate and entry price); a trade journal with one row per position, filterable by city and outcome |
+| Strategy | `/strategy` | Active settings of the latest cycle, model against market log loss, consensus brake, stations and configuration changes |
 | System | `/system` | Data freshness, engine cycles, halt state and configuration |
 
 ## API
