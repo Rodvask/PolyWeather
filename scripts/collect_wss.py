@@ -1344,6 +1344,7 @@ def main() -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request otherwise
     if args.snapshot_seconds <= 0:
         parser.error("--snapshot-seconds must be positive")
     if args.quote_seconds <= 0:

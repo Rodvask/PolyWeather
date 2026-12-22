@@ -421,13 +421,13 @@ class Engine:
         try:
             await self._refresh_catalog(now, {row.event_slug for row in positions.values()})
         except (httpx.HTTPError, ValueError) as exc:
-            report.errors.append(f"catalog: {exc}")
+            report.errors.append(f"catalog: {type(exc).__name__}: {exc}")
         ladders = self._ladders
         relevant = [ladder for ladder in ladders if self._is_relevant(ladder, now, positions)]
         try:
             await self._record_metar(sorted({ladder.station.icao for ladder in relevant}))
         except (httpx.HTTPError, ValueError) as exc:
-            report.errors.append(f"metar: {exc}")
+            report.errors.append(f"metar: {type(exc).__name__}: {exc}")
             self.pg.conn.rollback()
 
         # Every known ladder resolves predictions, including closed ones.
@@ -443,7 +443,7 @@ class Engine:
         try:
             books = await fetch_books(self.http, sorted(tokens))
         except (httpx.HTTPError, ValueError) as exc:
-            report.errors.append(f"books: {exc}")
+            report.errors.append(f"books: {type(exc).__name__}: {exc}")
 
         live_cash: float | None = None
         wallet_shares: dict[str, float] | None = None

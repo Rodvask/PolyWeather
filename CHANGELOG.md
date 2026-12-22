@@ -23,6 +23,8 @@ All notable changes to PolyWeather are documented here. The format follows
 ### Changed
 
 - Ensemble forecast snapshots are kept for 30 days instead of 14.
+- Compose caps each container's logs at 100 MB, and the engine and recorder no
+  longer log every HTTP request.
 - Consensus entries now require the model's conservative 90% lower bound
   (`p_lcb`) to reach `ENGINE_CONSENSUS_MIN_MODEL` (default `0.95`), not
   just its raw point estimate, and the default
@@ -42,6 +44,8 @@ All notable changes to PolyWeather are documented here. The format follows
 
 - `docker/backup.sh --verify` checks tables that still exist; it always failed
   since `settlement_labels` was dropped.
+- Engine and feed-probe errors include the exception type, so a timeout no
+  longer logs an empty reason.
 - `scripts/consensus_report.py` replays the lower-bound gate the engine
   trades instead of the point estimate. Predictions recorded before migration
   `0043` lack the bounds and are left out of the replay.

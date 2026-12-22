@@ -1,3 +1,10 @@
+# Bounded container logs: Docker keeps json-file logs without a limit by default.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "5"
+
 services:
   db:
     image: postgres:16-alpine
@@ -12,6 +19,7 @@ services:
     volumes:
       - polyweather_pg:/var/lib/postgresql/data
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 2s
@@ -51,6 +59,7 @@ services:
       # Read-only admin console. Disabled unless ADMIN_PASSWORD is set.
       - "127.0.0.1:8080:8080"
     restart: unless-stopped
+    logging: *logging
     stop_grace_period: 90s
     security_opt:
       - no-new-privileges:true
@@ -92,6 +101,7 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -101,6 +111,7 @@ services:
     image: caddy:2.10-alpine
     container_name: polyweather-web
     restart: unless-stopped
+    logging: *logging
     networks:
       default:
         ipv4_address: 172.20.0.4

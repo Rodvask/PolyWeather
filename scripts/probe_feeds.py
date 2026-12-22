@@ -93,7 +93,7 @@ class Probe:
             try:
                 rows = await feed.fetch(http, datetime.now(UTC))
             except (httpx.HTTPError, ValueError) as exc:
-                LOG.warning("%s %s: %s", feed.source, feed.icao, exc)
+                LOG.warning("%s %s: %s: %s", feed.source, feed.icao, type(exc).__name__, exc)
                 return
             self._store(f"{feed.source}:{feed.icao}", datetime.now(UTC), [(r, None) for r in rows])
 
@@ -101,7 +101,7 @@ class Probe:
             try:
                 rows = await _metar(metar, sorted({feed.icao for feed in FEEDS}))
             except (httpx.HTTPError, ValueError) as exc:
-                LOG.warning("metar: %s", exc)
+                LOG.warning("metar: %s: %s", type(exc).__name__, exc)
                 return
             self._store("metar", datetime.now(UTC), list(rows))
 
