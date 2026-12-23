@@ -451,11 +451,23 @@ export interface EnginePolicy {
   min_notional: number;
 }
 
+export interface ConsensusRuleConfig {
+  min_market: number;
+  min_model: number;
+  max_price: number;
+  stake: number;
+  max_exposure: number;
+}
+
 /** The public engine configuration a cycle records (older cycles may lack keys). */
 export interface EngineConfigView {
   mode?: Mode;
   bankroll?: number;
+  strategy?: "edge" | "consensus";
   policy?: Partial<EnginePolicy>;
+  consensus?: Partial<ConsensusRuleConfig>;
+  forecast_weight?: number;
+  forecast_max_age_min?: number;
   interval_s?: number;
   stations?: string[] | null;
   window_days?: number;

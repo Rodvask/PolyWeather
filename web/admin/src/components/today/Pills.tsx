@@ -13,7 +13,7 @@ export function OpenTailPill({ event, threshold }: { event: EngineEvent; thresho
   }
   const title =
     `Open tail: ${pct(event.open_tail)} of analog days still rose ≥3 °F / ≥2 °C after this local time. ` +
-    `The engine only opens positions when the open tail is ≤ ${pct(threshold)} (anchored day) and the latest ` +
+    `The edge strategy only opens positions when the open tail is ≤ ${pct(threshold)} (anchored day) and the latest ` +
     "report is below the day's high.";
   if (event.anchored) {
     return (

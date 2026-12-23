@@ -158,7 +158,7 @@ export type StationState = "held" | "anchored" | "open" | "closed" | "none";
 
 export const STATION_STATES: { state: StationState; label: string; title: string }[] = [
   { state: "held", label: "Position held", title: "We hold a position on one of its events" },
-  { state: "anchored", label: "Anchored", title: "Priced and anchored: the engine may trade it" },
+  { state: "anchored", label: "Anchored", title: "Priced, and the high is unlikely to climb much further" },
   { state: "open", label: "Open", title: "Priced or quoted, but the high can still move a lot" },
   { state: "closed", label: "Closed", title: "Every event of the station is closed" },
   { state: "none", label: "No data", title: "No priced or quoted event yet" },

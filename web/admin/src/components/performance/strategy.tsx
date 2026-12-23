@@ -1,16 +1,17 @@
 import type { ReactNode } from "react";
-import type { ConfigChange, ConfigHistoryEntry, EngineConfigView, EnginePolicy } from "@/api/types";
+import type { ConfigChange, ConfigHistoryEntry, ConsensusRuleConfig, EngineConfigView, EnginePolicy } from "@/api/types";
 import { Card, EmptyRow, Pill, ScrollTable } from "@/components/ui";
 import { dt } from "@/lib/format";
 
 /** The latest cycle config over the engine defaults: older cycles may lack newer keys. */
-export type EffectiveConfig = EngineConfigView & { policy: EnginePolicy };
+export type EffectiveConfig = EngineConfigView & { policy: EnginePolicy; consensus: ConsensusRuleConfig };
 
 export function effectiveConfig(config: EngineConfigView | null, defaults: EngineConfigView): EffectiveConfig {
   return {
     ...defaults,
     ...(config ?? {}),
     policy: { ...(defaults.policy as EnginePolicy), ...(config?.policy ?? {}) },
+    consensus: { ...(defaults.consensus as ConsensusRuleConfig), ...(config?.consensus ?? {}) },
   };
 }
 
