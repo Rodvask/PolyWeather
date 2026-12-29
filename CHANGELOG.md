@@ -49,6 +49,9 @@ All notable changes to PolyWeather are documented here. The format follows
 
 ### Fixed
 
+- Caddy starts after a host reboot even when another container comes up first.
+  Its pinned address moved from `172.20.0.4`, which Docker could hand out, to
+  `172.20.255.250`; `FORWARDED_ALLOW_IPS` follows it.
 - `docker/backup.sh --verify` checks tables that still exist; it always failed
   since `settlement_labels` was dropped.
 - Engine and feed-probe errors include the exception type, so a timeout no

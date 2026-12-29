@@ -49,7 +49,7 @@ services:
       ADMIN_PORT: "8080"
       ADMIN_COOKIE_SECURE: "1"
       # Uvicorn trusts forwarded headers only from the pinned Caddy address.
-      FORWARDED_ALLOW_IPS: "172.20.0.4"
+      FORWARDED_ALLOW_IPS: "172.20.255.250"
     depends_on:
       db:
         condition: service_healthy
@@ -114,7 +114,10 @@ services:
     logging: *logging
     networks:
       default:
-        ipv4_address: 172.20.0.4
+        # Docker hands out addresses from the low end of the subnet. A pinned
+        # low address can be taken by another container at boot, and then Caddy
+        # does not start. Keep in sync with FORWARDED_ALLOW_IPS.
+        ipv4_address: 172.20.255.250
     ports:
       - "80:80"
       - "443:443"
